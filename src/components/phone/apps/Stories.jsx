@@ -4,7 +4,7 @@ import { enter, MOTION } from "../../motion/runtime.js";
 import { Button, TextArea, useBackLayer } from "../../ui.jsx";
 import * as phoneLib from "../../../lib/phone.js";
 import { YOU, TEXT_LIMITS, compactCount, markSeen, repliesTo } from "../../../lib/phone.js";
-import { PostCard } from "../PostCard.jsx";
+import { Media, PostCard } from "../PostCard.jsx";
 import { EmptyLine, PhoneAvatar, PhoneInput, openAccount } from "../parts.jsx";
 import { Incoming, useLinger } from "../Incoming.jsx";
 import { readPhoto } from "../media.js";
@@ -218,7 +218,7 @@ export function StoryViewer({ ctx, owner: asked, comments: openComments = null }
             <p className="mx-auto px-4 py-4 rounded-2xl text-sm italic leading-relaxed text-zinc-300 border border-[var(--nv-line)] break-words" style={{ background: "color-mix(in srgb, var(--nv-ink) 7%, var(--nv-bg))" }} data-described-photo="">
               <span className="sr-only">Photo: </span>{story.photo}
             </p>
-          ) : null}
+          ) : story.media ? <div className="text-left"><Media post={story} /></div> : null}
           {story.text && <p className="mt-4 text-lg leading-snug text-zinc-100 whitespace-pre-wrap break-words">{story.text}</p>}
         </div>
         <button type="button" onClick={prev} aria-label="Previous story" className="absolute inset-y-0 left-0 w-1/3" />

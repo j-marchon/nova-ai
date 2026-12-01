@@ -204,7 +204,7 @@ describe("who leads a reply", () => {
   });
 
   it("asks a universe with Scope off for one character, or for narration only", async () => {
-    data.chats.push({ id: "w", kind: "universe", universeId: "u", messages: [{ id: "w-u", role: "user", content: "Hi world" }] });
+    data.chats.push({ id: "w", kind: "universe", universeId: "u", scope: { mode: "off" }, messages: [{ id: "w-u", role: "user", content: "Hi world" }] });
     await act(async () => { void run("w", { opts: { lead: { id: "uc", name: "Rook" } } }); }); await flush();
     expect(sent(mocks.streams[0])).toContain("Reply only as Rook in this message");
     await act(async () => mocks.streams[0].finish("Hm.")); await act(async () => waitForReply("w")); await flush();

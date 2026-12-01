@@ -1,12 +1,12 @@
 import { activeModel, hasKey, sourceOf } from "../../lib/api.js";
 import { ROOT_ANCHOR, anchorVisible, isRootAnchor, looseAnchorOf } from "../../lib/anchor.js";
 import { activity, activityModelLabel, cancelActivity, runActivity } from "../../lib/activity.js";
-import { WORLD_LOG_CAP, visibleLog } from "../../lib/memory.js";
+import { WORLD_LOG_CAP, sceneHead, visibleLog } from "../../lib/memory.js";
 import { uid } from "../../lib/util.js";
 import { userNameOf } from "../../lib/data.js";
-import { POST_CAP, REPLIES_PER_POST, YOU, addUsage, cleanHandle, handsetOf, phoneAccounts, repliesTo, slug, usageOf } from "../../lib/phone.js";
+import { POST_CAP, REPLIES_PER_POST, YOU, addUsage, skipPlan, withFollowers, cleanHandle, handsetOf, phoneAccounts, phoneTags, repliesTo, sceneTagOf, slug, usageOf, withScene } from "../../lib/phone.js";
 import {
-  PROFILE_MAX_TOKENS, SKIP_SPANS, activityRequester, budgetOf, mergeBatch, mergeProfile, owedPlan, phoneBatch, profileKeys, profileRequest, runPhoneBatch, runProfile, storyPeople,
+  PROFILE_MAX_TOKENS, SKIP_SPANS, activityRequester, budgetOf, mergeBatch, mergeInline, mergeProfile, owedPlan, phoneBatch, profileKeys, profileRequest, runPhoneBatch, runProfile, storyPeople,
 } from "../../lib/phoneBatch.js";
 import { SKIP_MINUTES, advanceClock, clockNowOf, clockOf, spanLabel, stepOf, syncChat } from "../../lib/phoneClock.js";
 import { estimateTokens } from "../../lib/tokens.js";
@@ -41,10 +41,11 @@ import { createStreamStore } from "./streamStore.js";
      replies   "more replies" requests, one per post ({ post, promise }),
                run one at a time after a waiting seed and before `waiting`
 
-   Nothing runs by itself after a story reply: the phone moves on when the
-   user syncs it to the chat (Sync to chat, the default Refresh step),
-   refreshes, skips time, or acts on it. DM answers that came due while the
-   user was chatting are fetched when the phone opens (requestRespond with
+   After a story reply the phone moves on by itself (phoneAfterReply: every
+   reply on Lively, every third or on phone words on Light). The persona's
+   own actions get their answers through requestRespond, at once with
+   "Skip forward?" (skipForward). DM answers that came due while the user
+   was chatting are fetched when the phone opens (requestRespond with
    { dm: true }).
 
    A batch never starts during that chat's reply; a reply never waits for a
@@ -410,8 +411,16 @@ function applyResult(chatId, { res, mode, req, anchor, answered, ctx, update }) 
   let follow = null;
   update((d) => ({
     ...d,
-    chats: d.chats.map((c) => {
-      if (c.id !== chatId) return c;
+    chats: d.chats.map((c0) => {
+      if (c0.id !== chatId) return c0;
+      const c1 = merged1(c0);
+      return c1 === c0 || !c1.handset ? c1 : { ...c1, handset: withFollowers(c1.handset, c1.messages) };
+    }),
+  }));
+  if (follow) enqueue(stateOf(chatId), follow);
+  return outcome;
+
+  function merged1(c) {
       const cur = handsetOf(c);
       const opts = { mode, accounts: ctx.accounts, characters: ctx.characters, userName: ctx.userName, messages: c.messages, owed: res.owed, answered };
       const last = looseAnchorOf(c.messages.at(-1));
@@ -442,7 +451,7 @@ function applyResult(chatId, { res, mode, req, anchor, answered, ctx, update }) 
          to the chat's last message */
       if (mode === "setup") {
         outcome = "merged";
-        const merged = mergeBatch(cur, res.parsed, { ...opts, ...here });
+        const merged = labelled(mergeBatch(cur, res.parsed, { ...opts, ...here }), c, res.parsed);
         return { ...c, handset: { ...merged, clock: { ...merged.clock, sync: last } } };
       }
       /* more replies: merged unless the message it ran after went away */
@@ -455,7 +464,7 @@ function applyResult(chatId, { res, mode, req, anchor, answered, ctx, update }) 
       if (mode === "seed") {
         if (cur.tick.seeded) return c;
         outcome = "merged";
-        const merged = mergeBatch(cur, res.parsed, { ...opts, ...here });
+        const merged = labelled(mergeBatch(cur, res.parsed, { ...opts, ...here }), c, res.parsed);
         return { ...c, handset: { ...merged, clock: { ...merged.clock, sync: last } } };
       }
       const responds = mode === "respond" || (req?.modes || []).includes("respond");
@@ -478,23 +487,81 @@ function applyResult(chatId, { res, mode, req, anchor, answered, ctx, update }) 
       if (req?.sync) {
         /* Sync to chat: re-time the story since the last sync, then merge at
            the new now over the time since the phone was last checked */
-        const synced = syncChat({ ...c, handset: cur }, res.parsed.elapsed ?? null);
+        /* no time from the model: the story's own pace (a beat per reply) stands */
+        const synced = syncChat({ ...c, handset: cur }, null);
         const base = synced.chat;
         const { next, clock } = minutes > 0
           ? advanced(base.handset, minutes, clockOf(cur).last)
           : { next: base.handset, clock: { clockNow: synced.now, window: synced.window } };
-        return { ...base, handset: mergeBatch(next, res.parsed, { ...opts, messages: base.messages, anchor, ...clock }) };
+        return { ...base, handset: labelled(mergeBatch(next, res.parsed, { ...opts, messages: base.messages, anchor, ...clock }), base, res.parsed) };
       }
       const { next, clock } = advanced(cur, minutes);
       const done = { ...c, handset: mergeBatch(next, res.parsed, { ...opts, anchor, ...clock }) };
       return minutes >= 60 ? withEvent(done, { kind: "skip", text: `About ${spanLabel(minutes)} passed.`, anchor }, { time: `${spanLabel(minutes)} later` }) : done;
-    }),
-  }));
-  if (follow) enqueue(stateOf(chatId), follow);
-  return outcome;
+  }
+}
+
+/* The beat's scene label (handset.scenes): the story's own <scene> line in
+   its newest reply, else the batch's "scene", else the chat's scene note. */
+function labelled(handset, c, parsed) {
+  const reply = [...(c.messages || [])].reverse().find(storyReply);
+  const head = sceneHead(c.scene?.text);
+  const label = sceneTagOf(reply?.content) || parsed?.scene || [head.when, head.place].filter(Boolean).join(" · ");
+  return withScene(handset, c.messages?.at(-1)?.id, label);
 }
 
 /* ---------- triggers ---------- */
+
+/* What the story mentions that the phone should hear about soon. */
+const PHONE_WORDS = /<phone\b|\b(phone|texts?|texted|texting|messag\w*|dms?|posts?|posted|feed|stor(y|ies)|followers?|online|money|paid|pays?|transfer\w*|wire[ds]?|venmo|bank)\b/i;
+/* Light runs every PHONE_LIGHT_EVERY story replies, or sooner on PHONE_WORDS */
+export const PHONE_LIGHT_EVERY = 3;
+
+/* Whether a story reply should move the phone on (pure, for tests): never
+   when it is off; Lively after every reply; Light every third, or sooner
+   when the reply touches phones, posts or money. */
+export function phoneBeatDue(chat) {
+  const h = handsetOf(chat);
+  if (h.level === "off") return false;
+  if (h.level === "lively") return true;
+  const reply = [...(chat?.messages || [])].reverse().find(storyReply);
+  return PHONE_WORDS.test(reply?.content || "") || repliesSince(chat) >= PHONE_LIGHT_EVERY;
+}
+
+/* replyJob.js, as a story reply (or a swipe of one) is saved: its <phone>
+   tags filed on the phone (mergeInline), when the phone is on and set up
+   and its inline tags are not turned off. No model call. */
+export function phoneInlineReply(chatId, messageId, deps) {
+  const st = remember(chatId, deps);
+  if (!st.deps) return;
+  st.deps.update((d) => {
+    const chat = d.chats.find((c) => c.id === chatId);
+    const h = chat && handsetOf(chat);
+    const msg = chat?.messages.find((m) => m.id === messageId);
+    if (!msg || h.level === "off" || h.inline === false || !h.tick.seeded) return d;
+    const items = phoneTags(msg.content);
+    if (!items.length && !h.posts.some((p) => p.src === "inline" && p.anchor?.id === messageId) && !Object.values(h.threads).flat().some((l) => l.src === "inline" && l.anchor?.id === messageId)) return d;
+    const ctx = contextOf(d, chat);
+    const next = mergeInline(h, items, msg, { accounts: ctx.accounts, characters: ctx.characters, userName: ctx.userName, messages: chat.messages });
+    return { ...d, chats: d.chats.map((c) => (c.id === chatId ? { ...c, handset: next } : c)) };
+  });
+}
+
+/* replyJob.js, after a story reply is saved: the phone moves on by itself.
+   Not set up yet: it sets itself up. Otherwise a quiet catch-up with the
+   story (Sync to chat, which reads the story since the last one) when
+   phoneBeatDue says so. Needs a key and a model. */
+export function phoneAfterReply(chatId, deps) {
+  const st = remember(chatId, deps);
+  if (!st.deps) return;
+  const data = st.deps.getData();
+  const chat = data.chats.find((c) => c.id === chatId);
+  if (!chat || !hasKey(data.settings) || !activeModel(data.settings)) return;
+  const h = handsetOf(chat);
+  if (h.level === "off") return;
+  if (!h.tick.seeded) { if (!st.seedFailed) void setupPhone(chatId); return; }
+  if (phoneBeatDue(chat)) requestPhone(chatId, { mode: "refresh", sync: true });
+}
 
 /* Story replies since the last refresh: after tick.lastMsgId (saved with the
    handset, moved only by a refresh, so it holds across reloads); before any,
@@ -644,6 +711,34 @@ function skipMinutes(chatId, minutes) {
   return promise;
 }
 
+/* "Skip forward?" after the persona posts or sends a DM: moves the phone's
+   clock on by what skipPlan says (the minute a DM answer is due, or a
+   couple of hours for a post's counts and replies) and asks for the owed
+   answers at once, so the story never has to be played forward to get
+   them. { queued: false } changes nothing: nobody is going to answer.
+   kind: "dm" (key: the thread) | "post" | "quote" | "reply" | "comment". */
+export function skipForward(chatId, { kind, key } = {}, deps) {
+  const st = remember(chatId, deps);
+  if (!st.deps) return { queued: false, minutes: 0 };
+  const chat = st.deps.getData().chats.find((c) => c.id === chatId);
+  const h = handsetOf(chat);
+  if (!chat || !h.tick.seeded || h.level === "off") return { queued: false, minutes: 0 };
+  const plan = skipPlan(h, chat.messages, { kind, key });
+  if (!plan.queued) return plan;
+  st.deps.update((d) => ({
+    ...d,
+    chats: d.chats.map((c) => {
+      if (c.id !== chatId) return c;
+      const moved = advanceClock(handsetOf(c), plan.minutes, looseAnchorOf(c.messages.at(-1)), c.messages);
+      return { ...c, handset: withFollowers({ ...moved, tick: { ...moved.tick, pending: true } }, c.messages) };
+    }),
+  }));
+  clearTimeout(st.timer);
+  st.timer = null;
+  requestPhone(chatId, { mode: "respond" });
+  return plan;
+}
+
 /* More replies under one post (3 on Light, 5 on Lively, never past
    REPLIES_PER_POST), through the same queue: one batch in flight per chat.
    Returns a promise of "merged" | "dropped" | "full" | "error" | "aborted";
@@ -698,7 +793,7 @@ export function requestRespond(chatId, { dm = false, action, ...deps } = {}) {
   const chat = st.deps.getData().chats.find((c) => c.id === chatId);
   const h = handsetOf(chat);
   if (!h.tick.seeded || h.level === "off") { changed(st); return; }
-  const delay = dm || (action?.kind === "transfer" && isStoryKey(action.to)) ? RESPOND_DM_DELAY : RESPOND_DELAY;
+  const delay = dm ? RESPOND_DM_DELAY : RESPOND_DELAY;
   clearTimeout(st.timer);
   st.timer = setTimeout(() => {
     st.timer = null;

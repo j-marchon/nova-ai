@@ -4,7 +4,8 @@ import { Disclosure } from "../motion/Disclosure.jsx";
 import { Button } from "../ui.jsx";
 import { MotionList } from "../motion/MotionList.jsx";
 import { WEALTH_MEANING, YOU, activityOf, compactCount, slug, traitsOf } from "../../lib/phone.js";
-import { EmptyLine, PhoneAvatar } from "./parts.jsx";
+import { FOLLOWER_BANDS } from "../../lib/phoneBatch.js";
+import { EmptyLine, PhoneAvatar, avatarLook, hashOf } from "./parts.jsx";
 import { PostCard } from "./PostCard.jsx";
 import { TxRow, paymentsWith } from "./apps/Bank.jsx";
 
@@ -20,6 +21,19 @@ import { TxRow, paymentsWith } from "./apps/Bank.jsx";
 
 const FAME_WORDS = ["private", "locally known", "public figure", "star"];
 
+/* a seeded 0..1 from a key and a salt */
+const unit = (key, salt) => (hashOf(`${key}:${salt}`) % 10000) / 10000;
+const FOLLOWING_BANDS = [[60, 900], [150, 1500], [80, 1200], [10, 600]];
+const logBetween = ([lo, hi], u) => Math.round(Math.exp(Math.log(Math.max(1, lo)) + (Math.log(hi) - Math.log(Math.max(1, lo))) * u));
+
+/* Followers for an account the model never gave a count: somewhere in its
+   fame's band, the same every time (seeded by its key, spread on a log scale). */
+export function followersEstimate(key, fame = 0) {
+  const [lo, hi] = FOLLOWER_BANDS[Math.max(0, Math.min(3, fame | 0))];
+  return logBetween([Math.max(lo, 12), hi], unit(key, "followers"));
+}
+export const followingEstimate = (key, fame = 0) => logBetween(FOLLOWING_BANDS[Math.max(0, Math.min(3, fame | 0))], unit(key, "following"));
+
 
 /* Everything the sheet shows about `key`, from the handset and the phone's accounts. */
 export function accountView(ctx, key) {
@@ -30,6 +44,8 @@ export function accountView(ctx, key) {
     return {
       name, handle: slug(name), you: true, bio: me.bio || "", role: "",
       followers: Number.isFinite(me.followers) ? me.followers : 0,
+      following: followingEstimate(YOU, traitsOf(me).fame),
+      gain: Number.isFinite(me.followersGain) && me.followersGain > 0 ? me.followersGain : 0,
       traits: traitsOf(me), traitsFrom: me.traitsFrom || {}, raw: me,
     };
   }
@@ -42,7 +58,10 @@ export function accountView(ctx, key) {
     story: !!entry.story,
     role: person.role || entry.role || "",
     bio: person.bio || "",
-    followers: Number.isFinite(person.followers) ? person.followers : null,
+    /* every account shows a count: the one it was given, else one for its fame */
+    followers: Number.isFinite(person.followers) ? person.followers : followersEstimate(key, traitsOf(person).fame),
+    following: followingEstimate(key, traitsOf(person).fame),
+    gain: 0,
     traits: traitsOf(person),
     traitsFrom: person.traitsFrom || {},
     raw: person,
@@ -114,11 +133,15 @@ export function ProfilePage({ ctx, accountKey }) {
   const rows = profileRows(ctx, accountKey, tab);
   const payments = a.story ? paymentsWith(ctx.h, accountKey).slice(0, 3) : [];
   const empty = { posts: "No posts yet.", replies: "No replies yet.", activity: "Nothing yet." }[tab];
+  const look = avatarLook(a.name);
+  const posts = profileRows(ctx, accountKey, "posts").length;
   return (
     <div data-testid="profile-page" data-account={accountKey}>
-      <header className="px-4 pt-4 pb-3 border-b border-[var(--nv-line)]">
-        <div className="flex items-end justify-between gap-3 min-w-0">
-          <PhoneAvatar src={ctx.avatarOf?.(accountKey)} name={a.name} size={72} />
+      {/* a banner in the account's own colours, the picture over its edge */}
+      <div aria-hidden className="h-24" style={{ backgroundImage: `linear-gradient(${120 + look.angle}deg, hsl(${look.hue} 45% 30%), hsl(${look.hue2} 50% 18%))` }} data-testid="profile-banner" />
+      <header className="px-4 pb-3 border-b border-[var(--nv-line)]">
+        <div className="flex items-end justify-between gap-3 min-w-0 -mt-9">
+          <span className="rounded-full p-1" style={{ background: "var(--nv-bg)" }}><PhoneAvatar src={ctx.avatarOf?.(accountKey)} name={a.name} size={72} /></span>
           {!a.you && (
             <Button
               type="button"
@@ -138,12 +161,15 @@ export function ProfilePage({ ctx, accountKey }) {
             {a.verified && <BadgeCheck size={17} className="shrink-0" style={{ color: "var(--acc, var(--nv-ink))" }} aria-label="Verified" role="img" />}
           </p>
           <p className="text-sm text-zinc-500 truncate">@{a.handle}</p>
-          {a.role && <p className="mt-1 text-xs text-zinc-400 truncate" data-testid="account-role">{a.role}</p>}
+          {a.role && a.role !== a.bio && <p className="mt-1 text-xs text-zinc-400 truncate" data-testid="account-role">{a.role}</p>}
         </div>
-        {a.bio && <p className="mt-2 text-sm text-zinc-200 whitespace-pre-wrap break-words">{a.bio}</p>}
-        {a.followers !== null && (
-          <p className="mt-2 text-sm text-zinc-400"><span className="font-semibold text-zinc-100 tabular-nums">{compactCount(a.followers)}</span> followers</p>
-        )}
+        {a.bio && <p className="mt-2 text-[15px] leading-snug text-zinc-200 whitespace-pre-wrap break-words">{a.bio}</p>}
+        <p className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm text-zinc-500" data-testid="account-counts">
+          <span><span className="font-bold text-zinc-100 tabular-nums">{compactCount(a.following)}</span> Following</span>
+          <span data-testid="account-followers"><span className="font-bold text-zinc-100 tabular-nums">{compactCount(a.followers)}</span> Followers</span>
+          {a.gain > 0 && <span className="text-[13px] font-semibold tabular-nums" style={{ color: "var(--acc, var(--nv-ink))" }} data-testid="followers-gain">+{compactCount(a.gain)} new</span>}
+          <span><span className="font-bold text-zinc-100 tabular-nums">{compactCount(posts)}</span> {posts === 1 ? "Post" : "Posts"}</span>
+        </p>
       </header>
       {payments.length > 0 && (
         <section aria-label="Money between you" className="border-b border-[var(--nv-line)]" data-testid="profile-payments">

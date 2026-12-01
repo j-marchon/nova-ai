@@ -171,8 +171,9 @@ export function responseChance(persona, author, kind, { storyCharacter } = {}) {
   };
   const noticed = P >= 2 && A <= 1;
   switch (kind) {
-    case "like": return noticed ? 0.25 : 0;
-    case "repost": return noticed ? 0.5 : 0;
+    /* a star's like or repost is an event for a small account */
+    case "like": return noticed ? (P >= 3 ? 0.85 : 0.45) : 0;
+    case "repost": return noticed ? (P >= 3 ? 1 : 0.75) : 0;
     case "quote": return 0.6 * reply();
     case "reply": return reply();
     case "dm": return storyCharacter ? 1 : reply();

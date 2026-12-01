@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { activity, useActivity } from "../../lib/activity.js";
 import {
-  RESPOND_DELAY, loadMorePhone, loadMoreReplies, notePhoneAction, phoneEstimates, phoneQueueOf, refreshPhone, requestPhone, requestRespond, retryPhone, setupPhone, skipTime, subscribePhoneQueue, worldEvent,
+  RESPOND_DELAY, loadMorePhone, loadMoreReplies, notePhoneAction, phoneEstimates, phoneQueueOf, refreshPhone, requestPhone, requestRespond, retryPhone, setupPhone, skipForward, skipTime, subscribePhoneQueue, worldEvent,
 } from "../../pages/chat/phoneJob.js";
 import { syncPendingOf } from "../../lib/phoneClock.js";
 
@@ -92,6 +92,8 @@ export function usePhoneTick(arg, legacyChatId) {
       respond: () => requestPhone(chatId, { mode: "respond" }, deps()),
       retry: () => retryPhone(chatId, deps()),
       checkDue: () => requestRespond(chatId, { dm: true, ...(deps() || {}) }),
+      /* "Skip forward?": { queued, minutes } (phoneJob.js skipForward) */
+      skipForward: (what) => skipForward(chatId, what, deps()),
       estimate: () => (deps() ? phoneEstimates(chatId, deps()) : null),
     };
   }, [chatId, legacy]);

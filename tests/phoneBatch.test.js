@@ -92,7 +92,7 @@ describe("mergeBatch", () => {
     expect(h.posts.find((p) => p.text === "r2").ref).toBe(root.id);
   });
   it("one bad item among good ones", () => {
-    const h = mergeBatch(h0(), { posts: [{ by: "bob", text: "good" }, { by: 42, text: null }, "junk", { text: "no author" }, { by: "cy", text: "also good" }], stories: [{}, { by: "bob", text: "s" }] }, { ...opts, anchor: A });
+    const h = mergeBatch(h0(), { posts: [{ by: "bob", text: "good" }, { by: 42, text: null }, "junk", { text: "no author" }, { by: "cy", text: "also good" }], stories: [{}, { by: "mira_sol", text: "s" }] }, { ...opts, anchor: A });
     expect(h.posts.map((p) => p.text)).toEqual(["good", "also good"]);
     expect(h.stories).toHaveLength(1);
   });
@@ -119,7 +119,7 @@ describe("mergeBatch", () => {
     let h = mergeBatch(h0(), { posts: [{ id: "a", by: "bob", text: "x".repeat(400), replies }] }, { ...opts, anchor: A });
     expect(h.posts.filter((p) => p.kind === "reply")).toHaveLength(REPLIES_PER_POST);
     expect(h.posts.find((p) => p.kind === "post").text.length).toBe(TEXT_LIMITS.post);
-    const many = { posts: Array.from({ length: 30 }, (_, i) => ({ by: `bob${i}`, text: `p${i}` })), stories: Array.from({ length: 30 }, (_, i) => ({ by: "bob", text: `s${i}` })) };
+    const many = { posts: Array.from({ length: 30 }, (_, i) => ({ by: `bob${i}`, text: `p${i}` })), stories: Array.from({ length: 30 }, (_, i) => ({ by: "mira_sol", text: `s${i}` })) };
     for (let k = 0; k < 12; k++) h = mergeBatch(h, many, { ...opts, mode: "seed" });
     expect(h.posts.length).toBeLessThanOrEqual(POST_CAP);
     expect(h.stories.length).toBe(STORY_CAP);
@@ -215,9 +215,9 @@ describe("the request", () => {
     const max = (level, mode) => phoneBatch({ mode, handset: h0(level), persona: { name: "Ana" } }).maxTokens;
     expect([max("off", "seed"), max("off", "more"), max("off", "respond")]).toEqual([700, 600, 300]);
     expect([max("light", "seed"), max("light", "refresh"), max("light", "more"), max("light", "respond")]).toEqual([900, 500, 700, 400]);
-    expect([max("lively", "seed"), max("lively", "refresh"), max("lively", "more"), max("lively", "respond")]).toEqual([1600, 900, 1200, 600]);
+    expect([max("lively", "seed"), max("lively", "refresh"), max("lively", "more"), max("lively", "respond")]).toEqual([1600, 800, 1200, 600]);
     expect(BUDGETS.off.refresh).toBeNull();
-    expect(budgetOf("light", "seed")).toMatchObject({ posts: 6, stories: 3, dms: 2 });
+    expect(budgetOf("light", "seed")).toMatchObject({ posts: 6, stories: 3, dms: 0 });
   });
   it("[Owed] slots with a fixed seed, and the persona's actions", () => {
     let h = mergeBatch(h0(), { posts: [{ by: "Mira Sol", text: "new painting" }] }, { ...opts, anchor: A });
@@ -229,7 +229,7 @@ describe("the request", () => {
     expect(slots[0]).toMatchObject({ id: "r1", kind: "dm", by: "char:mira", story: true, what: "answer", lines: ["See you tonight?"] });
     const req = phoneBatch({ mode: "respond", handset: h, messages, characters, persona: { name: "Ana" }, seed: "fixed" });
     expect(req.user).toContain("[Owed]\nr1: @mira_sol answers Ana's message: \"See you tonight?\" (dm)");
-    expect(req.user).toContain("Each owed DM is one message; add \"end\":true when it closes the conversation.");
+    expect(req.user).toContain("Each owed DM is one answer (one or more \"parts\"); add \"end\":true when it closes the conversation.");
     expect(req.user).toContain("- messaged @mira_sol: See you tonight?");
     expect(req.user).toContain("[Ana did]");
     expect(req.user).toContain(`replied to #${target}`);
@@ -326,7 +326,8 @@ describe("wealth, first counts, replies mode, payments", () => {
   it("seed and refresh ask for replies under the top posts", () => {
     expect(phoneBatch({ mode: "seed", handset: h0("lively"), ...opts }).user).toMatch(/top 3 posts write up to 5 replies/);
     expect(phoneBatch({ mode: "seed", handset: h0("light"), ...opts }).user).toMatch(/top 2 posts write up to 3 replies/);
-    expect(phoneBatch({ mode: "refresh", handset: h0("lively"), ...opts }).user).toMatch(/top 3 posts write up to 5 replies/);
+    /* a refresh runs after every story reply on Lively: a smaller thread */
+    expect(phoneBatch({ mode: "refresh", handset: h0("lively"), ...opts }).user).toMatch(/top 2 posts write up to 4 replies/);
   });
   const withPost = (level) => mergeBatch(h0(level), { posts: [{ by: "bob", text: "root post" }] }, { ...opts, mode: "seed" });
   it("replies mode: budget, one post only, merged with its ref under the cap", () => {
@@ -363,20 +364,15 @@ describe("wealth, first counts, replies mode, payments", () => {
     expect(out.people["npc:harbour_co"]).toBeUndefined();
     expect(out.tick.pending).toBe(false);
   });
-  it("a transfer to a story character owes their reaction", async () => {
+  it("a transfer owes nobody a reaction: it is a fact the batch and the story read", async () => {
     const { transfer } = await import("../src/lib/phone.js");
     const h = transfer(h0("light"), { to: "char:mira", toName: "Mira", amount: 20 });
-    const slots = owedSlots({ handset: h, messages, characters });
-    expect(slots).toEqual([expect.objectContaining({ kind: "transfer", by: "char:mira", amount: 20, story: true })]);
-    const user = phoneBatch({ mode: "respond", handset: h, ...opts }).user;
-    expect(user).toMatch(/reacts to the 20 Ana sent them/);
-    expect(user).toContain("[Money]\nAna sent 20 to Mira Sol.\nReact to the amount in character: thanks, surprise, guilt, suspicion or refusal");
-    /* the answer fills the slot as a DM */
-    const out = mergeBatch(h, { dms: [{ from: "mira_sol", text: "You didn't have to!" }] }, { ...opts, mode: "respond", anchor: A, owed: slots });
-    expect(out.threads["char:mira"].map((m) => m.text)).toEqual(["You didn't have to!"]);
-    /* another account follows the DM chance, as a plain dm slot */
+    expect(owedSlots({ handset: h, messages, characters })).toEqual([]);
+    const user = phoneBatch({ mode: "refresh", handset: h, ...opts }).user;
+    expect(user).toContain("- sent 20 to @mira_sol");
+    expect(user).not.toMatch(/\[Money\]|React to the amount|reacts to the 20/);
     const bo = transfer(normalizeHandset({ ...h0("light"), people: { "npc:bo": { key: "npc:bo", handle: "bo", name: "Bo" } } }), { to: "npc:bo", amount: 5 });
-    for (const s of owedSlots({ handset: bo, messages, characters })) expect(s).toMatchObject({ kind: "dm", what: "transfer", story: false });
+    expect(owedSlots({ handset: bo, messages, characters })).toEqual([]);
   });
 });
 
@@ -648,7 +644,7 @@ describe("stories, notifications, DM etiquette, waiting reactions", () => {
       expect(lor(h, slots[0].dueAt - 1)).toEqual([]);
       for (let seed = 0; seed < 20; seed++) expect(lor(h, 100 + 1440, away, seed)).toEqual(slots);
       const req = phoneBatch({ mode: "refresh", handset: h, messages, characters: away, persona: { name: "Ana" }, clockNow: 100 + 1440 });
-      expect(req.user).toMatch(/r1: @mira_sol asked Ana "You there\?" 1 day ago; Ana read it and never answered\. One message in character .*or nothing \("text":""\) \(dm\)/);
+      expect(req.user).toMatch(/r1: @mira_sol asked Ana "You there\?" a while ago; Ana read it and never answered\. One message in character .*or nothing \("text":""\) \(dm\)/);
     });
 
     it("no nudge for a line that asks nothing or ended it, from a fan, or from someone in the scene", () => {
@@ -691,7 +687,7 @@ describe("stories, notifications, DM etiquette, waiting reactions", () => {
       /* a time skip owes them too, with how late they are */
       const req = phoneBatch({ mode: "world", handset: h, messages, characters, persona: { name: "Ana" }, clockNow: 500 });
       expect(req.owed).toEqual([expect.objectContaining({ what: "answer", by: "npc:zed" })]);
-      expect(req.user).toContain(`answers Ana's message: "hi" (dm; they read and answer it 5 hours after it was sent, and the answer can show that)`);
+      expect(req.user).toContain(`answers Ana's message: "hi" (dm)`);
       expect(req.user).toContain("and the owed items in [Owed]");
     });
 
@@ -761,7 +757,7 @@ describe("stories, notifications, DM etiquette, waiting reactions", () => {
     it("the prompt says which threads are over, and why nobody writes again", () => {
       const req = phoneBatch({ mode: "refresh", handset: ended(), messages, characters, persona: { name: "Ana" }, clockNow: 600 });
       expect(req.user).toContain("Messages with @mira_sol (over, ended 8 hours ago; nobody writes here without a new reason):");
-      expect(req.user).toContain("  @mira_sol (8h ago): night!");
+      expect(req.user).toContain("  @mira_sol: night!");
       expect(req.system).toContain("DMs are conversations that end");
       expect(req.system).toContain('"end":false');
       expect(req.user).toContain("a closed one is reopened only for a real new reason, at most one.");
@@ -834,7 +830,7 @@ describe("the phone's clock in a merge (at, ago, order)", () => {
   it("a reply goes up between its parent and now; a DM line and a story at now", () => {
     const h = mergeBatch(clocked(), {
       posts: [{ by: "a1", text: "parent", ago: "40m", replies: [{ by: "b", text: "r1" }, { by: "c", text: "r2" }] }],
-      stories: [{ by: "s1", text: "a story" }],
+      stories: [{ by: "mira_sol", text: "a story" }],
       dms: [{ from: "d1", text: "hi" }],
     }, { ...opts, mode: "refresh", anchor: A, clockNow: 1000, window: 60 });
     const parent = h.posts.find((p) => p.text === "parent");
@@ -848,7 +844,7 @@ describe("the phone's clock in a merge (at, ago, order)", () => {
   });
 
   it("a refresh may bring comments on a story already up, which raise its replies", () => {
-    const h = mergeBatch(clocked(), { stories: [{ by: "s1", text: "a story" }] }, { ...opts, mode: "refresh", anchor: A, clockNow: 1000, window: 60 });
+    const h = mergeBatch(clocked(), { stories: [{ by: "mira_sol", text: "a story" }] }, { ...opts, mode: "refresh", anchor: A, clockNow: 1000, window: 60 });
     const id = h.stories[0].id;
     expect(h.stories[0].stats.replies).toBe(0);
     const req = phoneBatch({ mode: "refresh", handset: h, ...opts, minutes: 60 });
@@ -897,10 +893,10 @@ describe("reply counts follow the stats (merge)", () => {
 describe("time on the phone (prompt)", () => {
   const seededH = (extra = {}) => ({ ...h0("light"), tick: { ...h0("light").tick, seeded: true, n: 1 }, ...extra });
   it("a story's ago stays under a day", () => {
-    const h = mergeBatch(seededH(), { stories: [{ by: "bob", text: "old", ago: "3d" }] }, { ...opts, mode: "world", anchor: A, clockNow: 10000, window: 10000 });
+    const h = mergeBatch(seededH(), { stories: [{ by: "mira_sol", text: "old", ago: "3d" }] }, { ...opts, mode: "world", anchor: A, clockNow: 10000, window: 10000 });
     expect(h.stories[0].at).toBe(10000 - (1440 - 60));
   });
-  it("an hour on the phone past the last story message: nobody is in the scene; the prompt says time passed", async () => {
+  it("an hour on the phone past the last story message: nobody is in the scene; the prompt names no time", async () => {
     const { storyPeople } = await import("../src/lib/phoneBatch.js");
     const msgs = [{ id: "m1", role: "user", content: "Hi Mira.", wt: 0 }, { id: "m2", role: "assistant", content: "Mira smiles.", wt: 5 }];
     const character = { id: "mira", name: "Mira Sol", description: "A barista." };
@@ -909,8 +905,7 @@ describe("time on the phone (prompt)", () => {
     expect(storyPeople({ chat, character, handset: near, userName: "Ana", messages: msgs })[0].present).toBe(true);
     const far = seededH({ clock: { min: 65, at: { id: "m2", swipe: 0 }, step: "sync", last: 0 } });
     expect(storyPeople({ chat, character, handset: far, userName: "Ana", messages: msgs })[0].present).toBe(false);
-    expect(phoneBatch({ mode: "refresh", handset: far, ...opts, messages: msgs }).user).toMatch(/\[Where the story stands\]\nAbout 1 hour has passed since the last story message; people are no longer in that scene unless they said so\./);
-    expect(phoneBatch({ mode: "refresh", handset: seededH({ clock: { min: 10, at: { id: "m2", swipe: 0 }, step: "sync", last: 0 } }), ...opts, messages: msgs }).user).not.toMatch(/has passed since the last story message/);
+    expect(phoneBatch({ mode: "refresh", handset: far, ...opts, messages: msgs }).user).not.toMatch(/has passed|hours? ago|minutes? ago/);
   });
   it("world payments carry the batch's minute", () => {
     const h = mergeBatch(seededH(), { payments: [{ from: "Employer", to: "you", amount: 100, note: "wages" }] }, { ...opts, mode: "refresh", anchor: A, clockNow: 777 });
@@ -922,12 +917,13 @@ describe("Sync to chat (prompt)", () => {
   const msgs = [{ id: "g", role: "assistant", content: "Mira waves." }];
   for (let i = 1; i <= 4; i++) msgs.push({ id: `u${i}`, role: "user", content: `Ana line ${i}` }, { id: `r${i}`, role: "assistant", content: `Mira line ${i}` });
   const h = { ...h0("light"), tick: { ...h0("light").tick, seeded: true, n: 1 }, clock: { min: 0, at: { id: "u2", swipe: 0, any: true }, sync: { id: "u2", swipe: 0, any: true }, step: "sync", last: 0 } };
-  it("carries the story since the last sync and asks for elapsed", () => {
+  it("carries the story since the last sync and asks for the scene, never for time", () => {
     const req = phoneBatch({ mode: "refresh", sync: true, handset: h, ...opts, messages: msgs });
     expect(req.sync).toBe(true);
     expect(req.user).toContain("[The story since Ana's phone was last checked]\nMira Sol: Mira line 2\nAna: Ana line 3\nMira Sol: Mira line 3\nAna: Ana line 4\nMira Sol: Mira line 4");
     expect(req.user).not.toContain("Ana line 2");
-    expect(req.user).toMatch(/Return "elapsed": the whole minutes of story time these messages covered/);
+    expect(req.user).toMatch(/Return "scene": when and where the story is now/);
+    expect(req.user).not.toContain("elapsed");
     expect(req.maxTokens).toBe(budgetOf("light", "refresh").maxTokens);
     /* more than 6 messages: room for more */
     const all = { ...h, clock: { ...h.clock, sync: ROOT_ANCHOR, at: ROOT_ANCHOR } };
@@ -940,5 +936,88 @@ describe("Sync to chat (prompt)", () => {
     expect(parseBatch(J({ elapsed: "90 minutes" })).elapsed).toBe(90);
     expect(parseBatch(J({ elapsed: "soon" })).elapsed).toBeUndefined();
     expect(parseBatch(J({})).elapsed).toBeUndefined();
+  });
+});
+
+describe("the phone's voice (Shiro-Mixtape rules, typed on a phone)", () => {
+  it("every batch carries the voice rules; the profile asks how each person types", async () => {
+    const { PHONE_VOICE } = await import("../src/lib/phoneVoice.js");
+    for (const mode of ["setup", "refresh", "respond", "more", "replies"]) {
+      expect(phoneBatch({ mode, handset: h0("light"), ...opts }).system).toContain(PHONE_VOICE("Ana"));
+    }
+    expect(profileRequest({ persona: { name: "Ana" }, characters }).system).toMatch(/typing \(how they text and post/);
+    const p = parseProfile(J({ accounts: [{ key: "char:mira", fame: 1, typing: "all lowercase, says lmao" }] }));
+    const h = mergeProfile(h0("light"), p, { characters });
+    expect(h.people["char:mira"].traits.typing).toBe("all lowercase, says lmao");
+    expect(phoneBatch({ mode: "refresh", handset: h, ...opts }).user).toContain("types: all lowercase, says lmao");
+  });
+
+  it("a DM in parts is several bubbles; dashes, *actions* and wrapping quotes are cleaned", () => {
+    const out = mergeBatch(h0("lively"), {
+      dms: [{ from: "mira_sol", parts: ["omg", "\"wait are you serious\"", "*laughs* ok — come over"] }],
+      posts: [{ by: "bob", text: "\"long day — finally home\"" }],
+    }, { ...opts, mode: "refresh", anchor: A });
+    expect(out.threads["char:mira"].map((m) => m.text)).toEqual(["omg", "wait are you serious", "ok, come over"]);
+    expect(out.posts[0].text).toBe("long day, finally home");
+  });
+
+  it("new accounts keep how they type", () => {
+    const out = mergeBatch(h0("lively"), { accounts: [{ handle: "dockrat", name: "Dock Rat", typing: "no caps ever" }], posts: [{ by: "dockrat", text: "fog again" }] }, { ...opts, mode: "refresh", anchor: A });
+    expect(out.people["npc:dockrat"].traits.typing).toBe("no caps ever");
+  });
+
+  it("the batch may name the scene", () => {
+    expect(parseBatch(J({ scene: "Friday night · the docks" })).scene).toBe("Friday night · the docks");
+  });
+});
+
+describe("pickVoices: who writes the feed", () => {
+  const people = { "npc:a": { key: "npc:a", handle: "a", name: "A" }, "npc:b": { key: "npc:b", handle: "b", name: "B" } };
+  const cast = [
+    { key: "char:mira", name: "Mira", handle: "mira", present: true },
+    { key: "char:jon", name: "Jon", handle: "jon", present: false },
+  ];
+  it("a character in the scene never posts; at most one away character a batch; every theme shows up", async () => {
+    const { pickVoices, VOICE_THEMES } = await import("../src/lib/phoneBatch.js");
+    const h = normalizeHandset({ ...h0("lively"), people });
+    const themes = new Set();
+    for (let seed = 0; seed < 20; seed++) {
+      const v = pickVoices({ handset: h, characters: cast, seed, count: 5 });
+      expect(v).toHaveLength(5);
+      expect(v.some((x) => x.by === "char:mira")).toBe(false);
+      expect(v.filter((x) => x.by === "char:jon").length).toBeLessThanOrEqual(1);
+      for (const x of v) themes.add(x.theme);
+      expect(pickVoices({ handset: h, characters: cast, seed, count: 5 })).toEqual(v);
+    }
+    expect([...themes].sort()).toEqual([...VOICE_THEMES].sort());
+  });
+  it("the prompt lists the voices and says who is with the persona", () => {
+    const user = phoneBatch({ mode: "refresh", handset: h0("lively"), ...opts }).user;
+    expect(user).toMatch(/\[Voices this time\]\nThe new top-level posts come from these/);
+    expect(user).toContain("(with Ana now, so posts nothing;");
+  });
+});
+
+describe("<phone> tags in story replies", () => {
+  it("phoneTags reads kind, from, to and the text; kind defaults to text", async () => {
+    const { phoneTags } = await import("../src/lib/phone.js");
+    const t = phoneTags('She glances down. <phone kind="post" from="Mira Sol">new mural is up!!</phone> Then <phone from=\'Jon\'>u up?</phone><phone kind="text"> </phone>');
+    expect(t).toEqual([
+      { kind: "post", from: "Mira Sol", to: "", text: "new mural is up!!" },
+      { kind: "text", from: "Jon", to: "", text: "u up?" },
+    ]);
+  });
+  it("mergeInline files a text to the persona and a post on the reply; a swipe replaces them", async () => {
+    const { mergeInline } = await import("../src/lib/phoneBatch.js");
+    const reply = { id: "m2", role: "assistant", content: "" };
+    const seeded = { ...h0("light"), tick: { ...h0("light").tick, seeded: true } };
+    /* a thread already waiting on Ana: an inline text still lands (it happened in the story) */
+    let h = mergeBatch(seeded, { dms: [{ from: "mira_sol", text: "hey" }] }, { ...opts, mode: "refresh", anchor: A });
+    h = mergeInline(h, [{ kind: "text", from: "Mira Sol", to: "", text: "where are u" }, { kind: "post", from: "Mira Sol", text: "mural day" }, { kind: "text", from: "Mira Sol", to: "Jon", text: "not for Ana" }, { kind: "notify", from: "Bank", text: "ping" }], reply, opts);
+    expect(h.threads["char:mira"].map((m) => [m.text, m.src || null])).toEqual([["hey", null], ["where are u", "inline"]]);
+    expect(h.posts.filter((p) => p.src === "inline").map((p) => p.text)).toEqual(["mural day"]);
+    const again = mergeInline(h, [{ kind: "text", from: "Mira Sol", to: "", text: "nvm" }], reply, opts);
+    expect(again.threads["char:mira"].map((m) => m.text)).toEqual(["hey", "nvm"]);
+    expect(again.posts.some((p) => p.src === "inline")).toBe(false);
   });
 });

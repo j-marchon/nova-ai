@@ -139,14 +139,19 @@ export function summaryRequest({ previous, messages, userName, charName }) {
    shape. It is written by a side request every few replies rather than
    appended to each reply, so it costs nothing in the reply itself and never
    shows up in the chat. */
-export function sceneRequest({ previous, messages, userName, charName }) {
+export function sceneRequest({ previous, messages, userName, charName, people = [] }) {
+  /* Nova Scope with several main characters: one line each, so who is where,
+     wants what and knows what never blurs between them */
+  const each = people.length > 1
+    ? people.map((n) => `[${n}: here or elsewhere (where), appearance, clothing, state, what they want right now, what they know that others don't.]\n`).join("")
+    : `[${charName}: current appearance, clothing, state.]\n`;
   const system =
     "You keep the tracker for an ongoing roleplay: a short record of where the scene stands right now, so the next reply does not contradict it.\n\n" +
     "Answer in exactly this format and nothing else:\n" +
     "[day, date | time (morning, noon, afternoon, evening, night) | location | weather, temp°C]\n\n" +
-    `[${charName}: current appearance, clothing, state.]\n` +
+    each +
     `[${userName}: current appearance, clothing, state.]\n\n` +
-    "[Present side characters: name, role, objectives (if any).]\n\n" +
+    "[Present side characters: name, role, objective right now, mood toward " + userName + " (if any).]\n\n" +
     "[IMPORTANT STRINGS: possible threats, unresolved important threads, objects or details that matter to the story, and anything else that remains relevant.]\n\n" +
     "Keep it factual and concise, under 400 tokens. Estimates are allowed for day, date, time and weather; never invent anything else the story has not established. Never use em-dashes. " +
     `${LANGUAGE}`;
@@ -202,6 +207,9 @@ export function worldSceneRequest({ previous, messages, userName, worldName, cha
     "Answer in exactly this format and nothing else:\n" +
     "[day, date | time (morning, noon, afternoon, evening, night) | location | weather, temp°C]\n\n" +
     "[Here: everyone present in the scene, and what each of them is doing right now.]\n" +
+    /* one line per character present, as in a Scope chat (sceneRequest), so
+       who wants and knows what never blurs between them */
+    "[Name: appearance, clothing, state, what they want right now, what they know that others don't.]\n(one block for each character of the world who is present)\n" +
     `[${userName}: current appearance, clothing, state.]\n\n` +
     `[Elsewhere:\n- Name: where they are, what they are up to and why\n(one line for every character of the world who is not present)]\n\n` +
     '[Happening: one thing going on off-screen right now that could reach this scene, or "quiet".]\n\n' +

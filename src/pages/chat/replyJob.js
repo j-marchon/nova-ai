@@ -4,7 +4,9 @@ import { addHappening, cleanNote, withChatMemory, memoryCovered, memoryDue, pars
 import { anchorOf } from "../../lib/anchor.js";
 import { phoneAccounts, phoneNote } from "../../lib/phone.js";
 import { messageStamp } from "../../lib/phoneClock.js";
-import { phoneReplyStarting, requestPhone } from "./phoneJob.js";
+import { hasStoryTags, playNote, playOf, storyParts } from "../../lib/play.js";
+import { showToast } from "../../lib/toast.js";
+import { phoneAfterReply, phoneInlineReply, phoneReplyStarting, requestPhone } from "./phoneJob.js";
 import { bannedHits, bannedList, buildApiMessages } from "../../lib/prompt.js";
 import { chatBooks } from "../../lib/lore.js";
 import { NOT_A_PERSON, cardScanRequest, castMember, describeRequest, ensembleOf, ensembleTitle, newFromCard, parseCardCast, scopeCandidates, scopeNote, scopeOf, takeContinue } from "../../lib/scope.js";
@@ -60,6 +62,7 @@ export function startReply({ getData, update, chatId, kind = "generate", history
   /* the phone never holds a reply up: on a local endpoint its batch steps
      aside and runs again after (phoneJob.js) */
   phoneReplyStarting(chatId, getData().settings);
+  const lastBefore = chat.messages.at(-1)?.id;
   const stream = createStreamStore();
   stream.set({ kind, opts, history, chainOn: false });
   const label = kind === "continue" ? "Continue" : kind === "impersonate" ? "Impersonate" : chat.kind === "universe" ? "Universe Reply" : "Character Reply";
@@ -74,7 +77,12 @@ export function startReply({ getData, update, chatId, kind = "generate", history
       else if (!handle.signal.aborted) return result;
     }
     else await job.generate(history || chat.messages, opts);
-  }).catch(() => {}).finally(() => replies.delete(chatId));
+  }).catch(() => {}).finally(() => {
+    replies.delete(chatId);
+    /* a new story reply moves the phone on by itself (a swipe does not) */
+    const after = getData().chats.find(c => c.id === chatId)?.messages.at(-1);
+    if (kind === "generate" && !opts.swipeOf && after?.role === "assistant" && after.id !== lastBefore) phoneAfterReply(chatId, { getData, update });
+  });
   replies.set(chatId, promise);
   return promise;
 }
@@ -284,6 +292,8 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
       const reply = { id: uid(), role: "assistant", content: text, at: Date.now(),
         ...(leadName ? { speaker: leadName, ...(lead.characterId ? { speakerId: lead.characterId } : {}) } : {}),
         ...(via ? { via } : {}),
+        /* a turn the scene played on its own (Nova Scope carry): which one */
+        ...(scopeStep > 0 ? { auto: scopeStep + 1 } : {}),
         ...(kept.reasoning ? kept : {}) };
       const anchor = history.at(-1)?.id;
       await saveReply(c => {
@@ -296,6 +306,15 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
         const saved = wt === null ? reply : { ...reply, wt };
         return { ...c, updatedAt: Date.now(), messages: [...c.messages.slice(0, at + 1), saved, ...c.messages.slice(at + 1)] };
       }, controller.signal);
+      /* its <phone> tags go on the phone (a swipe replaces the old one's) */
+      if (/<phone\b/i.test(text) || swipeOf) phoneInlineReply(chatId, swipeOf ? swipeOf.id : reply.id, { getData, update });
+      /* a played universe: what the reply gave, took or marked, as a notice */
+      if (isUni && playOf(universe).on && hasStoryTags(text)) {
+        const parts = storyParts(text);
+        const moved = parts.filter((p) => p.type === "gain" || p.type === "lose").map((p) => `${p.type === "gain" ? "+" : "−"}${p.n} ${p.thing}`);
+        if (moved.length) showToast(moved.join(" · "));
+        for (const p of parts) if (p.type === "popup") showToast(p.title ? `${p.title}: ${p.text}` : p.text);
+      }
     };
 
     /* The ban list. A reply that uses a banned phrase is rewritten once,
@@ -330,7 +349,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
         const vars = { ...varsBase };
         const messages = buildApiMessages({
           character, universe, ensemble, persona,
-          memory: chat.memory, scene: chat.scene, lorebooks: books,
+          memory: chatRef.current?.memory ?? chat.memory, scene: chatRef.current?.scene ?? chat.scene, lorebooks: books,
           authorsNote: chat.authorsNote,
           username: userName, history, settings: scoping ? scopeSettings : mine, extra: turnExtra,
           scope: scoping
@@ -424,7 +443,8 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
       setIsThinking(false);
     }
     if (scoping && live.carry && cont && !swipeOf && scopeStep + 1 < live.turns && !handle.signal.aborted && !stream.get().stopChain) {
-      stream.set({ chainOn: true, paused: true, text: "", think: "" });
+      /* which turn plays next ("2/3"), for the strip */
+      stream.set({ chainOn: `${scopeStep + 2}/${live.turns}`, paused: true, text: "", think: "" });
       await new Promise(resolve => setTimeout(resolve, 900));
       if (!handle.signal.aborted && !stream.get().stopChain) await generate(chatRef.current.messages, { continueScene: true, scopeStep: scopeStep + 1 });
       stream.set({ chainOn: false });
@@ -462,7 +482,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
       const base = { previous: prev?.text?.trim() || "", messages: sceneWindow(messages, prev), ...noteNames };
       const req = isUni
         ? worldSceneRequest({ ...base, worldName: universe?.name, characters: universe?.characters, locations: universe?.locations })
-        : sceneRequest(base);
+        : sceneRequest({ ...base, people: scopeOf(chatRef.current).mode !== "off" ? [character, ...ensemble].filter(Boolean).map((c) => c.name) : [] });
       const res = await completeText({ settings: data.settings, stream: true, activity, signal: activity.signal, ...req, maxTokens: isUni ? 700 : 600 });
       if (activity.signal.aborted) return;
       if (res.cost != null || res.tokensIn != null) recordSpend(res, { side: true });
@@ -697,13 +717,15 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
       const scoping = scopeOf(chatRef.current).mode !== "off";
       const messages = buildApiMessages({
         character, universe, ensemble, persona,
-        memory: chat.memory, scene: chat.scene, lorebooks: books,
+        memory: chatRef.current?.memory ?? chat.memory, scene: chatRef.current?.scene ?? chat.scene, lorebooks: books,
         authorsNote: chat.authorsNote,
         username: userName,
         history: chatRef.current.messages.slice(0, i + 1),
         settings: scoping ? scopeSettings : data.settings,
         mode: "continue",
         extra: "[Continue your last message from exactly where it stopped. Do not repeat anything already written; write only the new text.]",
+        /* the cast and the voice rules hold while continuing too */
+        scope: scoping ? scopeNote({ scope: scopeOf(chatRef.current), character, universe, ensemble, userName }) : null,
         vars,
         seed: chatId,
         loreTimed: chatRef.current.loreTimed,
@@ -747,6 +769,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
     return {
       world: isUni ? visibleLog(c) : undefined,
       phone: phoneNote(c, { userName, nameOf: accountsOf(c).nameOf }) || undefined,
+      play: isUni ? playNote(universe, c.messages, userName) || undefined : undefined,
     };
   };
 

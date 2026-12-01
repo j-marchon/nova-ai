@@ -6,6 +6,8 @@ import { trimHistory } from "./window.js";
 import { activeSummary, memoryCovered } from "./memory.js";
 import { DEFAULT_LORE_BUDGET, DEFAULT_SCAN_DEPTH, selectLore } from "./lore.js";
 import { runMacros } from "./macros.js";
+import { PLAY_RULES, playOf } from "./play.js";
+import { SCENE_VOICE } from "./storyVoice.js";
 import { applyPromptRegex, chatRegex, depthPromptOf } from "./tavern.js";
 import { searchRelevantContext } from "./rag.js";
 
@@ -165,7 +167,7 @@ const listNames = (names) =>
 export function buildApiMessages({
   character, universe, ensemble = [], persona, username, history, settings,
   extra, memory, scene, mode, direction, lorebooks, scope, vars = {}, seed,
-  world, phone,
+  world, phone, play,
   authorsNote, recalledContext, loreTimed, onLoreTimed,
 }) {
   const userName = persona?.name || username || "You";
@@ -238,6 +240,10 @@ export function buildApiMessages({
       `- When the private tracker or [Elsewhere lately] mentions something happening elsewhere, let it surface when it would naturally reach this place, never all at once and never as a summary.\n` +
       `- Stay consistent with the world's rules and places. Never write ${userName}'s words, actions or thoughts.`;
     sys += `\n\nSeveral characters may appear in the same reply when it makes sense. When more than one speaks, begin each of their spoken blocks with **Name:** on its own line. That is the only place double asterisks are allowed.`;
+    /* the scene rules Nova Scope uses (storyVoice.js), here with or without Scope */
+    sys += `\n\n[How a scene with several people reads]\n${SCENE_VOICE(userName).join("\n")}`;
+    /* played like a story game (play.js): the rules here, the state in the tail */
+    if (playOf(universe).on) sys += `\n\n${PLAY_RULES(userName, playOf(universe))}`;
   } else if (isEnsemble) {
     /* The host's card and every linked card, in full, in one fixed block:
        the same bytes every turn, so the prefix cache holds. Who leads a
@@ -486,6 +492,7 @@ export function buildApiMessages({
     : [];
   if (elsewhere.length) ambient.push(`[Elsewhere lately (off-screen; known here only once it plausibly reaches this place):\n${elsewhere.map((t) => `- ${t}`).join("\n")}]`);
   if (typeof phone === "string" && phone.trim()) ambient.push(phone.trim());
+  if (typeof play === "string" && play.trim()) ambient.push(play.trim());
 
   /* ---------- writing your next message ----------
 

@@ -319,14 +319,17 @@ describe("phoneNote", () => {
     const offNote = phoneNote(chatWith({ ...h, level: "off" }), { userName: "Ana", nameOf: (k) => (k === "char:mira" ? "Mira" : null) });
     expect(offNote.split("\n").slice(1)).toEqual(['- Mira texted Ana: "hey" (unread)', '- Ana posted: "Long day."]']);
     expect(phoneNote(chatWith(emptyHandset("light")), { userName: "Ana" })).toBe("");
-    expect(phoneNote(chatWith(h, [msg("g")]), { userName: "Ana" })).toBe("");
+    expect(phoneNote(chatWith({ ...h, inline: false }, [msg("g")]), { userName: "Ana" })).toBe("");
+    /* set up and on: the story may show phone things itself, unless turned off */
+    expect(phoneNote(chatWith(h, [msg("g")]), { userName: "Ana" })).toMatch(/^\[Phones in the story: .*<phone kind="text\|post\|notify" from="Name">/);
+    expect(phoneNote(chatWith({ ...h, level: "off" }, [msg("g")]), { userName: "Ana" })).not.toContain("<phone");
   });
   it("puts the persona and story characters first and stays short", () => {
     let h = mergeTick(emptyHandset("lively"), {
       murmur: Array.from({ length: 6 }, (_, i) => ({ by: `npc${i}`, text: `Stranger chatter number ${i} `.repeat(6) })),
       messages: [{ from: "mira", text: "Meet me at the bridge" }],
     }, { anchor: A("r1"), keyOf });
-    h = addPost(h, { text: "Long day." }, A("r1"));
+    h = { ...addPost(h, { text: "Long day." }, A("r1")), inline: false };
     const note = phoneNote(chatWith(h), { userName: "Ana", nameOf: (k) => (k === "char:mira" ? "Mira" : null) });
     expect(note.length).toBeLessThanOrEqual(PHONE_NOTE_MAX);
     expect(note.startsWith("[On the phones lately")).toBe(true);
@@ -504,15 +507,17 @@ describe("switching off, items' in-world minute (round 4)", () => {
     expect(addPost(emptyHandset("light"), { text: "x" }, A("r1")).posts[0].at).toBeUndefined();
   });
 
-  it("social.js reads ages and counts off the phone's clock", async () => {
+  it("social.js labels an item by its story beat, never by a clock; counts follow the phone's clock", async () => {
     const { ageLabel, shownStats } = await import("../src/components/phone/social.js");
     const messages = story(2);
     const h = { ...emptyHandset("light"), tick: { ...emptyHandset("light").tick, seeded: true }, clock: { min: 1000, at: A("r2"), step: "1h", last: 1000 } };
     const post = { id: "p", by: "npc:a", kind: "post", text: "x", stats: { likes: 1, reposts: 0, replies: 0, quotes: 0 }, pot: { likes: 500, reposts: 0, replies: 0, quotes: 0 }, t0: 0, at: 1000 - 180, anchor: A("r1") };
-    expect(ageLabel(post, messages, h)).toBe("3h");
-    expect(ageLabel({ ...post, at: 1000 - 3 * 1440 }, messages, h)).toBe("3d");
-    /* without a handset: the old reply clock (1 reply since r1 x 30 minutes) */
-    expect(ageLabel(post, messages)).toBe("30m");
+    /* hung on the newest message: now; on an older beat: "earlier", or that beat's scene when the story moved on */
+    expect(ageLabel({ ...post, anchor: A(messages.at(-1).id) }, messages, h)).toBe("now");
+    expect(ageLabel(post, messages, h)).toBe("earlier");
+    const scened = { ...h, scenes: { r1: "Friday night · the docks", [messages.at(-1).id]: "Saturday morning · home" } };
+    expect(ageLabel(post, messages, scened)).toBe("Friday night");
+    expect(ageLabel(post, messages, { ...h, scenes: { r1: "Friday night · the docks" } })).toBe("earlier");
     expect(shownStats(post, messages, [], h).likes).toBeGreaterThan(shownStats(post, messages, []).likes);
   });
 });
@@ -586,12 +591,13 @@ describe("DM waits (handset.dmWait)", () => {
     expect(normalizeHandset({ ...old, threads: { "char:mira": [{ ...old.threads["char:mira"][0], tick: 1 }] } }).dmWait).toEqual({});
   });
 
-  it("closenessOf: partner 3, story 2, friend 2, someone who wrote 1, cold 0, an outlet that did not open 0", () => {
+  it("closenessOf: partner 3, a story character 1 (2 once they have texted), friend 2, someone who wrote 1, cold 0, an outlet that did not open 0", () => {
     const h = seeded({ people });
     const me = (id) => ({ id, from: YOU, text: "x", tick: 1, anchor: A("r1") });
     const them = (id, from) => ({ id, from, text: "x", tick: 1, anchor: A("r1") });
     expect(closenessOf(h, "npc:lee", [])).toBe(3);
-    expect(closenessOf(h, "char:mira", [])).toBe(2);
+    expect(closenessOf(h, "char:mira", [])).toBe(1);
+    expect(closenessOf(h, "char:mira", [me("a"), them("b", "char:mira")])).toBe(2);
     expect(closenessOf(h, "npc:kim", [])).toBe(2);
     expect(closenessOf(h, "npc:zed", [me("a"), them("b", "npc:zed")])).toBe(1);
     expect(closenessOf(h, "npc:zed", [me("a")])).toBe(0);
@@ -800,15 +806,15 @@ describe("phoneNote: since the last story message", () => {
   const msgs = [msg("u1", "user", { wt: 0 }), msg("r1", "assistant", { wt: 5 })];
   const line = (id, from, text, at) => ({ id, from, text, tick: 1, anchor: { id: "r1", swipe: 0, any: true }, at });
 
-  it("says how long passed and carries the DMs since, with the thread's state", () => {
+  it("carries the DMs since, with the thread's state, and names no time", () => {
     const h = base({
       clock: { min: 185, at: { id: "r1", swipe: 0, any: true }, step: "sync", last: 0 },
       threads: { "char:mira": [line("old", "char:mira", "earlier", 2), line("a", YOU, "Where are you?", 100), line("b", "char:mira", "Home. Good night.", 120)] },
     });
     const note = phoneNote(chatWith(h, msgs), { userName: "Ana", nameOf });
     const lines = note.split("\n");
-    expect(lines[0]).toBe("[Since the last story message, on Ana's phone (about 3 hours passed in the story):");
-    expect(note).toContain('Texts with Mira:\nAna: "Where are you?"\nMira: "Home. Good night."\n(conversation ended)\nContinue the story from here, after this time.]');
+    expect(lines[0]).toBe("[Since the last story message, on Ana's phone:");
+    expect(note).toContain('Texts with Mira:\nAna: "Where are you?"\nMira: "Home. Good night."\n(conversation ended)\nContinue the story from here.]');
     expect(note).not.toContain('earlier"\n(');
     /* the lines shown there are not repeated below */
     expect(note).not.toContain("Mira texted Ana: \"Home");
@@ -822,17 +828,16 @@ describe("phoneNote: since the last story message", () => {
     expect(note).toContain("Texts with Mira:\n…\n");
     expect(note.match(/^(Ana|Mira): "/gm)).toHaveLength(12);
     expect(note).toContain("(Mira has not read it yet)");
-    expect(note.split("\n")[0]).toContain("about 45 minutes passed");
   });
   it("stays inside its budget, and is absent before setup or with nothing since", () => {
     const long = Array.from({ length: 12 }, (_, i) => line(`l${i}`, YOU, "x".repeat(200), 10 + i));
     const h = base({ clock: { min: 50, at: { id: "r1", swipe: 0, any: true }, step: "sync", last: 0 }, threads: { "char:mira": long } });
     const note = phoneNote(chatWith(h, msgs), { userName: "Ana", nameOf });
-    const block = note.slice(0, note.indexOf("after this time.]") + "after this time.]".length);
+    const block = note.slice(0, note.indexOf("from here.]") + "from here.]".length);
     expect(block.length).toBeLessThanOrEqual(1600);
     expect(phoneNote(chatWith({ ...h, tick: { ...h.tick, seeded: false } }, msgs), { userName: "Ana", nameOf })).not.toContain("Since the last story message");
-    /* 5 minutes and nothing done: no block */
-    expect(phoneNote(chatWith(base({ clock: { min: 10, at: { id: "r1", swipe: 0, any: true }, step: "sync", last: 0 } }), msgs), { userName: "Ana" })).toBe("");
+    /* nothing done since, however long: no block (and with tags off, no tag rule) */
+    expect(phoneNote(chatWith(base({ inline: false, clock: { min: 500, at: { id: "r1", swipe: 0, any: true }, step: "sync", last: 0 } }), msgs), { userName: "Ana" })).toBe("");
   });
 });
 

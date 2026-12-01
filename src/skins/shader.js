@@ -11,12 +11,13 @@
      of the chosen background among the skin's backgrounds, from 0), `ptr` (the pointer,
      0..1, eased) or `flow` (how far the page has been scrolled, in screens,
      eased) is given them, and then the page gets the same motion as CSS
-     variables on the root (--hx and --hy: the pointer, -1..1; --hf: a
-     slow drift plus the scroll, in pixels), so a skin's surfaces can catch
-     the same light as its background. Drawn at a
-     fraction of the screen's pixels, at most `fps` times a second, never
-     while the app is hidden, and held on one still frame when motion is
-     Calm or Off (the scene decides).
+     variables on the root (--hx and --hy: the pointer, -1..1; --hf: the
+     scroll, in pixels), written only when they change, so a skin's
+     surfaces can catch the same light as its background. Drawn at a
+     fraction of the screen's pixels, at most `fps` times a second (30 at
+     most, 20 on a weak device: html[data-weak], main.jsx), never while the
+     app is hidden, and held on one still frame when motion is Calm or Off
+     or a chat is open (the scene decides).
    - "glyph": a small canvas drawn over Nova's mark on the startup screen.
      Inputs: tex (the app's logo), t, px (one texel) and the pack's own.
 
@@ -24,7 +25,8 @@
    the skin's still layers carry the look. */
 
 const VERT = `attribute vec2 p; varying vec2 v; void main() { v = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }`;
-const MAX_PIXELS = 280000;
+const weak = () => typeof document !== "undefined" && !!document.documentElement.dataset.weak;
+const maxPixels = () => (weak() ? 120000 : 280000);
 
 function program(gl, frag) {
   const sh = (type, src) => {
@@ -102,16 +104,16 @@ export function startField(canvas, spec) {
   const uFlow = gl.getUniformLocation(prog, "flow");
   const follows = !!(uPtr || uFlow);
   setUniforms(gl, prog, spec.uniforms);
-  const frameMs = 1000 / (spec.fps || 30);
+  const frameMs = 1000 / Math.min(spec.fps || 30, weak() ? 20 : 30);
   if (follows) trackMotion();
 
-  let raf = 0, last = 0, running = false, lastDraw = performance.now(), lastVars = 0;
+  let raf = 0, last = 0, running = false, lastDraw = performance.now(), lastVars = 0, vars = "";
   /* the moment a still frame shows, so it stays the same frame */
   let frozen = performance.now(), drawn = false;
   let t0 = performance.now() - 40000 * Math.random();
   const size = () => {
     const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;
-    const scale = Math.min(.5, Math.sqrt(MAX_PIXELS / Math.max(1, w * h)));
+    const scale = Math.min(.5, Math.sqrt(maxPixels() / Math.max(1, w * h)));
     const cw = Math.max(32, Math.round(w * scale)), ch = Math.max(32, Math.round(h * scale));
     if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
     gl.viewport(0, 0, cw, ch);
@@ -127,13 +129,20 @@ export function startField(canvas, spec) {
       lastDraw = now;
       if (uPtr) gl.uniform2f(uPtr, motion.x, motion.y);
       if (uFlow) gl.uniform1f(uFlow, motion.flow);
-      /* the page's own surfaces follow the same light, at a gentler rate */
-      if (now - lastVars > 45) {
+      /* the page's own surfaces follow the same light, at a gentler rate,
+         and only when it moved: each write restyles the whole page. A weak
+         device leaves them still. */
+      if (now - lastVars > 45 && !weak()) {
         lastVars = now;
-        const st = document.documentElement.style;
-        st.setProperty("--hx", (motion.x * 2 - 1).toFixed(3));
-        st.setProperty("--hy", (motion.y * 2 - 1).toFixed(3));
-        st.setProperty("--hf", (t * 9 + motion.flow * 520).toFixed(1));
+        const hx = (motion.x * 2 - 1).toFixed(2), hy = (motion.y * 2 - 1).toFixed(2), hf = (motion.flow * 520).toFixed(0);
+        const next = `${hx} ${hy} ${hf}`;
+        if (next !== vars) {
+          vars = next;
+          const st = document.documentElement.style;
+          st.setProperty("--hx", hx);
+          st.setProperty("--hy", hy);
+          st.setProperty("--hf", hf);
+        }
       }
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);

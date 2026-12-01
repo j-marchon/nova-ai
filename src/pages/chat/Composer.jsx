@@ -1,6 +1,6 @@
 import { MotionList } from "../../components/motion/MotionList.jsx";
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { FastForward, Plus, Reply, Send, Smartphone, SlidersHorizontal, Sparkles, Square, UserRound, Users, X } from "lucide-react";
+import { Compass, FastForward, Plus, Reply, Send, Smartphone, SlidersHorizontal, Sparkles, Square, UserRound, Users, X } from "lucide-react";
 import { AccBtn, Button, selStyle, SwapIcon } from "../../components/ui.jsx";
 import { suggestSlashCommands } from "../../lib/slash.js";
 import { uid } from "../../lib/util.js";
@@ -18,7 +18,7 @@ import { showToast } from "../../lib/toast.js";
    what you send through `actions.send`. */
 export const Composer = memo(forwardRef(function Composer({
   actions, busy, scopeActive, canContinue, impersonating, sendAs, scope = { mode: "off", cast: [] },
-  styleName, styleColor, styleOn = false, noteOn = false, modelName, modelFull, modelOn = false, look, phoneUnread = 0, phoneOn = false,
+  styleName, styleColor, styleOn = false, noteOn = false, modelName, modelFull, modelOn = false, look, phoneUnread = 0, phoneOn = false, hub = null,
 }, ref) {
   const [draft, setDraft] = useState("");
   const scopeOn = scope.mode !== "off";
@@ -250,7 +250,7 @@ export const Composer = memo(forwardRef(function Composer({
             greyed out while it is off: reply style, author's note, Nova
             Scope, the phone (which also carries its count) and the model,
             lit whenever one is picked. */}
-        <div className="nv-composer-island" role="toolbar" aria-label="Chat options">
+        <div className="nv-composer-island" role="toolbar" aria-label="Chat options" data-wheel-x>
           <IslandBtn icon={Reply} label="Reply style" title={`Reply style: ${styleName}`} on={styleOn} onClick={() => actions.openStyle()} />
           <IslandBtn icon={SlidersHorizontal} label={noteOn ? "Quick tweaks (on)" : "Quick tweaks"} title={noteOn ? "Quick tweaks: on" : "Quick tweaks"} on={noteOn} onClick={() => actions.openNote()} />
           <IslandBtn
@@ -280,6 +280,27 @@ export const Composer = memo(forwardRef(function Composer({
           <IslandBtn icon={Sparkles} label="Model" title={modelFull || modelName} on={modelOn} onClick={() => actions.openModel()} />
         </div>
         <div className="nv-composer-tools">
+        {/* a universe's actions and news (UniverseHub.jsx), lit with a count
+            while the newest reply waits for your move */}
+        {hub != null && (
+          <button
+            type="button"
+            onClick={() => actions.openHub?.()}
+            className={`relative p-2.5 rounded-full shrink-0 ${hub ? "nv-breathe" : ""}`}
+            style={hub ? selStyle(true) : { background: "var(--color-zinc-800)", color: "var(--color-zinc-300)" }}
+            data-on={hub ? "1" : undefined}
+            aria-label={hub ? `Actions and news, ${hub} waiting` : "Actions and news"}
+            title="Actions and news"
+            data-testid="hub-button"
+          >
+            <Compass size={15} />
+            {hub > 0 && (
+              <span data-testid="hub-badge" aria-hidden className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full text-[9px] font-semibold leading-4 text-center pointer-events-none" style={{ background: "var(--nv-ink)", color: "var(--nv-bg)" }}>
+                {hub}
+              </span>
+            )}
+          </button>
+        )}
         {/* attach a picture, write your reply for you, send as someone
             else, quick replies */}
         <button

@@ -123,14 +123,18 @@ export function LayeredScene({ scenes, sceneId, base = "", invert = false, class
   }, []);
   const scene = (scenes || []).find((s) => s.id === sceneId) || scenes?.[0];
   const comp = scene?.[orient] || scene?.desktop || scene?.phone;
-  const parts = useMemo(() => (comp ? effectParts(comp.fx, `${scene.id}:${orient}`) : []), [comp, scene, orient]);
+  /* a weak device (html[data-weak], main.jsx) gets the layers without the glints, sweeps and motes */
+  const parts = useMemo(() => (comp && !document.documentElement.dataset.weak ? effectParts(comp.fx, `${scene.id}:${orient}`) : []), [comp, scene, orient]);
   const root = useRef(null);
   const [ready, setReady] = useState(false);
 
-  /* shown once the plate has decoded, so it never flashes in half-drawn */
+  /* shown once the plate has decoded, so it never flashes in half-drawn;
+     the plate is the first layer the stylesheet shows (a skin may hide
+     the first in one mode, and decoding it then is wasted memory) */
   useEffect(() => {
     setReady(false);
-    const plate = comp?.layers?.[0];
+    const node = [...(root.current?.querySelectorAll("[data-layer]") || [])].find((n) => getComputedStyle(n).display !== "none");
+    const plate = node ? comp?.layers?.[Number(node.dataset.layer)] : comp?.layers?.[0];
     if (!plate) return undefined;
     let alive = true;
     const img = new Image();

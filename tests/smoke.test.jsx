@@ -309,11 +309,11 @@ describe("several of your characters in one chat", () => {
     expect(textOf()).toContain("The Crew");
   });
 
-  it("shows a reply with several speakers as one bubble, the names in bold, and sends every card", async () => {
+  it("shows a reply with several speakers as one bubble, a block per speaker with their name, and sends every card", async () => {
     await mount(<Harness initial={seed([ensemble()])} render={chatPage("g")} />);
     const bubbles = [...host.querySelectorAll(".nv-msg")];
     expect(bubbles).toHaveLength(1);
-    expect([...bubbles[0].querySelectorAll("strong")].map((b) => b.textContent)).toEqual(["Mira:", "Tom:"]);
+    expect([...bubbles[0].querySelectorAll("[data-voice-name]")].map((b) => b.textContent)).toEqual(["Mira", "Tom"]);
     expect(textOf()).not.toContain("**Mira:**");
     expect(textOf()).not.toContain("Members");
     await type(host.querySelector("textarea"), "Tom, open the gate");
@@ -369,7 +369,7 @@ describe("several of your characters in one chat", () => {
   });
 
   it("lets a universe's characters or its narration lead, with Scope off", async () => {
-    const u = { id: "uu", kind: "universe", universeId: "u1", personaId: "", createdAt: 1, updatedAt: 1, messages: [] };
+    const u = { id: "uu", kind: "universe", universeId: "u1", personaId: "", createdAt: 1, updatedAt: 1, messages: [], scope: { mode: "off" } };
     await mount(<Harness initial={seed([u])} render={chatPage("uu")} />);
     await click(pressed("Elder"));
     await type(host.querySelector("textarea"), "Hello?");
@@ -1004,10 +1004,11 @@ describe("Nova Scope", () => {
     expect(streamed()).toHaveLength(3);
     expect(lastNote(streamed()[0])).toContain("Elena: The bartender.");
     expect(lastNote(streamed()[1])).toContain("playing on by itself");
-    /* one bubble per reply, the speakers' names in bold inside it */
+    /* one bubble per reply, a block per speaker inside it */
     const texts = [...host.querySelectorAll(".nv-msg")].map((b) => b.textContent);
     expect(texts).toHaveLength(5);
-    expect(texts.some((t) => t.includes("Sure.") && t.includes("Elena:") && t.includes("Don't encourage her."))).toBe(true);
+    expect(texts.some((t) => t.includes("Sure.") && t.includes("Elena") && t.includes("Don't encourage her."))).toBe(true);
+    expect([...host.querySelectorAll("[data-voice-name]")].map((e) => e.textContent)).toContain("Elena");
   });
 
   it("stops playing on the moment you type", async () => {

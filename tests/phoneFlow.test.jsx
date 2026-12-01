@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-/* The phone's flow through the chat (round 4): the setup is by hand (a
-   card on the phone, nothing on mount or open), a phone that is off is
-   turned on from the chat's phone button, every chat message shows its
-   in-world age by the name while the phone is on, and phone time past the
-   last message shows as "<span> later" under the transcript. */
+/* The phone's flow through the chat: nothing runs on mount; opening a
+   phone that is on but not set up sets it up; a phone that is off is turned
+   on from the chat's phone button; no clock or "later" caption shows in the
+   chat, and each message links to what it put on the phone (a chip, and
+   cards for the <phone> tags in its text). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React, { act, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -108,35 +108,26 @@ const clocked = (d = seed()) => {
   return d;
 };
 
-describe("setup by hand", () => {
-  it("nothing runs on mount or on opening a phone that is on but not set up; the setup card waits", async () => {
+describe("setup by itself", () => {
+  it("nothing runs on mount; opening a phone that is on but not set up starts its setup", async () => {
     await mount(notSetUp());
     expect(phoneCalls()).toHaveLength(0);
+    expect(requests()).toBe(0);
     await openPhone();
     expect(q('[data-testid="phone-setup"]')).toBeTruthy();
-    await openApp("Murmur");
-    expect(q('[data-testid="phone-setup"]')).toBeTruthy();
     expect(byLabel("Refresh")).toBeNull();
-    expect(phoneCalls()).toHaveLength(0);
-    expect(requests()).toBe(0);
+    expect(requests()).toBeGreaterThan(0);
   });
 
-  it("turning the phone on from Off shows the card and starts nothing", async () => {
+  it("turning the phone on from Off shows the card, which sets the phone up", async () => {
     const d = notSetUp(); d.chats[0].handset.level = "off";
     await mount(d);
     await click(byLabel("Phone off. Turn on"));
     expect(q('[data-testid="phone"]')).toBeNull();
+    expect(requests()).toBe(0);
     await click([...document.querySelectorAll("button")].find((b) => b.textContent.includes("Turn phone on")));
     expect(chat().handset.level).toBe("light");
     expect(q('[data-testid="phone-setup"]')).toBeTruthy();
-    expect(requests()).toBe(0);
-  });
-
-  it("Set up phone starts the setup (a model request) only on the tap", async () => {
-    await mount(notSetUp());
-    await openPhone();
-    expect(requests()).toBe(0);
-    await click(q('[data-testid="phone-setup-start"]'));
     expect(requests()).toBeGreaterThan(0);
   });
 });
@@ -148,15 +139,10 @@ describe("no updates card", () => {
   });
 });
 
-describe("in-world time on chat messages", () => {
-  const stamp = (id) => q(`#msg-${id} [data-wt]`);
-
-  it("shows how long ago each stamped message was, by the name", async () => {
+describe("no time on chat messages", () => {
+  it("shows no in-world time by the name, on or off", async () => {
     await mount(clocked());
-    expect(stamp("m1").textContent).toBe("10m ago");
-    expect(stamp("m2").textContent).toBe("5m ago");
-    /* no stamp, nothing */
-    expect(stamp("m0")).toBeNull();
+    expect(q("[data-wt]")).toBeNull();
   });
 
   it("shows nothing while the phone is off", async () => {
@@ -176,15 +162,10 @@ describe("in-world time on chat messages", () => {
     expect(sent.wt).toBe(120);
   });
 
-  it("phone time past the last message shows as a caption under the transcript, from 15 minutes on", async () => {
+  it("no \"later\" caption under the transcript, however far the phone ran", async () => {
     const d = clocked();
-    d.chats[0].handset.clock = { ...d.chats[0].handset.clock, min: 175 };
+    d.chats[0].handset.clock = { ...d.chats[0].handset.clock, min: 1750 };
     await mount(d);
-    expect(q('[data-testid="phone-time-gap"]').textContent).toBe("1 hour later");
-  });
-
-  it("no caption while the phone's now is close to the last message", async () => {
-    await mount(clocked());
     expect(q('[data-testid="phone-time-gap"]')).toBeNull();
   });
 
@@ -192,5 +173,37 @@ describe("in-world time on chat messages", () => {
     const d = notSetUp(clocked());
     await mount(d);
     expect(q("[data-wt]")).toBeNull();
+  });
+});
+
+describe("the story and the phone, linked", () => {
+  it("under a message, a chip says what landed on the phone with it; tapping opens the phone", async () => {
+    await mount();
+    const chip = q('#msg-m2 [data-testid="phone-chip"]');
+    expect(chip.textContent).toBe("phone · 2 posts · text from Mira");
+    expect(q('#msg-m1 [data-testid="phone-chip"]')).toBeNull();
+    expect(q('#msg-m0 [data-testid="phone-chip"]').textContent).toBe("phone · 1 post");
+    await click(chip);
+    expect(q('[data-testid="phone"]')).toBeTruthy();
+  });
+
+  it("no chips while the phone is off", async () => {
+    const d = seed(); d.chats[0].handset.level = "off";
+    await mount(d);
+    expect(q('[data-testid="phone-chip"]')).toBeNull();
+  });
+
+  it("a <phone> tag in a reply is drawn as a card, not as raw text; tapping a text opens Messages", async () => {
+    const d = seed();
+    d.chats[0].messages[2].content = 'Her phone lights up. <phone kind="text" from="Bea">u coming tonight??</phone> She ignores it.';
+    await mount(d);
+    const card = q('#msg-m2 [data-testid="phone-tag"]');
+    expect(card.dataset.kind).toBe("text");
+    expect(card.textContent).toContain("Bea");
+    expect(card.textContent).toContain("u coming tonight??");
+    expect(q("#msg-m2").textContent).not.toContain("<phone");
+    expect(q("#msg-m2").textContent).toContain("She ignores it.");
+    await click(card);
+    expect(q('[data-route="messages"]')).toBeTruthy();
   });
 });

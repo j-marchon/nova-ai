@@ -1,4 +1,5 @@
 import { DEFAULT_THEME, greetingsOf } from "./data.js";
+import { docsRoot } from "./platform.js";
 import { readImage, uid } from "./util.js";
 import { isVideo, videoStill } from "./video.js";
 import { bookFrom, toCharacterBook } from "./lore.js";
@@ -383,7 +384,7 @@ export async function saveFile(name, data, mime, { folder = LOCAL_FOLDER, onProg
   if (P?.Filesystem) {
     const path = `${folder}/${name}`;
     await writeChunked(P.Filesystem, path, data, { onProgress });
-    return `Documents/${path}`;
+    return `${docsRoot()}/${path}`;
   }
   const url = URL.createObjectURL(await toBlob(data, mime));
   onProgress?.(1);

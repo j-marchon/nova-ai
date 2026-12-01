@@ -1,7 +1,7 @@
 import { ROOT_ANCHOR, anchorVisible, cleanAnchor, isRootAnchor, looseAnchorOf } from "./anchor.js";
 import { parseModelJson } from "./json.js";
-import { PHONE_COST, STORY_MINUTES, cleanClock, clockNowOf, emptyClock, ageUnits, lastWtOf, phoneNow, repliesAfter, spanLabel, spendClock, stepOf } from "./phoneClock.js";
-import { birthStats, dmReply, newPot, replyPot, rng, statsOf as shownOf } from "./phoneStats.js";
+import { PHONE_COST, REPLY_MINUTES, STORY_MINUTES, cleanClock, clockNowOf, emptyClock, ageUnits, lastWtOf, phoneNow, repliesAfter, spanLabel, spendClock, stepOf } from "./phoneClock.js";
+import { birthStats, dmReply, followersAfter, newPot, replyPot, rng, statsOf as shownOf } from "./phoneStats.js";
 import { scopeOf } from "./scope.js";
 import { uid } from "./util.js";
 
@@ -128,7 +128,7 @@ const cleanPot = (x, stats) => {
    field came from. `fame` on an account and on `me` is a read-through alias
    of traits.fame, so code that reads fame keeps working. */
 
-export const TRAIT_KEYS = ["looks", "job", "hobby", "body"];
+export const TRAIT_KEYS = ["looks", "job", "hobby", "body", "typing"];
 export const TRAIT_SOURCES = ["stated", "inferred", "manual"];
 export const TRAIT_MAX = 60;
 export const TRAIT_EXTRA_CAP = 12;
@@ -296,7 +296,7 @@ function cleanLine(m) {
   if (!isRecord(m) || !nonEmpty(m.id) || !nonEmpty(m.from) || typeof m.text !== "string" || !isInt(m.tick)) return null;
   const anchor = cleanAnchor(m.anchor);
   if (!anchor) return null;
-  return { id: m.id, from: m.from, text: m.text, tick: m.tick, anchor, ...(Number.isFinite(m.at) ? { at: m.at } : {}), ...(m.end === true ? { end: true } : {}) };
+  return { id: m.id, from: m.from, text: m.text, tick: m.tick, anchor, ...(Number.isFinite(m.at) ? { at: m.at } : {}), ...(m.end === true ? { end: true } : {}), ...(m.src === "inline" ? { src: "inline" } : {}) };
 }
 
 /* Threads, each to its newest THREAD_LINES; past THREAD_CAP threads the
@@ -322,6 +322,24 @@ function cleanThreads(value) {
   return Object.fromEntries(keep);
 }
 
+/* What a post or story carries besides a photo, described in words (the
+   phone shows it as an embed): { kind, text, dur?, options? }. */
+export const MEDIA_KINDS = ["gif", "video", "photo", "poll", "link"];
+export function cleanMedia(m) {
+  if (!isRecord(m)) return null;
+  const kind = String(m.kind || "").toLowerCase().trim();
+  const text = clean(m.text ?? m.caption ?? m.title ?? m.question, 200);
+  if (!MEDIA_KINDS.includes(kind) || !text) return null;
+  const out = { kind, text };
+  if (kind === "video" && typeof m.dur === "string" && /^\d{1,2}:\d{2}$/.test(m.dur.trim())) out.dur = m.dur.trim();
+  if (kind === "poll") {
+    const options = (Array.isArray(m.options) ? m.options : []).map((o) => clean(o, 40)).filter(Boolean).slice(0, 4);
+    if (options.length < 2) return null;
+    out.options = options;
+  }
+  return out;
+}
+
 function cleanPost(p) {
   if (!isRecord(p) || !nonEmpty(p.id) || !nonEmpty(p.by) || typeof p.text !== "string" || !isInt(p.tick)) return null;
   const anchor = cleanAnchor(p.anchor);
@@ -339,6 +357,9 @@ function cleanPost(p) {
   if (ref) out.ref = ref;
   if (nonEmpty(p.photo)) out.photo = p.photo;
   if (nonEmpty(p.image)) out.image = p.image;
+  const media = cleanMedia(p.media);
+  if (media) out.media = media;
+  if (p.src === "inline") out.src = "inline";
   out.stats = stats;
   out.pot = cleanPot(p.pot, stats);
   out.ago = Number.isFinite(p.ago) && p.ago > 0 ? p.ago : 0;
@@ -357,9 +378,11 @@ function cleanStory(s) {
   if (!isRecord(s) || !nonEmpty(s.id) || !nonEmpty(s.by) || typeof s.text !== "string" || !isInt(s.tick)) return null;
   const anchor = cleanAnchor(s.anchor);
   if (!anchor) return null;
-  if (!s.text && !nonEmpty(s.photo) && !nonEmpty(s.image)) return null;
+  if (!s.text && !nonEmpty(s.photo) && !nonEmpty(s.image) && !cleanMedia(s.media)) return null;
   const out = { id: s.id, by: s.by, text: s.text };
   if (nonEmpty(s.photo)) out.photo = s.photo;
+  const media = cleanMedia(s.media);
+  if (media) out.media = media;
   if (nonEmpty(s.image)) out.image = s.image;
   const st = isRecord(s.stats) ? s.stats : {};
   out.stats = { likes: Number.isFinite(st.likes) && st.likes > 0 ? Math.round(st.likes) : 0, replies: Number.isFinite(st.replies) && st.replies > 0 ? Math.round(st.replies) : 0 };
@@ -431,6 +454,9 @@ function cleanMe(m) {
   if (Object.keys(from).length) out.traitsFrom = from;
   if (typeof r.bio === "string" && r.bio.trim()) out.bio = clean(r.bio, 160);
   if (r.verified === true) out.verified = true;
+  /* engagement already turned into followers, and the latest gain shown */
+  if (Number.isFinite(r.engaged) && r.engaged > 0) out.engaged = Math.round(r.engaged);
+  if (Number.isFinite(r.followersGain) && r.followersGain > 0) out.followersGain = Math.round(r.followersGain);
   return out;
 }
 
@@ -546,7 +572,68 @@ export function normalizeHandset(value) {
     bank: cleanBank(value.bank, me),
     dmWait: cleanDmWait(value.dmWait, threads, (key, line, lines) => planDm({ me, people }, key, line, lines), { n: tick.n, last: clock.last }),
     ...(usage ? { usage } : {}),
+    ...(isRecord(value.scenes) ? { scenes: cleanScenes(value.scenes) } : {}),
+    /* story replies may carry <phone> tags (phoneTags); on unless turned off */
+    ...(value.inline === false ? { inline: false } : {}),
   };
+}
+
+/* ---------- scenes: the phone's "when" ----------
+
+   The phone shows no clock. Each story beat the phone ran after gets a short
+   label of when and where the story was ("Friday night · the docks"):
+   handset.scenes = { [messageId]: label }, newest SCENE_CAP kept. An item
+   shows its beat's label (sceneLabelOf), "now" while it is the newest. */
+export const SCENE_CAP = 80;
+function cleanScenes(value) {
+  const out = Object.entries(value).filter(([k, v]) => nonEmpty(k) && nonEmpty(v)).map(([k, v]) => [k, clean(v, 60)]);
+  return Object.fromEntries(out.slice(-SCENE_CAP));
+}
+export const withScene = (h, messageId, label) => (!messageId || !clean(label, 60) ? h : { ...h, scenes: cleanScenes({ ...(h.scenes || {}), [messageId]: label }) });
+
+/* The scene label of the beat an item belongs to: the label of its anchor
+   message, else the nearest earlier labelled message; "" when none. */
+export function sceneLabelOf(h, anchor, messages) {
+  const scenes = h?.scenes;
+  if (!scenes || !Array.isArray(messages)) return "";
+  let i = anchor?.id ? messages.findIndex((m) => m?.id === anchor.id) : -1;
+  for (; i >= 0; i--) { const l = scenes[messages[i].id]; if (l) return l; }
+  return "";
+}
+
+/* ---------- <phone> tags in story replies ----------
+
+   With the handset's `inline` on, the story model may show a text, a post
+   or a notification inside its reply:
+     <phone kind="text|post|notify" from="Name" to="Name">what it says</phone>
+   phoneTags reads them: [{ kind, from, to, text }] (kind defaults to text).
+   The reply keeps its tags; the bubble draws each as a card (PHONE_TAG)
+   and mergeInline (phoneBatch.js) files them on the phone. */
+export const PHONE_TAG = /<phone\b([^>]*)>([\s\S]*?)<\/phone\s*>/gi;
+const tagAttr = (attrs, name) => (new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(attrs) || []).slice(1).find((x) => x !== undefined) || "";
+export function phoneTags(text) {
+  const out = [];
+  for (const m of String(text || "").matchAll(PHONE_TAG)) {
+    const body = m[2].trim();
+    if (!body) continue;
+    const kind = ["text", "post", "notify"].includes(tagAttr(m[1], "kind").toLowerCase()) ? tagAttr(m[1], "kind").toLowerCase() : "text";
+    out.push({ kind, from: tagAttr(m[1], "from").trim(), to: tagAttr(m[1], "to").trim(), text: body.slice(0, TEXT_LIMITS.post) });
+  }
+  return out;
+}
+
+/* The instruction phoneNote adds while inline tags are on. */
+export const phoneInlineNote = (u) =>
+  `[Phones in the story: when someone in the scene actually texts ${u}, posts something ${u} sees, or a notification lands, show it inside the reply as <phone kind="text|post|notify" from="Name">what it says</phone>, typed the way that person types on a phone (no narration inside). Most replies have none; never invent a reason for one.]`;
+
+/* The story's own scene line, as presets like Shiro-Mixtape write it:
+   <scene>day | time | place | weather</scene>, read into "day, time · place". */
+export function sceneTagOf(text) {
+  const m = /<scene>\s*([\s\S]*?)\s*<\/scene>/i.exec(String(text || ""));
+  if (!m) return "";
+  const parts = m[1].split("|").map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 3) return clean(m[1], 60);
+  return clean(`${parts.slice(0, 2).join(", ")} · ${parts[2]}`, 60);
 }
 
 /* ---------- usage (estimated token use of the phone's requests) ----------
@@ -1437,8 +1524,12 @@ export function closenessOf(handset, key, lines) {
   const list = Array.isArray(lines) ? lines : handset?.threads?.[key] || [];
   const about = [str(p?.role), str(traitsOf(p || {}).relationship), str(p?.bio)].join(" ");
   if (CLOSEST.test(about)) return 3;
+  /* a story character is someone the persona knows from the story, not a
+     friend online, unless their relationship, role or bio says so, or they
+     have texted the persona */
+  if (FRIEND.test(about)) return 2;
   const story = typeof key === "string" && /^(char|cast|uni):/.test(key);
-  if (story || FRIEND.test(about)) return 2;
+  if (story) return list.some((m) => m.from !== YOU) ? 2 : 1;
   const far = FAR.test(str(p?.role)) || officialTier(p || {}) > 0;
   if (far) return list[0] && list[0].from !== YOU ? 1 : 0;
   return list.some((m) => m.from !== YOU) ? 1 : 0;
@@ -1476,7 +1567,10 @@ export function planDm(handset, key, line, lines = [], { retry = false } = {}) {
     theyOpened: !!lines[0] && lines[0].from !== YOU,
     seed: `${line?.id}:${retry ? "dm2" : "dm"}`,
   });
-  return { line: line?.id, sent, due: r.answer ? sent + r.delay : null, seen: r.seen === null ? null : sent + r.seen };
+  /* no clock to wait on: a quick answer comes at once (live while the phone
+     is open), a slow one with the next story reply, a very slow one after two */
+  const beats = (min) => (min <= 30 ? 0 : min <= 240 ? REPLY_MINUTES : 2 * REPLY_MINUTES);
+  return { line: line?.id, sent, due: r.answer ? sent + beats(r.delay) : null, seen: r.seen === null ? null : sent + beats(r.seen) };
 }
 
 /* The answers due by `now`: [{ key, line, sent, due, seen }] whose line still
@@ -1748,7 +1842,9 @@ export function phoneNote(chat, { userName = "You", nameOf, statsOf } = {}) {
   }
   const note = out.length ? `${PHONE_NOTE_HEAD}\n${out.join("\n")}]` : "";
   const events = storyEvents(chat);
-  return [events, since.text, note].filter(Boolean).join("\n");
+  /* the story may show phone things itself (<phone> tags) once the phone is set up */
+  const inline = !off && h.inline !== false && h.tick.seeded ? phoneInlineNote(u) : "";
+  return [events, since.text, note, inline].filter(Boolean).join("\n");
 }
 
 /* The "since the last story message" block of phoneNote: { text, shown }
@@ -1765,10 +1861,9 @@ function sinceBlock(h, v, messages, { u, name, story, now }) {
     ...v.stories.filter((x) => x.by === YOU && after(x)).map((x) => ({ at: x.at, id: x.id, line: `${u} posted a story${x.photo ? ` (${cut(x.photo, 60)})` : ""}${x.text ? `: "${cut(x.text, 120)}"` : ""}` })),
     ...h.bank.tx.filter((x) => x.kind === "sent" && !x.world && after(x) && (!x.anchor || anchorVisible(x.anchor, messages))).map((x) => ({ at: x.at, id: x.id, line: `${u} sent ${Math.round(x.amount).toLocaleString("en-US")} to ${x.to ? name(x.to) : x.toName}${x.note ? ` (${cut(x.note, 40)})` : ""}` })),
   ].sort((a, b) => b.at - a.at).slice(0, 3);
-  const gap = Math.max(0, now - lastWt);
-  if (gap < 10 && !threads.length && !mine.length) return none;
-  const head = `[Since the last story message, on ${u}'s phone (about ${spanLabel(gap)} passed in the story):`;
-  const tail = "Continue the story from here, after this time.]";
+  if (!threads.length && !mine.length) return none;
+  const head = `[Since the last story message, on ${u}'s phone:`;
+  const tail = "Continue the story from here.]";
   const shown = new Set();
   const out = [head];
   let used = head.length + tail.length + 2;
@@ -1820,3 +1915,53 @@ export function storyEvents(chat) {
 }
 
 export { ROOT_ANCHOR, replyPot };
+
+/* ---------- skipping forward (the persona's "Skip forward?") ---------- */
+
+/* Minutes a skip after a post moves the clock: long enough for the counts
+   to climb most of the way and replies to come. */
+export const SKIP_POST_MINUTES = 120;
+
+/* What skipping forward after the persona's action would bring, decided in
+   code: { queued, minutes }. kind "dm": the answer planned when it was sent
+   (dmWait) — queued when one is coming later, not when they will never
+   answer (or it is already due). Any other kind (post, quote, reply,
+   comment): queued when one of the persona's recent posts still has room to
+   grow or replies are owed. */
+export function skipPlan(handset, messages, { kind, key } = {}) {
+  const h = asHandset(handset);
+  const now = clockNowOf(h, messages);
+  if (kind === "dm") {
+    const w = h.dmWait[key];
+    const last = h.threads[key]?.at(-1);
+    if (!w || !last || last.from !== YOU || w.due === null) return { queued: false, minutes: 0 };
+    return { queued: true, minutes: Math.max(5, w.due - now + 1) };
+  }
+  const mine = h.posts.filter((p) => p.by === YOU && p.kind !== "repost").slice(0, 3);
+  const grows = mine.some((p) => {
+    const shown = shownOf(p, ageUnits(p, h, messages));
+    return (p.pot?.likes || 0) > shown.likes || p.tick > h.tick.n;
+  });
+  return grows ? { queued: true, minutes: SKIP_POST_MINUTES } : { queued: false, minutes: 0 };
+}
+
+/* The persona's followers after the engagement on their posts so far
+   (followersAfter, about 2% of new likes, reposts, quotes and replies):
+   me.engaged keeps what was already counted, me.followersGain the latest
+   gain. The handset as it was when nothing new came in. */
+export function withFollowers(handset, messages) {
+  const h = asHandset(handset);
+  if (!h.tick.seeded) return handset;
+  let total = 0;
+  for (const p of h.posts) {
+    if (p.by !== YOU || p.kind === "repost") continue;
+    const st = shownOf(p, ageUnits(p, h, messages));
+    total += st.likes + st.reposts + st.quotes + st.replies;
+  }
+  for (const x of h.stories) if (x.by === YOU) total += (x.stats?.likes || 0) + (x.stats?.replies || 0);
+  const before = h.me.engaged || 0;
+  if (total <= before) return handset;
+  const followers = followersAfter(h.me.followers, total - before);
+  const gain = followers - h.me.followers;
+  return { ...h, me: { ...h.me, followers, engaged: total, ...(gain > 0 ? { followersGain: gain } : {}) } };
+}

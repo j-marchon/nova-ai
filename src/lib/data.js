@@ -6,6 +6,7 @@ import { uid } from "./util.js";
 import { normalizeBookmark } from "./bookmarks.js";
 import { SCOPE_MODES, castMember, ensembleTitle } from "./scope.js";
 import { LEVELS, normalizeHandset } from "./phone.js";
+import { normalizeStory } from "./storyMode.js";
 export * from "./bookmarks.js";
 
 /* The old in-story phone was removed. Saves, backups and cards from
@@ -171,6 +172,8 @@ export const emptyData = {
   personas: [],
   characters: [],
   universes: [],
+  /* Stories: plain documents the model writes into (storyMode.js) */
+  stories: [],
   /* standalone lorebooks, attached to chats one by one */
   lorebooks: [],
   chats: [],
@@ -381,7 +384,7 @@ export function keepDeviceDefaults(current, restored, predates) {
 export function normalizeData(input) {
       const p = isRecord(input) ? { ...input } : {};
       for (const k of ["settings", "ledger", "appearance"]) if (!isRecord(p[k])) delete p[k];
-      for (const k of ["characters", "universes", "personas", "chats", "lorebooks"]) {
+      for (const k of ["characters", "universes", "personas", "chats", "lorebooks", "stories"]) {
         if (k in p) p[k] = Array.isArray(p[k]) ? records(p[k]) : [];
       }
       if (p.settings) {
@@ -512,6 +515,7 @@ export function normalizeData(input) {
       }));
       /* the retired phone's card setup, settings and usage ledger */
       d.universes = (d.universes || []).map((u) => withoutSocial(withoutPhone(u)));
+      d.stories = (d.stories || []).map(normalizeStory);
       delete d.settings.phone;
       /* 3.2's automatic phone refresh is gone (Sync to chat replaces it) */
       delete d.settings.phoneAutoRefresh;

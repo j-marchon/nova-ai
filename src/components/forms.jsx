@@ -4,7 +4,7 @@ import { BookMarked, ChevronLeft, ChevronRight, Download, ImageIcon, MapPin, Plu
 import { LorebookForm } from "./LorebookForm.jsx";
 import { AiFill } from "./AiFill.jsx";
 import { ThemeSection } from "./theme.jsx";
-import { AccBtn, Avatar, Button, Field, Modal, Segmented, TextArea, TextInput, Toggle, inputCls } from "./ui.jsx";
+import { AccBtn, Avatar, Button, Field, Modal, Segmented, TextArea, TextInput, Toggle, ToggleRow, inputCls } from "./ui.jsx";
 import { AvatarPicker, useAvatarFile } from "./clip.jsx";
 import { characterCardJson, characterCardPng, fileSafe, saveFile } from "../lib/cards.js";
 import { DEFAULT_THEME, greetingsOf, packGreetings } from "../lib/data.js";
@@ -735,6 +735,31 @@ export function UniverseForm({ initial, existingCharacters, settings, onSave, on
             single="Opening scene"
             placeholder="*Rain sweeps across King's Row as the transport touches down...*"
           />
+          {/* Play (play.js): choices, shops, quick-time events and what you carry */}
+          <div className="space-y-3" data-testid="universe-play">
+            <ToggleRow
+              on={f.play?.on !== false}
+              title="Play like a game"
+              sub="Choices, shops, quick-time events, money and items"
+              onClick={() => set("play", { ...(f.play || {}), on: f.play?.on === false })}
+            />
+            {f.play?.on !== false && (
+              <div className="grid sm:grid-cols-2 gap-3">
+                <Field label="Money">
+                  <TextInput value={f.play?.currency || ""} onChange={(e) => set("play", { ...(f.play || {}), currency: e.target.value })} placeholder="Gold" />
+                </Field>
+                <Field label="Starting money">
+                  <TextInput type="number" min="0" value={f.play?.start ?? ""} onChange={(e) => set("play", { ...(f.play || {}), start: e.target.value === "" ? "" : Number(e.target.value) })} placeholder="50" />
+                </Field>
+                <Field label="Stats">
+                  <TextInput value={f.play?.stats || ""} onChange={(e) => set("play", { ...(f.play || {}), stats: e.target.value })} placeholder="Health 100, Sanity 50" />
+                </Field>
+                <Field label="Starting items">
+                  <TextInput value={f.play?.items || ""} onChange={(e) => set("play", { ...(f.play || {}), items: e.target.value })} placeholder="Torch, 2 Bandage" />
+                </Field>
+              </div>
+            )}
+          </div>
           </div>
         </div>
       )}

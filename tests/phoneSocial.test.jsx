@@ -91,13 +91,6 @@ const mount = async ({ hs = handset(), messages = MESSAGES, d = data(), chat = {
   await act(async () => root.render(<Harness initial={{ id: "k1", kind: "character", characterId: "c1", messages, handset: hs, ...chat }} d={d} />));
   await flush();
 };
-const refreshBtn = () => q('[data-testid="phone-refresh"]');
-/* Refresh is on the home screen: back to home, tap it, and open Murmur again */
-const refreshFromHome = async () => {
-  while (byLabel("Back")) await click(byLabel("Back"));
-  await click(refreshBtn());
-  await openMurmur();
-};
 const openMurmur = async () => { await click(buttons().find((b) => (b.getAttribute("aria-label") || "").startsWith("Murmur") && b.closest('[aria-label="Apps"]'))); };
 
 beforeEach(() => {
@@ -133,7 +126,8 @@ describe("feed", () => {
     expect(count("big", "repost")).toBe(compactCount(23456));
     /* verified check, age, and the feed marked seen */
     expect(q('[data-post="big"] [data-verified]')).toBeTruthy();
-    expect(q('[data-post="p1"] [data-age]').textContent).toBe("30m");
+    /* no clock: a post from an earlier story beat says so */
+    expect(q('[data-post="p1"] [data-age]').textContent).toBe("earlier");
     expect(h().seen.feed).toBe(2);
   });
 
@@ -260,39 +254,6 @@ describe("keyboard, skeletons and setup", () => {
     expect(qa('[aria-label="Murmur feed"] [data-post]').map((e) => e.dataset.post)).toContain(h().posts[0].id);
   });
 
-  it("Refresh disables at once and shows its slots at the top of the feed until the job answers", async () => {
-    let done;
-    tick.refresh = vi.fn(() => new Promise((r) => { done = r; }));
-    await mount();
-    await openMurmur();
-    expect(q('[data-testid="phone-incoming"]')).toBeNull();
-    await refreshFromHome();
-    expect(qa('[data-testid="phone-incoming"] [data-slot="skeleton"]').length).toBe(2);
-    await act(async () => done());
-    await flush();
-    expect(q('[data-testid="phone-incoming"]')).toBeNull();
-  });
-
-  it("Refresh disables at once on the home screen", async () => {
-    tick.refresh = vi.fn(() => new Promise(() => {}));
-    await mount();
-    await click(refreshBtn());
-    expect(refreshBtn().disabled).toBe(true);
-  });
-
-  it("Refresh moves the clock by the chosen step: pick 3h, Refresh asks refresh(\"3h\")", async () => {
-    await mount();
-    expect(q("[data-step]").dataset.step).toBe("sync");
-    expect(q("[data-step]").textContent).toContain("Sync");
-    await click(q("[data-step]"));
-    expect(qa("[data-step-option]").map((b) => b.dataset.stepOption)).toEqual(["sync", "15m", "1h", "3h", "day"]);
-    await click(q('[data-step-option="3h"]'));
-    expect(h().clock.step).toBe("3h");
-    expect(q("[data-step]").textContent).toContain("3h");
-    await click(refreshBtn());
-    expect(tick.refresh).toHaveBeenCalledWith("3h");
-  });
-
   it("Load more shows its slots at once, above the button", async () => {
     let done;
     tick.more = vi.fn(() => new Promise((r) => { done = r; }));
@@ -354,25 +315,25 @@ describe("reply pager and sorting", () => {
     expect(shown()).toEqual(["n7", "n6", "n5"]);
   });
 
-  it("Load more replies appends below with no gap: the rows shown keep their place, the skeleton goes under them", async () => {
+  it("Show more replies appends below with no gap: the rows shown keep their place, the skeleton goes under them", async () => {
     let done;
     tick.moreReplies = vi.fn(() => new Promise((r) => { done = r; }));
     await mount({ hs: many("light") });
     await openP1();
     const first = qa('[aria-label="Replies"] [data-post]');
-    await click(button("Load more replies"));
+    await click(button("Show more replies"));
     expect(shown()).toEqual(["n7", "n6", "n5", "n4", "n3", "n2"]);
     const after = qa('[aria-label="Replies"] [data-post]');
     first.forEach((el, i) => { expect(after[i]).toBe(el); expect(el.isConnected).toBe(true); });
-    await click(button("Load more replies"));
+    await click(button("Show more replies"));
     expect(shown()).toHaveLength(8);
     expect(tick.moreReplies).not.toHaveBeenCalled();
     /* every stored one is shown: ask the job, busy, the skeleton below the rows */
-    await click(button("Load more replies"));
+    await click(button("Show more replies"));
     expect(tick.moreReplies).toHaveBeenCalledWith("p1");
     const more = q('[data-testid="more-replies"]');
     expect(more.disabled).toBe(true);
-    expect(more.textContent).toBe("Load more replies");
+    expect(more.textContent).toBe("Show more replies");
     expect(more.getAttribute("aria-busy")).toBe("true");
     const list = byLabel("Replies");
     const skel = q('[data-testid="phone-incoming"]');
@@ -436,18 +397,17 @@ describe("incoming posts fill fixed slots", () => {
   const after = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
   const slots = () => qa('[data-testid="phone-incoming"] [data-slot]');
 
-  it("Refresh's slots stand at the top and leave the loaded rows, their order and nodes alone", async () => {
+  it("a background update's slots stand at the top and leave the loaded rows, their order and nodes alone", async () => {
+    tick.expect = { mode: "refresh", posts: 2, place: "top" };
     await mount();
     await openMurmur();
     const before = feedIds();
-    let done;
-    tick.refresh = vi.fn(() => new Promise((r) => { done = r; }));
-    await refreshFromHome();
     const nodes = qa('[aria-label="Murmur feed"] [data-post]');
     const inc = q('[data-testid="phone-incoming"]');
     expect(after(inc, nodes[0])).toBe(true);
     expect(feedIds()).toEqual(before);
-    await act(async () => done());
+    tick = { ...tick, expect: null };
+    await act(async () => root.render(<Harness initial={Harness.chat} d={data()} />));
     await flush();
     expect(q('[data-testid="phone-incoming"]')).toBeNull();
     expect(feedIds()).toEqual(before);
@@ -531,18 +491,15 @@ describe("loading keeps what is loaded, and moves", () => {
     expect(q('[data-testid="murmur-header"] [data-filter]')).toBeNull();
   });
 
-  it("while Refresh and Load more run, the loaded rows keep full opacity and stay usable", async () => {
-    let done;
-    tick.refresh = vi.fn(() => new Promise((r) => { done = r; }));
+  it("while a background update and Load more run, the loaded rows keep full opacity and stay usable", async () => {
+    tick.expect = { mode: "refresh", posts: 2, place: "top" };
     tick.more = vi.fn(() => new Promise(() => {}));
     await mount();
     await openMurmur();
-    await refreshFromHome();
     await click(button("Load more"));
     expect(q('[data-testid="phone-incoming"]')).toBeTruthy();
     expect(feedRows().length).toBeGreaterThan(0);
     feedRows().forEach((r) => expect(dimmed(r)).toBe(false));
-    await act(async () => done());
   });
 
   describe("in Full motion", () => {
@@ -645,25 +602,10 @@ describe("World", () => {
     expect(list).not.toContain("Not mine.");
   });
 
-  it("Skip a week: busy and skeletons at once, streams the preview, then says where time moved", async () => {
-    let done;
-    tick.skip = vi.fn(() => new Promise((r) => { done = r; }));
-    tick.preview = { posts: [{ by: "bea", text: "A week later, still raining" }] };
-    await mount({ chat: { scene: { text: "[Day 9 | Evening | Harbour]" } } });
+  it("has no time skip: time is the story's", async () => {
+    await mount();
     await openWorld();
-    expect(qa("[data-skip]").map((b) => b.textContent)).toEqual(["Skip a day", "Skip a week", "Skip a month"]);
-    await click(q('[data-skip="week"]'));
-    expect(tick.skip).toHaveBeenCalledWith("week");
-    expect(q('[data-skip="week"]').textContent).toBe("Skipping…");
-    expect(qa("[data-skip]").every((b) => b.disabled)).toBe(true);
-    expect(q('[data-testid="phone-incoming"]')).toBeTruthy();
-    expect(byLabel("What happened meanwhile").textContent).toContain("A week later, still raining");
-    await act(async () => done());
-    await flush();
-    expect(q('[data-testid="phone-incoming"]')).toBeNull();
-    expect(q('[data-testid="world-moved"]').textContent).toBe("Time moved to Day 9, Evening.");
-    expect(tick.later).not.toHaveBeenCalled();
-    expect(h().threads).toEqual({});
+    expect(q("[data-skip]")).toBeNull();
   });
 });
 
@@ -822,7 +764,7 @@ describe("streamed seed preview", () => {
 });
 
 describe("Load more, Refresh and Retry", () => {
-  it("Load more calls tick.more with a busy state; Refresh calls tick.refresh", async () => {
+  it("Load more calls tick.more with a busy state; there is no Refresh button", async () => {
     let done;
     tick.more = vi.fn(() => new Promise((r) => { done = r; }));
     await mount();
@@ -834,8 +776,7 @@ describe("Load more, Refresh and Retry", () => {
     await act(async () => done());
     await flush();
     expect(button("Load more")).toBeTruthy();
-    await refreshFromHome();
-    expect(tick.refresh).toHaveBeenCalledTimes(1);
+    expect(q('[data-testid="phone-refresh"]')).toBeNull();
   });
 
   it("shows Couldn't update with Retry when the last batch failed", async () => {
@@ -1015,15 +956,23 @@ describe("writes move the phone's clock", () => {
 });
 
 describe("reply counts", () => {
-  it("the detail's head shows the big count while the list shows the stored replies and Load more", async () => {
-    tick.moreReplies = vi.fn(() => Promise.resolve());
+  it("the detail's head shows the big count; a post with none written asks for its replies as it opens", async () => {
+    let done;
+    tick.moreReplies = vi.fn(() => new Promise((r) => { done = r; }));
     await mount();
     await openMurmur();
     await click(q('[data-post="big"] [data-action="reply"]'));
     expect(q('[data-route="murmur"] [data-action="reply"] [data-count]').textContent).toBe(compactCount(34567));
+    expect(tick.moreReplies).toHaveBeenCalledWith("big");
     expect(qa('[aria-label="Replies"] [data-post]')).toHaveLength(0);
-    expect(q('[data-testid="more-replies"]')).toBeTruthy();
+    /* the skeletons stand in while they load, never "No replies yet." */
+    expect(q('[aria-label="Replies"] [data-testid="phone-incoming"]')).toBeTruthy();
     expect(document.body.textContent).not.toContain("No replies yet.");
+    /* nothing came back: say so, no endless button */
+    await act(async () => done("dropped"));
+    await flush();
+    expect(q('[data-testid="more-replies"]')).toBeNull();
+    expect(document.body.textContent).toContain("Replies didn't load.");
   });
 });
 

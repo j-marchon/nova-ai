@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.4.0] — 2026-12-01
+
+### Phone
+- **Runs by itself** — the phone sets itself up and moves on with the story after each reply (Lively), or every few replies and whenever the story touches phones, posts or money (Light). No more Refresh, Sync or time skips.
+- **No clock** — posts and messages show the scene they belong to ("Friday night") instead of minutes and hours, so time skips in the story never break it.
+- **People type like people** — short bursts of texts, each person's own typing habit, real comment sections; nobody writes like an author. The characters you are with stay out of the feed, and the feed stays in your story's world.
+- **Story and phone, linked** — under a message, a line shows what landed on the phone with it; tap it to open the phone. The story can show a text or a post right in the reply as a card (Phone settings → Phone in story replies).
+- **Bank only moves money** — sending money no longer makes anyone answer; the story hears about it and reacts when it fits.
+- **A phone shape on the computer** — tall at any window size and UI size, with a thinner frame.
+- **Skip forward?** — after you post or send a DM, tap it to move the phone's time on and get the answer and reactions at once. If nobody is going to answer, it shakes and says "No response queued".
+- **A livelier feed** — memes, hot takes, quote-dunks, polls, gifs, video clips and link cards; far more quotes and reposts; no more vague mood posts. A few familiar accounts come and go.
+- **Fame matters** — when a famous persona posts, likes or reposts, fan accounts, meme pages and gossip pick it up. Your followers grow with the engagement you get, and your profile shows the gain.
+- **Story characters aren't automatically friends** — they act like your friends online only when their card, the story or their messages say so. A new phone starts with an empty inbox, and stories come only from story characters, famous accounts and people you talk to; none at all is fine.
+- **Murmur looks like a timeline** — X-style posts, a post page with the replies, For you / Following tabs, profile pictures with character instead of initials, follower counts on every profile, and replies that load when you open a post.
+
+### Stories
+- **A new Stories tab** — a plain text editor the model writes into with you, KoboldAI-style: Generate continues from the end of your text, with Retry, Undo and Redo. Stories are cards like universes; **Blank story**, beside New story, opens an empty editor at once. The page has the model picker, Quick tweaks and its own settings: length, creativity, keep going, and suggestions as you type (Tab accepts).
+
+### Nova Scope
+- **Every voice apart** — a reply with several people shows one block per speaker, each with their picture and name, already while it arrives.
+- **Tracks each character** — the scene tracker keeps a line per main character (where they are, what they want, what they know), and every turn of a scene that plays on reads the newest one.
+- **More natural scenes** — people play off each other, stop where you would answer, ask one thing at a time, and nobody sounds alike. Continue keeps the whole cast.
+- **Plays on visibly** — the strip says which turn is playing ("turn 2 of 3"), and turns that played by themselves are marked.
+
+### Universes
+- **Actions and news** — a compass button beside + gathers what you can do now (choices, quick-time events, actions), what you carry, and what changed lately; it lights up with a count when the story waits for your move.
+- **Scenes like Nova Scope** — universe chats get every voice apart, per-character tracking and scenes that play on by themselves.
+- **The strip above the message box scrolls with a mouse wheel.**
+- **Play like a game** — the story can give you choices that matter (some timed, some remembered), quick-time events, shops, money, items and stats, pop-ups for big moments, and things you could do next, all as cards you tap. What you carry shows on the strip. Set money, stats and starting items in the universe's World step, or turn it off.
+
+### Skins
+- **Holo is lighter** — the background draws at 30 frames a second (20 on phones with 4 GB or less), pauses while a chat is open, and drops blur and large shadows on those phones.
+- **Holo: Cobalt Current in light** — its red and cyan edges show on the silver again, and the haze behind titles covers the screen.
+
+### iOS
+- **Nova for iPhone** — an unsigned .ipa to install with AltStore or SideStore. Updates come as a new .ipa.
+
 ## [1.3.2] — 2026-11-26
 
 ### Skins

@@ -3,11 +3,13 @@ import { ROOT_ANCHOR, cleanAnchor, isRootAnchor } from "./anchor.js";
 import { parseModelJson } from "./json.js";
 import {
   BALANCE_BANDS, NPC_CAP, POST_CAP, REPLIES_PER_POST, STORY_CAP, TEXT_LIMITS, THREAD_LINES, TOPIC_CAP, TRAIT_EXTRA_CAP, TRAIT_KEYS, TRAIT_MAX, WEALTH_MEANING, YOU,
-  TX_CATEGORIES, cleanHandle, closenessOf, isCloser, officialTier, planDm, threadState, threadStreak, cleanTraits, emptyHandset, normalizeHandset, parseCount, phoneAccounts, receive, repliesAfter, setMe, slug, traitsOf, transfer, visiblePhone,
+  TX_CATEGORIES, cleanHandle, cleanMedia, closenessOf, isCloser, officialTier, planDm, threadState, threadStreak, cleanTraits, emptyHandset, normalizeHandset, parseCount, phoneAccounts, receive, repliesAfter, setMe, slug, traitsOf, transfer, visiblePhone,
 } from "./phone.js";
-import { LEGACY_REPLY_MINUTES, SKIP_MINUTES, STORY_MINUTES, ageUnits, clockNowOf, clockOf, lastWtOf, legacyMinutes, phoneGapOf, spanLabel, syncMessagesOf, timeLabel } from "./phoneClock.js";
+import { LEGACY_REPLY_MINUTES, SKIP_MINUTES, STORY_MINUTES, ageUnits, clockNowOf, clockOf, legacyMinutes, phoneGapOf, spanLabel, syncMessagesOf } from "./phoneClock.js";
+import { sceneHead } from "./memory.js";
 import { applyEvent, birthStats, clampModelNumber, newPot, ownPostPot, ownReplySlots, responseChance, rng, statsOf } from "./phoneStats.js";
 import { scopeOf } from "./scope.js";
+import { PHONE_VOICE, TYPING_FIELD, typed } from "./phoneVoice.js";
 
 /* ---------- the phone's model requests ----------
 
@@ -62,9 +64,9 @@ export const SKIP_SPANS = ["day", "week", "month"];
 /* `thread`: replies asked for under the top posts (up to `per` each under the
    `top` first ones); `replies`: how many a "replies" request asks for */
 export const BUDGETS = Object.freeze({
-  off: { seed: { maxTokens: 700, posts: 5, stories: 2, dms: 1, thread: { per: 2, top: 2 } }, refresh: null, more: { maxTokens: 600, posts: 4, stories: 0, dms: 0 }, respond: { maxTokens: 300, slots: 3 }, replies: { maxTokens: 400, replies: 3 } },
-  light: { seed: { maxTokens: 900, posts: 6, stories: 3, dms: 2, thread: { per: 3, top: 2 } }, refresh: { maxTokens: 500, posts: 3, stories: 0, dms: 1, thread: { per: 3, top: 2 } }, more: { maxTokens: 700, posts: 5, stories: 0, dms: 0 }, respond: { maxTokens: 400, slots: 4 }, replies: { maxTokens: 400, replies: 3 } },
-  lively: { seed: { maxTokens: 1600, posts: 10, stories: 5, dms: 3, thread: { per: 5, top: 3 } }, refresh: { maxTokens: 900, posts: 5, stories: 2, dms: 2, thread: { per: 5, top: 3 } }, more: { maxTokens: 1200, posts: 8, stories: 0, dms: 0 }, respond: { maxTokens: 600, slots: 6 }, replies: { maxTokens: 600, replies: 5 } },
+  off: { seed: { maxTokens: 700, posts: 5, stories: 2, dms: 0, thread: { per: 2, top: 2 } }, refresh: null, more: { maxTokens: 600, posts: 4, stories: 0, dms: 0 }, respond: { maxTokens: 300, slots: 3 }, replies: { maxTokens: 400, replies: 3 } },
+  light: { seed: { maxTokens: 900, posts: 6, stories: 3, dms: 0, thread: { per: 3, top: 2 } }, refresh: { maxTokens: 500, posts: 3, stories: 0, dms: 1, thread: { per: 3, top: 2 } }, more: { maxTokens: 700, posts: 5, stories: 0, dms: 0 }, respond: { maxTokens: 400, slots: 4 }, replies: { maxTokens: 400, replies: 3 } },
+  lively: { seed: { maxTokens: 1600, posts: 10, stories: 5, dms: 0, thread: { per: 5, top: 3 } }, refresh: { maxTokens: 800, posts: 3, stories: 1, dms: 1, thread: { per: 4, top: 2 } }, more: { maxTokens: 1200, posts: 8, stories: 0, dms: 0 }, respond: { maxTokens: 600, slots: 6 }, replies: { maxTokens: 600, replies: 5 } },
 });
 /* a Sync to chat: at most this many of the story's messages, newest kept,
    and room for that many more output tokens when it carries over 6 */
@@ -132,10 +134,10 @@ export function profileKeys(handset, characters = []) {
 
 const PROFILE_SYSTEM =
   "You read character descriptions from a roleplay story and write the facts that would shape each person's social-media presence.\n" +
-  "For every listed key return: fame (0 private person, 1 locally known, 2 public figure, 3 star), wealth (0 modest, 1 comfortable, 2 wealthy, 3 very rich), looks, job, hobby, body (physical state: health, build, injuries, pregnancy, age if notable), and in \"other\" up to 12 short fields that matter online (e.g. relationship, city, age, style, reputation, fandom). Each value at most 8 words.\n" +
+  "For every listed key return: fame (0 private person, 1 locally known, 2 public figure, 3 star), wealth (0 modest, 1 comfortable, 2 wealthy, 3 very rich), looks, job, hobby, body (physical state: health, build, injuries, pregnancy, age if notable), " + TYPING_FIELD + ", and in \"other\" up to 12 short fields that matter online (e.g. relationship, city, age, style, reputation, fandom). Each value at most 8 words.\n" +
   "Facts stated in the text are \"stated\". Anything not stated, infer from what is there and mark it \"inferred\". Never invent a famous career for someone the text shows as ordinary.\n" +
   "Reply with ONE JSON object and nothing else, no code fence:\n" +
-  '{"accounts":[{"key":"","fame":0,"wealth":0,"looks":"","job":"","hobby":"","body":"","other":{"field":"value"},"from":{"fame":"inferred","wealth":"inferred","job":"stated"}}]}\n' +
+  '{"accounts":[{"key":"","fame":0,"wealth":0,"looks":"","job":"","hobby":"","body":"","typing":"","other":{"field":"value"},"from":{"fame":"inferred","wealth":"inferred","job":"stated"}}]}\n' +
   "Use exactly the keys given. Leave out a field you cannot say anything about.";
 
 /* The profile prompt: { system, user }. `characters`: storyPeople(). Only
@@ -262,6 +264,19 @@ const POST_ALIASES = ["posts", "feed", "murmur", "tweets", "glimpse", "photos"];
 const pickFirst = (x, keys) => { for (const k of keys) if (x[k] !== undefined && x[k] !== null && x[k] !== "") return x[k]; return undefined; };
 const idOf = (v) => str(v).trim().replace(/^#/, "");
 
+/* "media": { kind, text, dur, options }, or a bare "gif"/"video"/"poll"
+   field holding its text */
+function readMedia(x) {
+  const m = isRecord(x.media) ? x.media : null;
+  if (m) return cleanMedia({ ...m, kind: m.kind ?? m.type });
+  for (const kind of ["gif", "video", "poll", "link"]) {
+    const v = x[kind];
+    if (typeof v === "string" && v.trim()) return cleanMedia({ kind, text: v, ...(kind === "poll" ? { options: x.options } : {}) });
+    if (isRecord(v)) return cleanMedia({ ...v, kind });
+  }
+  return null;
+}
+
 function readPost(x, depth = 0) {
   if (!isRecord(x)) return null;
   const out = {
@@ -275,6 +290,8 @@ function readPost(x, depth = 0) {
     story: idOf(x.story ?? x.aboutStory ?? x.onStory),
     slot: str(x.slot).trim(),
   };
+  const media = readMedia(x);
+  if (media) out.media = media;
   if (x.heat !== undefined) out.heat = x.heat;
   if (x.ago !== undefined) out.ago = x.ago;
   const kids = Array.isArray(x.replies) ? x.replies : Array.isArray(x.comments) ? x.comments : [];
@@ -301,13 +318,15 @@ export function parseBatch(text) {
     by: str(pickFirst(x, ["by", "author", "user", "from", "handle"])).trim(),
     text: str(pickFirst(x, ["text", "caption", "content"])),
     photo: str(pickFirst(x, ["photo", "picture", "image"])),
+    ...(readMedia(x) ? { media: readMedia(x) } : {}),
     heat: x.heat,
     ...(x.ago !== undefined ? { ago: x.ago } : {}),
     replies: (Array.isArray(x.replies) ? x.replies : Array.isArray(x.comments) ? x.comments : []).map((k) => readPost(k, 1)).filter(Boolean),
   }));
   const dms = [...listOf(value.dms), ...listOf(value.messages)].map((x) => ({
     from: str(pickFirst(x, ["from", "by", "author", "user", "handle"])).trim(),
-    text: str(pickFirst(x, ["text", "content", "message"])),
+    text: str(pickFirst(x, ["text", "content", "message"])) || (Array.isArray(x.parts) ? str(x.parts[0]) : ""),
+    ...(Array.isArray(x.parts) && x.parts.length ? { parts: x.parts.map(str).filter((t) => t.trim()).slice(0, 4) } : {}),
     slot: str(x.slot).trim(),
     ...(x.end === true || x.end === "true" ? { end: true } : {}),
     ...(x.ago !== undefined ? { ago: x.ago } : {}),
@@ -319,6 +338,7 @@ export function parseBatch(text) {
     fame: fameOf(x.fame),
     verified: x.verified === true || x.verified === "true",
     role: str(x.role),
+    typing: str(x.typing ?? x.types),
     ...(x.followers !== undefined ? { followers: x.followers } : {}),
   }));
   const events = listOf(value.events).map((x) => ({
@@ -337,9 +357,11 @@ export function parseBatch(text) {
   /* a time skip's answer: the new time and what changed */
   const time = clean(pickFirst(value, ["time", "now", "date"]), 120);
   const summary = clean(pickFirst(value, ["summary", "happened", "meanwhile"]), 400);
+  /* where and when the story is now, a short label for the phone */
+  const scene = clean(value.scene, 60);
   /* a Sync to chat's answer: the story minutes the synced messages took */
   const elapsed = elapsedOf(value.elapsed);
-  return { me, accounts, posts, stories, dms, events, topics, payments, ...(time ? { time } : {}), ...(summary ? { summary } : {}), ...(elapsed !== null ? { elapsed } : {}) };
+  return { me, accounts, posts, stories, dms, events, topics, payments, ...(time ? { time } : {}), ...(summary ? { summary } : {}), ...(elapsed !== null ? { elapsed } : {}), ...(scene ? { scene } : {}) };
 }
 
 /* "elapsed": a finite number, or a string that starts with one; else null */
@@ -532,10 +554,12 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
       if ((info.fame !== null && info.fame !== undefined) || floor) { person.fame = fame; person.traits = { fame }; person.traitsFrom = { fame: "inferred" }; }
       if (info.verified) person.verified = true;
       if (info.role) person.role = info.role;
+      if (info.typing) { person.traits = { ...(person.traits || {}), typing: info.typing }; person.traitsFrom = { ...(person.traitsFrom || {}), typing: "inferred" }; }
       if (info.followers !== undefined) {
         const f = clampModelNumber(info.followers, FOLLOWER_BANDS[fame]);
         if (f !== null) person.followers = f;
       }
+      if (person.followers === undefined) person.followers = followersFor(r.key, fame);
       people[r.key] = person;
     }
     return r.key;
@@ -547,7 +571,7 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
     if (!a.handle && !a.name) continue;
     const r = resolve(a.handle || a.name);
     if (!r.key || r.key === YOU || people[r.key]) continue;
-    author(a.handle || a.name, { name: a.name, bio: clean(a.bio, 160), fame: a.fame, verified: a.verified, role: clean(a.role, 40), followers: a.followers });
+    author(a.handle || a.name, { name: a.name, bio: clean(a.bio, 160), fame: a.fame, verified: a.verified, role: clean(a.role, 40), typing: clean(a.typing, 60), followers: a.followers });
   }
 
   let posts = h.posts;
@@ -579,15 +603,18 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
   for (const st of p.stories) {
     if (strict || onlyReplies) break;
     const by = author(st.by);
-    const text = clean(st.text, TEXT_LIMITS.post);
+    const text = clean(typed(st.text), TEXT_LIMITS.post);
     const photo = clean(st.photo, TEXT_LIMITS.photo);
-    if (!by || (!text && !photo)) continue;
+    const media = cleanMedia(st.media);
+    if (!by || (!text && !photo && !media)) continue;
+    /* stories come only from people the persona would see them from */
+    if (!storyAuthors({ ...h, people }, characters).has(by)) continue;
     const id = newId("s");
     if (st.id) storyTemp.set(st.id, id);
     const heat = heatOf(st.heat);
     const potLikes = newPot({ id, tick: n }, traitsOf(people[by] || {}), heat !== undefined ? { heat } : {}).likes;
     const likes = birthStats({ likes: potLikes }).likes;
-    newStories.push({ id, by, text, ...(photo ? { photo } : {}), stats: { likes, replies: 0 }, pot: { likes: Math.max(likes, potLikes) }, tick: n, anchor: at, at: Math.round(nowMin - Math.min(agoOf(st.ago), win, STORY_MINUTES - 60)), _replies: st.replies || [] });
+    newStories.push({ id, by, text, ...(photo ? { photo } : {}), ...(media ? { media } : {}), stats: { likes, replies: 0 }, pot: { likes: Math.max(likes, potLikes) }, tick: n, anchor: at, at: Math.round(nowMin - Math.min(agoOf(st.ago), win, STORY_MINUTES - 60)), _replies: st.replies || [] });
   }
   let stories = [...newStories, ...h.stories];
   const findStory = (raw) => {
@@ -605,8 +632,9 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
     const slot = x.slot && slots.get(x.slot);
     const by = author(x.by || (slot && slot.by && (accounts?.handleOf?.(slot.by) || people[slot.by]?.handle || charByKey.get(slot.by)?.handle)) || "");
     if (!by) return;
-    const text = clean(x.text, TEXT_LIMITS.post);
+    const text = clean(typed(x.text), TEXT_LIMITS.post);
     const photo = clean(x.photo, TEXT_LIMITS.photo);
+    const media = cleanMedia(x.media);
     let kind = "post";
     let target = null;
     const replyRaw = onlyReplies ? replyTarget.id : parentId || x.replyTo || (slot && !x.quote && !x.repost ? slot.to : "");
@@ -631,7 +659,7 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
       /* a post about a story: kind post, ref the story */
       kind = "post";
     } else target = null;
-    if (kind !== "repost" && !text && !photo) return;
+    if (kind !== "repost" && !text && !photo && !media) return;
     if (repeat(by, text, kind)) return;
     if (strict && !(slot || personaTarget(target) || personaTarget(replyRaw && findPost(replyRaw)))) return;
     if (kind !== "reply") {
@@ -643,6 +671,7 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
     const item = { id, by, text, kind };
     if (target) item.ref = target.id;
     if (photo) item.photo = photo;
+    if (media && kind !== "repost") item.media = media;
     item.tick = n;
     const heat = heatOf(x.heat);
     item.pot = newPot(item, traitsOf(people[by] || {}), heat !== undefined ? { heat } : {});
@@ -705,9 +734,12 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
   let reopened = 0;
   const isDmSlot = (s) => !!s && (s.kind === "dm" || s.kind === "transfer");
   const slotFor = (slot, key) => (slot && !filled.has(slot.id) && isDmSlot(slot) ? slot : null) || (owed || []).find((s) => isDmSlot(s) && s.by === key && !filled.has(s.id) && !silent.has(s.id));
-  for (const d of onlyReplies ? [] : p.dms) {
+  /* a new phone starts clean: no messages at seed or setup */
+  for (const d of onlyReplies || mode === "seed" || mode === "setup" ? [] : p.dms) {
     const slot = d.slot && slots.get(d.slot);
-    const text = clean(d.text, TEXT_LIMITS.dm);
+    /* a burst: up to 4 bubbles in a row, checked as one message */
+    const pieces = (d.parts?.length ? d.parts : [d.text]).map((t) => clean(typed(t), TEXT_LIMITS.dm)).filter(Boolean);
+    const text = pieces[0] || "";
     if (!text) {
       const s = slotFor(slot, slot?.by || resolve(d.from).key);
       if (s) silent.add(s.id);
@@ -732,7 +764,7 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
        six hours or more later, one a batch. */
     const list = threads[from] || [];
     const lastAt = list.length ? list.at(-1).at : null;
-    if (list.length && !dmSlot) {
+    if (list.length && !dmSlot && mode !== "inline") {
       const state = threadState({ threads, dmWait: wait }, from, nowMin);
       const owesThem = state.last.from !== YOU && !state.last.end && !isCloser(state.last.text);
       const ok = (mode === "refresh" || mode === "world") && state.closed && !owesThem && !(wait[from] && wait[from].due !== null)
@@ -751,8 +783,8 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
     const want = dmSlot ? Math.min(nowMin, Number.isFinite(dmSlot.dueAt) ? dmSlot.dueAt : nowMin) : nowMin - Math.min(agoOf(d.ago), win);
     let lineAt = Number.isFinite(prevAt) ? Math.max(prevAt, want) : want;
     if (tail.length && Number.isFinite(tail[0].at)) lineAt = Math.min(lineAt, tail[0].at);
-    const line = { id: newId("d"), from, text, tick: n, anchor: at, at: Math.round(lineAt), ...(d.end || isCloser(text) ? { end: true } : {}) };
-    threads[from] = [...head, line, ...tail].slice(-THREAD_LINES);
+    const lines = pieces.map((t, j) => ({ id: newId("d"), from, text: t, tick: n, anchor: at, at: Math.round(lineAt), ...(j === pieces.length - 1 && (d.end || isCloser(t)) ? { end: true } : {}) }));
+    threads[from] = [...head, ...lines, ...tail].slice(-THREAD_LINES);
     if (tail.length) wait[from] = planDm({ me: h.me, people }, from, tail[0], threads[from]);
     else delete wait[from];
   }
@@ -842,7 +874,8 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
     const stats = { ...q.stats };
     const born = birthStats(pot);
     for (const k of ["likes", "reposts", "quotes", "replies"]) stats[k] = Math.max(stats[k], born[k]);
-    return { ...q, pot, stats, t0: ageNow(q) };
+    /* growth counts from when it went up, so time skipped since shows */
+    return { ...q, pot, stats, t0: 0 };
   });
   stories = stories.map((x) => {
     if (!wakes(x)) return x;
@@ -902,6 +935,36 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
   return normalizeHandset(next) || h0;
 }
 
+/* A story reply's <phone> tags (phone.js phoneTags) filed on the phone,
+   hung on that reply: a text to the persona becomes a line in its sender's
+   thread, a post a post; notifications and texts between other people stay
+   in the story only. A reply's earlier inline items (an older swipe of it)
+   are replaced. Pure; `opts` as mergeBatch's (accounts, characters,
+   userName, messages). */
+export function mergeInline(handset, items, reply, opts = {}) {
+  const h0 = asHandset(handset);
+  const anchor = cleanAnchor({ id: reply?.id });
+  if (!anchor) return h0;
+  const mine = (x) => !(x.src === "inline" && x.anchor?.id === anchor.id);
+  const h = {
+    ...h0,
+    posts: h0.posts.filter(mine),
+    threads: Object.fromEntries(Object.entries(h0.threads).map(([k, l]) => [k, l.filter(mine)]).filter(([, l]) => l.length)),
+  };
+  const resolve = accountResolver(h, opts);
+  const toYou = (x) => !x.to || resolve(x.to).key === YOU;
+  const posts = items.filter((x) => x.kind === "post" && x.from).map((x) => ({ by: x.from, text: x.text }));
+  const dms = items.filter((x) => x.kind === "text" && x.from && toYou(x)).map((x) => ({ from: x.from, text: x.text }));
+  if (!posts.length && !dms.length) return h;
+  const merged = mergeBatch(h, { posts, dms }, { ...opts, mode: "inline", anchor });
+  const fresh = (x) => x.tick === merged.tick.n && x.tick > h.tick.n && x.from !== YOU && x.by !== YOU;
+  return normalizeHandset({
+    ...merged,
+    posts: merged.posts.map((x) => (fresh(x) ? { ...x, src: "inline" } : x)),
+    threads: Object.fromEntries(Object.entries(merged.threads).map(([k, l]) => [k, l.map((x) => (fresh(x) ? { ...x, src: "inline" } : x))])),
+  }) || merged;
+}
+
 /* How many new items a merge would add (posts, stories, DM lines). */
 export function batchItems(handset, parsed, opts = {}) {
   const before = asHandset(handset);
@@ -938,6 +1001,9 @@ export function owedPlan({ handset, messages = [], characters = [], actions = []
   const dmOnly = only === "dm";
   const story = new Set(characters.map((c) => c.key));
   const isStory = (k) => typeof k === "string" && (story.has(k) || /^(char|cast|uni):/.test(k));
+  /* a story character answers like a friend only when they are one to the
+     persona (closenessOf: stated, or a conversation both sides kept up) */
+  const linked = (k) => isStory(k) && closenessOf(h, k) >= 2;
   const me = h.me;
   const P = traitsOf(me).fame;
   const byId = new Map(v.posts.map((q) => [q.id, q]));
@@ -951,14 +1017,14 @@ export function owedPlan({ handset, messages = [], characters = [], actions = []
     const onStory = q.kind === "reply" && !target && q.ref ? storyById.get(q.ref) : null;
     if (onStory && onStory.by !== YOU) {
       /* the persona commented on someone's story: they may answer */
-      const c = responseChance(me, personOf(h, onStory.by), "reply", { storyCharacter: isStory(onStory.by) });
+      const c = responseChance(me, personOf(h, onStory.by), "reply", { storyCharacter: linked(onStory.by) });
       if (roll(`${q.id}:story`) < c) raw.push({ kind: "story-reply", by: onStory.by, to: onStory.id, story: isStory(onStory.by), src: q.id });
     } else if (q.kind === "reply" && target && target.by !== YOU) {
-      const c = responseChance(me, personOf(h, target.by), "reply", { storyCharacter: isStory(target.by) });
+      const c = responseChance(me, personOf(h, target.by), "reply", { storyCharacter: linked(target.by) });
       if (roll(`${q.id}:reply`) < c) raw.push({ kind: "reply", by: target.by, to: q.id, story: isStory(target.by), src: q.id });
     } else if (q.kind === "quote" && target) {
       if (target.by !== YOU) {
-        const c = responseChance(me, personOf(h, target.by), "quote", { storyCharacter: isStory(target.by) });
+        const c = responseChance(me, personOf(h, target.by), "quote", { storyCharacter: linked(target.by) });
         if (roll(`${q.id}:quote`) < c) raw.push({ kind: "reply", by: target.by, to: q.id, story: isStory(target.by), src: q.id });
       }
       const [lo, hi] = [[0, 1], [1, 2], [2, 4], [3, 6]][P];
@@ -966,13 +1032,22 @@ export function owedPlan({ handset, messages = [], characters = [], actions = []
     } else if (q.kind === "post") {
       const replies = ownReplySlots(me, `${q.id}:own`);
       for (let k = 0; k < replies; k++) raw.push({ kind: "reply", by: null, to: q.id, ...(P >= 2 ? { crowd: true } : {}), src: q.id });
+      /* known people quote what they post; a star's post gets quoted a lot */
+      const [ql, qh] = [[0, 0], [0, 1], [1, 2], [2, 4]][P];
+      for (let k = between(ql, qh, `${q.id}:quotes`); k > 0; k--) raw.push({ kind: "quote", by: null, to: q.id, crowd: true, src: q.id });
     }
+    /* a famous persona doing anything in public is news: fan accounts,
+       meme pages and gossip post about it */
+    if (P >= 2) for (let k = between(P >= 3 ? 1 : 0, P >= 3 ? 2 : 1, `${q.id}:buzz`); k > 0; k--) raw.push({ kind: "buzz", by: null, about: q.id, what: q.kind, src: q.id });
   }
   for (const a of dmOnly ? [] : actions || []) {
     const q = byId.get(a?.post);
     if (!q || q.by === YOU || !["like", "repost"].includes(a.kind)) continue;
-    const c = responseChance(me, personOf(h, q.by), a.kind, { storyCharacter: isStory(q.by) });
+    const c = responseChance(me, personOf(h, q.by), a.kind, { storyCharacter: linked(q.by) });
     if (roll(`${q.id}:${a.kind}`) < c) raw.push({ kind: "notice", by: q.by, to: q.id, what: a.kind, story: isStory(q.by), action: { kind: a.kind, post: a.post } });
+    /* a star liking or reposting a small account: people screenshot it */
+    const small = traitsOf(personOf(h, q.by) || {}).fame <= 1;
+    if (P >= 2 && small && roll(`${q.id}:${a.kind}:buzz`) < (P >= 3 ? 0.8 : 0.35)) raw.push({ kind: "buzz", by: null, about: q.id, what: a.kind, action: { kind: a.kind, post: a.post } });
   }
   /* the persona's new story: likes (code-only, not capped) from story
      characters and the crowd by fame; comments by fame (a private person
@@ -980,20 +1055,15 @@ export function owedPlan({ handset, messages = [], characters = [], actions = []
   const storyLikes = [];
   for (const x of dmOnly ? [] : v.stories) {
     if (x.by !== YOU || x.tick <= h.tick.n) continue;
-    for (const c of characters) if (roll(`${x.id}:like:${c.key}`) < 0.35 + 0.15 * P) storyLikes.push({ kind: "story-like", by: c.key, to: x.id, story: true });
+    /* story characters in the scene with the persona react in the story, not on the phone */
+    const away = characters.filter((c) => !c.present && linked(c.key));
+    for (const c of away) if (roll(`${x.id}:like:${c.key}`) < 0.2 + 0.1 * P) storyLikes.push({ kind: "story-like", by: c.key, to: x.id, story: true });
     const [lo, hi] = [[0, 2], [1, 3], [2, 5], [4, 8]][P];
     for (let k = between(lo, hi, `${x.id}:comments`); k > 0; k--) raw.push({ kind: "story-reply", by: null, to: x.id, ...(P >= 2 ? { crowd: true } : {}), src: x.id });
-    for (const c of characters) if (roll(`${x.id}:comment:${c.key}`) < 0.25) raw.push({ kind: "story-reply", by: c.key, to: x.id, story: true, src: x.id });
+    for (const c of away) if (roll(`${x.id}:comment:${c.key}`) < 0.1) raw.push({ kind: "story-reply", by: c.key, to: x.id, story: true, src: x.id });
   }
-  /* a transfer the persona made since the last batch: the payee reacts in a
-     DM (a story character always; others by the DM rule) */
-  for (const x of dmOnly ? [] : h.bank.tx) {
-    if (x.kind !== "sent" || x.world || !x.to || x.tick <= h.tick.n) continue;
-    const c = responseChance(me, personOf(h, x.to), "dm", { storyCharacter: isStory(x.to) });
-    const note = x.note ? { note: x.note } : {};
-    if (isStory(x.to)) raw.push({ kind: "transfer", by: x.to, thread: x.to, story: true, amount: x.amount, ...note, src: x.id });
-    else if (roll(`${x.id}:transfer`) < c) raw.push({ kind: "dm", by: x.to, thread: x.to, story: false, what: "transfer", amount: x.amount, ...note, src: x.id });
-  }
+  /* a transfer owes nobody a reaction: it is a fact in [{user} did], and
+     the story hears of it through phoneNote's Money line */
   const presentNow = new Set(characters.filter((c) => c.present).map((c) => c.key));
   for (const [key, list] of Object.entries(v.threads)) {
     const w = h.dmWait[key];
@@ -1031,11 +1101,13 @@ export function owedPlan({ handset, messages = [], characters = [], actions = []
   }
   /* story characters' DMs first, then named authors, then the crowd */
   const rank = (s) => ((s.kind === "dm" || s.kind === "transfer") && s.story ? 0 : s.by ? 1 : 2);
-  const cap = budgetOf(h.level, "respond").slots;
+  /* fame makes noise: more room for what a famous persona sets off */
+  const cap = budgetOf(h.level, "respond").slots + (P >= 3 ? 4 : P >= 2 ? 2 : 0);
   /* within a rank, the cap is shared round-robin across the persona's items
      (the k-th answer to each item before any item's k+1-th) */
   const nth = new Map();
-  const turn = raw.map((x) => { const key = x.src || x.to || ""; const t = nth.get(key) || 0; nth.set(key, t + 1); return t; });
+  /* (per kind too, so a star's replies never crowd out the quotes and buzz) */
+  const turn = raw.map((x) => { const key = `${x.src || x.to || ""}:${x.kind}`; const t = nth.get(key) || 0; nth.set(key, t + 1); return t; });
   const sorted = raw.map((s, k) => [s, k]).sort((a, b) => rank(a[0]) - rank(b[0]) || turn[a[1]] - turn[b[1]] || a[1] - b[1]).map(([s]) => s);
   const strip = ({ src: _s, action: _a, ...slot }) => slot;
   const slots = [...sorted.slice(0, cap).map((s, k) => ({ id: `r${k + 1}`, ...strip(s) })), ...storyLikes.map((s, k) => ({ id: `l${k + 1}`, ...s }))];
@@ -1049,32 +1121,122 @@ export function owedPlan({ handset, messages = [], characters = [], actions = []
 }
 const personOf = (h, key) => h.people[key] || null;
 
+/* ---------- who writes the feed ----------
+
+   The new top-level posts of a feed-writing batch (seed, setup, refresh,
+   more), decided in code so the story's own characters never crowd it:
+   [{ id, by, theme }]. `by`: a known side account, at most one story
+   character who is not in the scene now (rarely), or null for an account
+   the model picks (old or new). Characters in the scene with the persona
+   never post: their reactions belong in the story. Side accounts that
+   posted lately come back more often (a few familiar faces) but never in
+   every batch. `theme` is the post's format (VOICE_THEMES), rotated so
+   the feed reads like a real timeline. Seeded: the same batch picks the
+   same voices. */
+export const VOICE_THEMES = ["meme", "hot take", "quote-dunk", "shitpost", "reaction", "fan or stan post", "thirst or flex", "rant", "joke", "poll", "news take", "unhinged thought"];
+const RECENT_TICKS = 4;
+export function pickVoices({ handset, characters = [], seed, count = 3 } = {}) {
+  const h = asHandset(handset);
+  const roll = rng(`${seed ?? h.tick.n}:voices`);
+  const story = new Set(characters.map((c) => c.key));
+  const away = characters.filter((c) => !c.present);
+  const side = Object.keys(h.people).filter((k) => !story.has(k) && !/^(char|cast|uni):/.test(k));
+  /* familiar faces: who posted in the last few batches, not in all of them */
+  const lastTick = new Map();
+  const runs = new Map();
+  for (const p of h.posts) {
+    if (p.by === YOU || !side.includes(p.by)) continue;
+    lastTick.set(p.by, Math.max(lastTick.get(p.by) ?? -1, p.tick));
+    if (p.tick > h.tick.n - 3) runs.set(p.by, new Set([...(runs.get(p.by) || []), p.tick]));
+  }
+  const weight = (k) => {
+    const t = lastTick.get(k);
+    if ((runs.get(k)?.size || 0) >= 3) return 0.2;
+    return t === undefined ? 0.6 : h.tick.n - t <= RECENT_TICKS ? 2 : 0.8;
+  };
+  const pickSide = (used) => {
+    const pool = side.filter((k) => !used.has(k));
+    const total = pool.reduce((a, k) => a + weight(k), 0);
+    let r = roll() * total;
+    for (const k of pool) { r -= weight(k); if (r <= 0) return k; }
+    return pool.at(-1) || null;
+  };
+  const start = Math.floor(roll() * VOICE_THEMES.length);
+  const out = [];
+  const used = new Set();
+  let storyUsed = false;
+  for (let k = 0; k < count; k++) {
+    let by = null;
+    if (!storyUsed && away.length && roll() < 0.15) { by = away[Math.floor(roll() * away.length)].key; storyUsed = true; }
+    else if (side.length && roll() < 0.6) by = pickSide(used);
+    if (by) used.add(by);
+    out.push({ id: `v${k + 1}`, by, theme: VOICE_THEMES[(start + k * 5) % VOICE_THEMES.length] });
+  }
+  return out;
+}
+
+/* Who the persona would see stories from: story characters, accounts they
+   follow (anyone famous: public figures and stars), talked to (a thread) or
+   engaged with (liked, reposted, replied to, quoted). Nobody else, so a
+   small world may have no stories at all. */
+export function storyAuthors(handset, characters = []) {
+  const h = asHandset(handset);
+  const out = new Set(characters.map((c) => c.key));
+  for (const [k, p] of Object.entries(h.people)) if (/^(char|cast|uni):/.test(k) || traitsOf(p).fame >= 2) out.add(k);
+  for (const [k, list] of Object.entries(h.threads)) if (list.length) out.add(k);
+  const byId = new Map(h.posts.map((p) => [p.id, p]));
+  for (const p of h.posts) {
+    if ((p.liked || p.reposted) && p.by !== YOU) out.add(p.by);
+    if (p.by === YOU && p.ref && byId.get(p.ref)) out.add(byId.get(p.ref).by);
+  }
+  out.delete(YOU);
+  return out;
+}
+
+/* A follower count for an account the model gave none, inside its fame
+   band, seeded by its key (log-uniform, so most sit low in the band). */
+export function followersFor(key, fame = 0) {
+  const [lo, hi] = FOLLOWER_BANDS[Math.max(0, Math.min(3, fame | 0))];
+  const r = rng(`${key}:followers`)();
+  return Math.round(Math.exp(Math.log(Math.max(1, lo)) + (Math.log(hi) - Math.log(Math.max(1, lo))) * r * r));
+}
+
 /* ---------- the batch request ---------- */
 
 const knowledge = (u) =>
   "Who knows what:\n" +
   "- Every account writes in its own voice, from its own life, and knows only what it saw, was told, or what is public. Nobody knows another person's thoughts or conversations they were not part of. Rumours stay uncertain.\n" +
   `- Story characters post only if they would, as they are right now in the story. Someone busy, asleep, or in the scene with ${u} stays quiet or posts later.\n` +
+  `- Story characters are not connected to ${u} online unless the story, their card or their messages say so: knowing ${u} in the story does not make them a follower, a friend in the comments or someone who texts. They act on ${u}'s posts only as the relationship really is.\n` +
   `- This phone shows only what ${u} can see: public posts and stories, and messages sent to ${u}.\n` +
   `- Never write anything as ${u}: no posts, replies, stories or messages from them.`;
 
 const worldGoesOn = (u) =>
   `The world goes on regardless of the conversation. Most of the feed is not about the story's scene: it follows ${u}'s life and fame. ` +
-  `For a star: verified outlets, clubs, fans and critics posting about their work, gossip, and requests and offers in DMs. ` +
-  `For a public figure: press, colleagues, fans and the odd critic. For a locally known person: their scene, regulars, local accounts. ` +
-  `For a private person: the people around them, local accounts and posts that have nothing to do with them. ` +
-  "Accounts reply to and quote each other freely. Running storylines in the feed move on.";
+  `For a star: everything ${u} does online is an event. Fan accounts, stans, haters, gossip and meme pages, outlets: they screenshot ${u}'s likes, quote ${u}'s posts, argue in the replies, make memes about them. ` +
+  `For a public figure: press, colleagues, fans, critics, and people dunking or defending in the quotes. For a locally known person: their scene, regulars, local accounts. ` +
+  `For a private person: the people around them and the wider internet posting about its own things. ` +
+  "Accounts reply to, quote and repost each other all the time; reposts and quote posts are as common as new posts. Running bits and storylines in the feed move on.";
+
+/* what keeps a feed fun instead of bland */
+const FEED_CULTURE =
+  "What the feed is: the internet, not a diary.\n" +
+  "- Posts are memes (described: the format and the joke, e.g. \"drake meme: rejecting X, approving Y\", \"pov:\", \"nobody: / me:\"), hot takes, quote-dunks, ratios, shitposts, unhinged 2am thoughts, fan edits, stan wars, thirst posts, flexes, rants, callouts, polls, screenshots of other posts, reaction gifs, clips, threads (\"1/\").\n" +
+  "- Replies argue, joke, misread, pile on, simp, ratio, post a gif, tag a friend, go off topic. Someone is always wrong in the replies.\n" +
+  "- Banned: vague mood posts (\"rainy evening in the city, perfect for a beer\", \"cozy café vibes\", \"another day another hustle\"), generic motivational lines, postcard descriptions of the setting, anything that could be posted by anyone anywhere. Every post has a specific opinion, joke, person or event in it.\n" +
+  "- Use \"media\" for a gif, a video clip, a poll or a link card, described in words; most posts have none, the funny ones often do.";
 
 const FORMAT =
   "Reply with ONE JSON object and nothing else, no code fence. Every key is optional; leave out what you do not need:\n" +
   '{"me":{"fame":0,"followers":"1.2K"},\n' +
-  ' "accounts":[{"handle":"","name":"","bio":"one line","fame":0,"verified":false,"role":"one word, e.g. outlet, fan, friend"}],\n' +
-  ' "posts":[{"id":"a","by":"handle","text":"","photo":"what a picture shows, if any","replyTo":"id","quote":"id","repost":"id","heat":1,"ago":"15m","slot":"r1","replies":[{"by":"handle","text":""}]}],\n' +
-  ' "stories":[{"id":"s1","by":"handle","text":"","photo":"","replies":[{"by":"handle","text":"a comment"}]}],\n' +
-  ' "dms":[{"from":"handle","text":"","slot":"r2","end":false,"ago":"2h"}],\n' +
+  ' "accounts":[{"handle":"","name":"","bio":"one line","fame":0,"verified":false,"role":"one word, e.g. outlet, fan, friend","typing":"how they type, a few words"}],\n' +
+  ' "posts":[{"id":"a","by":"handle","text":"","photo":"what a picture shows, if any","media":{"kind":"gif|video|poll|link","text":"what it shows, the poll question or the link title","dur":"0:14","options":["poll option","another"]},"replyTo":"id","quote":"id","repost":"id","heat":1,"ago":"15m","slot":"r1","replies":[{"by":"handle","text":""}]}],\n' +
+  ' "stories":[{"id":"s1","by":"handle","text":"","photo":"","media":{"kind":"video","text":""},"replies":[{"by":"handle","text":"a comment"}]}],\n' +
+  ' "dms":[{"from":"handle","parts":["first bubble","second"],"slot":"r2","end":false}],\n' +
   ' "events":[{"post":"id","what":"viral|ratio|fades"},{"account":"handle","followers":"+12k"}],\n' +
   ' "topics":["running storyline in the feed, one line"],\n' +
-  ' "payments":[{"from":"handle or payer","to":"handle or payee","amount":120,"note":"wages"}]}\n' +
+  ' "payments":[{"from":"handle or payer","to":"handle or payee","amount":120,"note":"wages"}],\n' +
+  ' "scene":"when and where the story is now, 2-6 words, e.g. Friday night · the docks"}\n' +
   "List in \"accounts\" only accounts not already known. Handles: 2-20 of a-z 0-9 _ with no @. Posts newest first. " +
   "\"id\" is your own short label; replyTo and quote take one of yours or a #id from [On the phone] (without #). " +
   "A comment on a story is a post with replyTo the story id; a post about a story sets \"story\" to its id. Famous accounts talk about famous people's stories; most stories are not discussed. " +
@@ -1083,10 +1245,12 @@ const FORMAT =
   "Mark a DM that closes the conversation with \"end\":true. An owed DM may be nothing: give its slot with \"text\":\"\". " +
   "heat 0.5-3 says how much attention a post gets; ago is how long ago it went up. Never write counts of likes. " +
   "\"payments\" records money to or from the phone's owner (@you) only when the story or the feed gives a reason (wages, a bill, a refund, a wire), in whole units. " +
-  "A photo is described, not shown. Use the story's language, names, places and era; hashtags and emoji only where that person would. Never use em-dashes.";
+  "A photo is described, not shown. Use the story's language, names, places and era; hashtags and emoji only where that person would. Never use em-dashes. " +
+  "Stay in this world: everything belongs to its era, place, technology and genre, and a fantasy or period setting gets its own in-world version of a feed. Within that, the feed is lively internet culture, not scenery. " +
+  "Stories (the 24-hour kind) come only from people in [May post stories]; none at all is fine when nobody would post one.";
 
 function closing(mode, u, b, level, owed, post, span, minutes, sync) {
-  const want = [b.posts && `about ${b.posts} posts`, b.stories && `${b.stories} stories`, b.dms && `${b.dms} DM${b.dms > 1 ? "s" : ""}`].filter(Boolean).join(", ");
+  const want = [b.posts && `about ${b.posts} posts`, b.stories && `up to ${b.stories} stories (only if someone would)`, b.dms && `${b.dms} DM${b.dms > 1 ? "s" : ""}`].filter(Boolean).join(", ");
   const thread = b.thread ? ` Under the top ${b.thread.top} posts write up to ${b.thread.per} replies each, nested in "replies", from different accounts reacting to the post and to each other.` : "";
   if (mode === "replies") {
     return `Write ${b.replies} more replies to #${post?.id} only, nothing else: each a post with "replyTo":"${post?.id}", from different accounts, reacting to the post and to the replies already there. Never repeat a reply.`;
@@ -1099,13 +1263,12 @@ function closing(mode, u, b, level, owed, post, span, minutes, sync) {
   if (mode === "setup") {
     return `${u}'s phone was just switched on in a story already under way. Write the feed as it stands now, after everything in [Story so far], [Where the story stands] and [Latest in the story]: ${want}.${thread} ` +
       "People and outlets react to what has happened so far as far as they could know it; most of the feed still goes on with their own lives. Do not repeat anything already in [On the phone]. " +
-      `Return "me" with ${u}'s fame tier and follower count as fits [Profile], "accounts" for every new account you use, and 2-4 "topics" running in the feed. ` +
-      `For fame 2 or more, include requests and offers in DMs from people ${u} does not know.`;
+      `Return "me" with ${u}'s fame tier and follower count as fits [Profile], "accounts" for every new account you use, and 2-4 "topics" running in the feed. No "dms": the phone starts with an empty inbox.`;
   }
   if (mode === "seed") {
     return `This is the first look at ${u}'s phone, as the story begins. Write the feed as it stands: ${want}.${thread} ` +
       `Return "me" with ${u}'s fame tier and follower count as fits [Profile], "accounts" for every account you use, and 2-4 "topics" running in the feed. ` +
-      `${u}'s fame decides who shows up: for fame 2 or more, include requests and offers in DMs from people ${u} does not know.`;
+      `${u}'s fame decides who shows up. No "dms": the phone starts with an empty inbox.`;
   }
   if (mode === "more") return `Write older posts further down the feed, from before everything in [On the phone]: ${want}. Give each an "ago" older than the posts shown.`;
   if (mode === "respond") {
@@ -1113,13 +1276,14 @@ function closing(mode, u, b, level, owed, post, span, minutes, sync) {
     return `Write the owed items in [Owed], each with its "slot" id: replies as posts with replyTo, DM answers as dms. ${owed.length ? "" : "Nothing is owed: return {}. "}${only}`;
   }
   if (sync) {
-    return `Return "elapsed": the whole minutes of story time these messages covered (a conversation: minutes; a drive, a night, "the next morning": hours). ` +
-      `Then write what appeared on the phone in that time: posts and stories reacting to what happened (only what people could know), DMs from people who would text about it, and the owed items: up to ${want}.${thread} Give posts an "ago" inside that time. Advance the running topics.`;
+    return `Write what appeared on ${u}'s phone while this part of the story played out: up to ${want}, fewer if it was quiet, and the owed items. When [On the phone] has posts, at least one new item is a quote or a repost of one of them. ` +
+      `Posts and stories react to what happened only as far as people could know it; DMs come from people who would really text about it. Most of the feed goes on with people's own lives.${thread} ` +
+      `Return "scene": when and where the story is now, in 2-6 words. Advance the running topics.`;
   }
   const passed = Number.isFinite(minutes) && minutes >= 1
     ? ` About ${spanLabel(minutes)} passed since the phone was last checked; give each post an "ago" inside that time; stories already up may get a few comments (posts with replyTo the story id).`
     : "";
-  return `Write what appeared since the phone was last checked: up to ${want}, fewer if this stretch was quiet, and any owed items. New DMs start new conversations; a closed one is reopened only for a real new reason, at most one.${thread}${passed} Advance the running topics.`;
+  return `Write what appeared since the phone was last checked: up to ${want}, fewer if this stretch was quiet, and any owed items. When [On the phone] has posts, at least one new item is a quote or a repost of one of them. New DMs start new conversations; a closed one is reopened only for a real new reason, at most one.${thread}${passed} Advance the running topics.`;
 }
 
 /* a thread's state for the prompt (phone.js threadState) */
@@ -1209,18 +1373,16 @@ export function phoneBatch({ mode = "refresh", handset, chat, persona, userName,
   /* [Story], [People in the story] */
   const story = cut(world.story, 600) || (characters[0]?.card ? `${characters[0].name}: ${cut(characters[0].card, 400)}` : "");
   if (story) S.push(`[Story]\n${story}`);
+  const types = (key) => traitsOf(h.people[key] || {}).typing || "";
   if (characters.length) {
-    S.push(`[People in the story]\n${capLines(characters.slice(0, 16).map((c) => cut(`@${handleOf(c.key)} ${c.name}${c.role ? `: ${c.role}` : ""} (${c.present ? "in the scene now" : "elsewhere"})`, 140)), 1400)}`);
+    const tie = (c) => (closenessOf(h, c.key) >= 2 ? `close to ${u} online` : `not connected to ${u} online`);
+    S.push(`[People in the story]\n${capLines(characters.slice(0, 16).map((c) => cut(`@${handleOf(c.key)} ${c.name}${c.role ? `: ${c.role}` : ""} (${c.present ? `with ${u} now, so posts nothing` : "elsewhere"}; ${tie(c)}${types(c.key) ? `; types: ${types(c.key)}` : ""})`, 200)), 1400)}`);
   }
 
   /* [Where the story stands], [Latest in the story], [Happening in the world] */
   const sceneLive = chat?.scene?.text?.trim() && (!chat.scene.lastId || msgs.some((x) => x.id === chat.scene.lastId));
   const stands = sceneLive ? chat.scene.text.trim() : str(chat?.memory?.summary).trim();
-  /* time passed on the phone since the last story message */
-  const lastWt = lastWtOf(msgs);
-  const gap = h.tick.seeded && lastWt !== null ? now - lastWt : 0;
-  const passedLine = gap >= 15 ? `About ${spanLabel(gap)} has passed since the last story message; people are no longer in that scene unless they said so.` : "";
-  if (stands || passedLine) S.push(`[Where the story stands]\n${[stands && cut(stands, 800), passedLine].filter(Boolean).join("\n")}`);
+  if (stands) S.push(`[Where the story stands]\n${cut(stands, 800)}`);
   /* setup reads the chat's memory too: the summary of the story so far */
   const summary = str(chat?.memory?.summary).trim();
   if (m === "setup" && summary && summary !== stands) S.push(`[Story so far]\n${cut(summary, 1200)}`);
@@ -1238,15 +1400,14 @@ export function phoneBatch({ mode = "refresh", handset, chat, persona, userName,
   for (const q of v.posts.slice(0, 12)) {
     const s = statsOf(q, ageUnits(q, h, msgs));
     const where = q.kind === "reply" ? ` reply to #${q.ref}` : q.kind === "quote" ? ` quote of #${q.ref}` : q.kind === "repost" ? ` repost of #${q.ref}` : "";
-    const body = q.photo ? `[photo: ${cut(q.photo, 60)}] ${q.text}` : q.text;
+    const body = `${q.photo ? `[photo: ${cut(q.photo, 60)}] ` : ""}${q.media ? `[${q.media.kind}: ${cut(q.media.text, 60)}] ` : ""}${q.text}`;
     onPhone.push(`#${q.id} ${at(q.by)}${where}: ${cut(body, 100)} (${s.likes} likes, ${s.replies} replies)`);
   }
   const open = [];
   const owedDm = new Set(owed.filter((s) => s.kind === "dm" || s.kind === "transfer").map((s) => s.by));
-  const ago = (x) => { if (!Number.isFinite(x.at)) return ""; const t = timeLabel(now - x.at); return t === "now" ? " (just now)" : ` (${t} ago)`; };
   for (const [key, list] of Object.entries(v.threads)) {
     if (!owedDm.has(key) && !list.some((x) => x.tick > h.tick.n - 3)) continue;
-    open.push(`Messages with ${at(key)} (${stateText(threadState(v, key, now), u)}):\n${list.slice(-4).map((x) => `  ${x.from === YOU ? u : at(x.from)}${ago(x)}: ${cut(x.text, 110)}`).join("\n")}`);
+    open.push(`Messages with ${at(key)} (${stateText(threadState(v, key, now), u)}):\n${list.slice(-4).map((x) => `  ${x.from === YOU ? u : at(x.from)}: ${cut(x.text, 110)}`).join("\n")}`);
   }
   const storyLines = v.stories.slice(0, 6).map((x) => `story #${x.id} ${at(x.by)}: ${cut(x.photo ? `[photo: ${cut(x.photo, 50)}] ${x.text}` : x.text, 90)} (${x.stats?.likes || 0} likes, ${x.stats?.replies || 0} comments)`);
   S.push(`[On the phone]\n${onPhone.length ? capLines(onPhone, 1800) : "Nothing yet."}${storyLines.length ? `\n${capLines(storyLines, 700)}` : ""}${open.length ? `\n${capLines(open, 900)}` : ""}`);
@@ -1287,39 +1448,63 @@ export function phoneBatch({ mode = "refresh", handset, chat, persona, userName,
     const lines = written.map((s) => {
       if (s.kind === "story-reply") return `${s.id}: ${who(s)} comments on the story #${s.to} (a post with replyTo "${s.to}")`;
       if (s.what === "left-on-read") {
-        return `${s.id}: ${who(s)} asked ${u} "${s.ask}" ${spanLabel(now - s.askedAt)} ago; ${u} read it and never answered. One message in character (a nudge, worry, hurt or annoyance, as they would), or nothing ("text":"") (dm)`;
+        return `${s.id}: ${who(s)} asked ${u} "${s.ask}" a while ago; ${u} read it and never answered. One message in character (a nudge, worry, hurt or annoyance, as they would), or nothing ("text":"") (dm)`;
       }
-      if (s.kind === "transfer" || (s.kind === "dm" && s.what === "transfer")) return `${s.id}: ${who(s)} reacts to the ${s.amount} ${u} sent them (dm)`;
       if (s.kind === "dm" && s.what === "answer") {
-        const late = (s.dueAt ?? 0) - (s.sentAt ?? 0);
         const said = (s.lines || []).map((t) => cut(t, 120)).join(" / ");
-        return `${s.id}: ${who(s)} answers ${u}'s message: "${said}" (dm${late >= 60 ? `; they read and answer it ${spanLabel(late)} after it was sent, and the answer can show that` : ""})` +
+        return `${s.id}: ${who(s)} answers ${u}'s message: "${said}" (dm)` +
           (s.closer ? `. ${u}'s line closed the conversation: a short sign-off or a reaction, or nothing ("text":"")` : "");
       }
       if (s.kind === "dm") return `${s.id}: ${who(s)} answers ${u}'s message (dm)`;
       if (s.kind === "notice") return `${s.id}: ${who(s)} reacts to ${u}'s ${s.what || "like"} of #${s.to} (a reply to #${s.to} or a dm)`;
+      if (s.kind === "quote") return `${s.id}: someone quotes #${s.to} with their own take (a post with "quote":"${s.to}": agreeing, dunking, joking or stanning)`;
+      if (s.kind === "buzz") {
+        const did = s.what === "like" ? "liked" : s.what === "repost" ? "reposted" : s.what === "reply" ? "replied to" : s.what === "quote" ? "quoted" : "posted";
+        return `${s.id}: a fan account, meme page, gossip or news account posts about ${u} having ${did} #${s.about} (a new post: a screenshot, a meme, a "${u} ${did} this??" reaction; may quote #${s.about})`;
+      }
       return `${s.id}: ${who(s)} replies to #${s.to}`;
     });
-    const dmNote = written.some((s) => s.kind === "dm" || s.kind === "transfer") ? "\nEach owed DM is one message; add \"end\":true when it closes the conversation." : "";
+    const dmNote = written.some((s) => s.kind === "dm") ? "\nEach owed DM is one answer (one or more \"parts\"); add \"end\":true when it closes the conversation." : "";
     S.push(`[Owed]\n${lines.join("\n")}${dmNote}`);
   }
 
-  /* [Money]: a transfer a story character reacts to */
-  const paid = owed.filter((x) => x.kind === "transfer");
-  if (paid.length) {
-    S.push(`[Money]\n${paid.map((x) => `${u} sent ${x.amount}${x.note ? ` (${cut(x.note, 80)})` : ""} to ${byKey.get(x.by)?.name || at(x.by)}.`).join("\n")}\n` +
-      "React to the amount in character: thanks, surprise, guilt, suspicion or refusal, depending on who they are and how much it is.");
-  }
-
   /* respond: a story character's DM gets their card and the thread */
-  for (const s of owed.filter((x) => (x.kind === "dm" || x.kind === "transfer") && x.story && (x.kind === "dm" || !owed.some((y) => y.kind === "dm" && y.by === x.by))).slice(0, 2)) {
+  for (const s of owed.filter((x) => x.kind === "dm" && x.story).slice(0, 2)) {
     const c = byKey.get(s.by);
     const thread = (v.threads[s.by] || []).slice(-10).map((x) => `${x.from === YOU ? u : c?.name || at(s.by)}: ${cut(x.text, 200)}`);
     const state = threadState(v, s.by, now);
     S.push(`[Texting ${c?.name || at(s.by)} (${at(s.by)})]\n${cut(c?.card, 600) || "A person from the story."}\n` +
       `Thread, last lines:\n${thread.join("\n") || "(empty)"}\n` +
       `${state ? `Thread state: ${stateText(state, u)}.\n` : ""}` +
-      `${c?.name || "They"} knows what they witnessed in the story and everything in this thread, nothing else. They text the way they would, and react to where they are now (beside ${u}, busy, asleep) as the latest story shows. They may end the conversation (mark "end":true) or send nothing.`);
+      `${c?.name || "They"} knows what they witnessed in the story and everything in this thread, nothing else. They text the way they would${types(s.by) ? ` (${types(s.by)})` : ""}, and react to where they are now (beside ${u}, busy, asleep) as the latest story shows. They may end the conversation (mark "end":true) or send nothing.`);
+  }
+
+  /* [May post stories]: stories come only from these */
+  if (["seed", "setup", "refresh", "more", "world"].includes(m) && b.stories) {
+    const may = [...storyAuthors(h, characters)].filter((k) => !characters.find((c) => c.key === k && c.present)).slice(0, 12).map(at);
+    S.push(`[May post stories]\n${may.length ? may.join(", ") : "Nobody: write no stories."}`);
+  }
+
+  /* [Voices this time]: who writes the new top-level posts, and about what
+     (pickVoices), so the story's characters never crowd the feed */
+  if (["seed", "setup", "refresh", "more"].includes(m) && b.posts) {
+    const voices = pickVoices({ handset: h, characters, seed: `${seed ?? h.tick.n}:${m}`, count: Math.min(b.posts, 6) });
+    const facts = (t) => [t.job, t.hobby, t.city, t.style].filter(Boolean).slice(0, 2).join(", ");
+    const sceneNow = sceneHead(chat?.scene?.text).place;
+    /* what a post may be about, rotated: the persona's world, a running
+       bit, a character's orbit, the wider internet of this setting */
+    const subjects = [
+      `${u}${meT.fame >= 2 ? "" : "'s circle"}${facts(meT) ? ` (${facts(meT)})` : ""}`,
+      h.world.topics[0] ? `the running bit: ${cut(h.world.topics[0], 60)}` : null,
+      ...characters.filter((c) => !c.present).slice(0, 2).map((c) => `something around ${c.name}${c.role ? ` (${c.role})` : ""}, not ${c.name} speaking`),
+      `whatever this world's internet is arguing about${sceneNow ? ` (around ${sceneNow})` : ""}`,
+      "another post on the phone (quote or reply to it)",
+    ].filter(Boolean);
+    const lines = voices.map((x, k) => {
+      const who = x.by ? `${at(x.by)}${types(x.by) ? ` (types: ${types(x.by)})` : ""}` : "any account (a familiar one from the phone or a new one)";
+      return `${x.id} · ${who} · a ${x.theme} · about ${subjects[k % subjects.length]}`;
+    });
+    S.push(`[Voices this time]\nThe new top-level posts come from these, one each, in this order, each in its format. Anyone may reply, quote or repost.\n${lines.join("\n")}`);
   }
 
   /* a world skip's length: `minutes`, else the span's (a day by default);
@@ -1327,7 +1512,7 @@ export function phoneBatch({ mode = "refresh", handset, chat, persona, userName,
   const skipMin = m === "world" ? (Number.isFinite(minutes) && minutes > 0 ? minutes : SKIP_MINUTES[span] || SKIP_MINUTES.day) : null;
   const skipSpan = m === "world" ? SKIP_SPANS.find((k) => SKIP_MINUTES[k] === skipMin) || null : null;
   S.push(closing(m, u, b, h.level, owed, target, skipSpan, m === "world" ? skipMin : minutes, syncing));
-  const system = [`You run the social media on ${u}'s phone in an ongoing roleplay story, logged in as ${u}.`, worldGoesOn(u), knowledge(u), FORMAT].join("\n\n");
+  const system = [`You run the social media on ${u}'s phone in an ongoing roleplay story, logged in as ${u}.`, worldGoesOn(u), FEED_CULTURE, knowledge(u), PHONE_VOICE(u), FORMAT].join("\n\n");
   return { system, user: S.join("\n\n"), maxTokens: b.maxTokens, mode: m, level: h.level, owed, overflow: plan.overflow, budget: b, ...(target ? { post: target.id } : {}), ...(m === "world" ? { minutes: skipMin, ...(skipSpan ? { span: skipSpan } : {}) } : {}), ...(syncing ? { sync: true } : {}) };
 }
 

@@ -9,11 +9,11 @@ import { setLevel, setMe, traitsOf, usageOf } from "../../lib/phone.js";
    How lively the phone is (through the chat: setLevel), whether new chats
    start with it (the app settings: phoneDefault), and how known the persona
    is and how much money they have (manual fame and wealth overrides:
-   setMe, source "manual"; the bank balance stays as it is). Turning the
-   phone on never starts anything: until it is set up, its home screen and
-   apps offer "Set up phone" (SetupCard). Off closes the phone and keeps
-   everything (ctx.turnOff); the chat's phone button turns it on again.
-   Nothing refreshes by itself: Refresh and Sync are on the home screen.
+   setMe, source "manual"; the bank balance stays as it is), and whether
+   story replies may carry <phone> tags (handset.inline). The phone sets
+   itself up and moves on with the story (phoneJob.js phoneAfterReply).
+   Off closes the phone and keeps everything (ctx.turnOff); the chat's
+   phone button turns it on again.
    At the bottom, read only: what this chat's phone has used so far
    (handset.usage; counted from the text where the provider reports no
    tokens) and about what each kind of request would take (tick.estimate,
@@ -53,6 +53,14 @@ export function PhoneSettings({ ctx }) {
           on={isDefault}
           title="Default for new chats"
           onClick={() => ctx.onSettings({ phoneDefault: isDefault ? "off" : level })}
+        />
+      )}
+      {!off && (
+        <ToggleRow
+          on={ctx.h.inline !== false}
+          title="Phone in story replies"
+          sub="Texts and posts can appear in the chat"
+          onClick={() => ctx.act((x) => (x.inline === false ? (({ inline: _i, ...rest }) => rest)(x) : { ...x, inline: false }))}
         />
       )}
       <div>

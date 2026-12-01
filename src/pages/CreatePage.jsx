@@ -2,7 +2,7 @@ import { useSelectionMarker, useWheelScroll } from "../components/motion/navigat
 import { MOTION, enter, motionMode, pop, set, stop, tween } from "../components/motion/runtime.js";
 import { MotionList } from "../components/motion/MotionList.jsx";
 import { Suspense, lazy, memo, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlignLeft, BookMarked, Globe, Grid2x2, MessageSquarePlus, MoreHorizontal, MoreVertical, Pencil, Play, Plus, Rows3, Search, Sparkles, Trash2, Upload, User, Users, X } from "lucide-react";
+import { AlignLeft, BookMarked, BookOpen, FilePlus2, Globe, Grid2x2, MessageSquarePlus, MoreHorizontal, MoreVertical, Pencil, Play, Plus, Rows3, Search, Sparkles, Trash2, Upload, User, Users, X } from "lucide-react";
 import { NamePrompt, PersonaPicker } from "../components/PersonaPicker.jsx";
 import { AccBtn, ActionMenu, Avatar, Button, EmptyState, Field, Modal, MoreBtn, Segmented, Skeleton, TextInput, TopBar, selStyle } from "../components/ui.jsx";
 import { Media } from "../components/media.jsx";
@@ -15,7 +15,7 @@ import { parseLorebook } from "../lib/lore.js";
 import { dropCharacter } from "../lib/scope.js";
 import { removeWithUndo } from "../lib/removal.js";
 
-const TYPE_KEY = { character: "characters", universe: "universes", persona: "personas", lorebook: "lorebooks" };
+const TYPE_KEY = { character: "characters", universe: "universes", persona: "personas", lorebook: "lorebooks", story: "stories" };
 
 /* only loaded when its tab is opened */
 const ChubBrowser = lazy(() => import("./ChubBrowser.jsx").then((m) => ({ default: m.ChubBrowser })));
@@ -30,7 +30,7 @@ function TabPill({ t, on, pick }) {
   );
 }
 
-export function CreatePage({ data, update, onEdit, startChat, startGroupChat, openChat }) {
+export function CreatePage({ data, update, onEdit, startChat, startGroupChat, openChat, openStory, blankStory }) {
   const tabRow = useRef(null);
   const [tab, setTab] = useState("characters");
   useWheelScroll(tabRow);
@@ -124,6 +124,7 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
   const tabs = [
     { id: "characters", label: "Characters", count: data.characters.length, singular: "Character" },
     { id: "universes", label: "Universes", count: data.universes.length, singular: "Universe" },
+    { id: "stories", label: "Stories", count: (data.stories || []).length, singular: "Story" },
     { id: "personas", label: "Personas", count: data.personas.length, singular: "Persona" },
     { id: "lorebooks", label: "Lorebooks", count: (data.lorebooks || []).length, singular: "Lorebook" },
   ];
@@ -190,7 +191,8 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
   actions.current = {
     newChat,
     openChat,
-    edit: (kind, item) => onEdit(kind === "universe" ? "universes" : "characters", item),
+    edit: (kind, item) => onEdit(TYPE_KEY[kind], item),
+    openStory: (item) => openStory?.(item.id),
     remove: (kind, item) => askRemove(kind, item),
     menu: (kind, item, lastId) => setMenu({ kind, item, lastId }),
   };
@@ -212,6 +214,7 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
 
   const chars = data.characters.filter((c) => match(c.name, c.description));
   const unis = data.universes.filter((u) => match(u.name, u.tagline || u.story));
+  const stories = (data.stories || []).filter((s) => match(s.name, s.tagline || s.premise || s.text));
 
   /* Hold a card, then drag it: your order is the order of the list itself,
      so it holds everywhere characters are listed. Off while searching, when
@@ -225,6 +228,8 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
     });
   const charDrag = useReorder({ ids: chars.map((c) => c.id), onReorder: reorderBy("characters"), enabled: !q.trim() });
   const uniDrag = useReorder({ ids: unis.map((u) => u.id), onReorder: reorderBy("universes"), enabled: !q.trim() });
+  const storyDrag = useReorder({ ids: stories.map((s) => s.id), onReorder: reorderBy("stories"), enabled: !q.trim() });
+  const storyById = new Map(stories.map((s) => [s.id, s]));
   const charById = new Map(chars.map((c) => [c.id, c]));
   const uniById = new Map(unis.map((u) => [u.id, u]));
   const pers = data.personas.filter((p) => match(p.name, p.description));
@@ -261,6 +266,12 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
               >
                 <span className="nv-btn-label truncate">New {active.singular.toLowerCase()}</span>
               </AccBtn>
+              {/* Blank story: an empty document, no premise, straight in */}
+              {tab === "stories" && (
+                <AccBtn icon={FilePlus2} onClick={() => blankStory?.()} className="shrink-0 nv-blank-story" data-testid="blank-story">
+                  Blank story
+                </AccBtn>
+              )}
               {tab === "characters" && (
                 <Button
                   icon={Users}
@@ -315,7 +326,7 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
                     <span className="nv-import-label">Import</span>
                   </Button>
                 )}
-                {(tab === "characters" || tab === "universes") && (
+                {(tab === "characters" || tab === "universes" || tab === "stories") && (
                   <div className="ml-auto shrink-0">{gridControls(true)}</div>
                 )}
               </>
@@ -354,6 +365,17 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
         ) : (
           <MotionList className={layout.grid}>
             {uniDrag.order.map((id) => uniById.get(id)).filter(Boolean).map((u, n) => card("universe", u, u.avatar, u.name, uniDrag, n))}
+          </MotionList>
+        )
+      )}
+
+      {/* ---- stories ---- */}
+      {tab === "stories" && (
+        stories.length === 0 ? (
+          <EmptyState icon={BookOpen} title={q ? "Nothing matched" : "No stories yet"} />
+        ) : (
+          <MotionList className={layout.grid}>
+            {storyDrag.order.map((id) => storyById.get(id)).filter(Boolean).map((s, n) => card("story", s, s.avatar, s.name || "Untitled story", storyDrag, n))}
           </MotionList>
         )
       )}
@@ -404,6 +426,7 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
         const chatty = kind === "character" || kind === "universe";
         const typeKey = TYPE_KEY[kind];
         const acts = [];
+        if (kind === "story") acts.push({ icon: BookOpen, label: "Open", primary: true, run: () => openStory?.(item.id) });
         if (chatty) {
           acts.push({ icon: MessageSquarePlus, label: "New chat", primary: true, run: () => actions.current.newChat(kind, item) });
           if (lastId) acts.push({ icon: Play, label: "Continue", primary: true, run: () => openChat(lastId) });
@@ -430,7 +453,7 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
                 <div className="min-w-0 flex-1">
                   <p className="text-[15px] font-medium text-zinc-100 truncate">{item.name}</p>
                   <p className="text-xs text-zinc-500 line-clamp-2 leading-snug mt-0.5">
-                    {clip(kind === "universe" ? item.tagline || item.story : kind === "lorebook" ? `${item.entries.length} entries` : item.description || "No description")}
+                    {clip(kind === "universe" ? item.tagline || item.story : kind === "story" ? item.tagline || item.premise || item.text || "Blank story" : kind === "lorebook" ? `${item.entries.length} entries` : item.description || "No description")}
                   </p>
                   {chatty && (
                     <p className="nv-label mt-2">
@@ -716,7 +739,7 @@ function Row({ icon, avatar, name, sub, onEditClick, onMenu, label, i = 0 }) {
    (content-visibility) until they come near. Memoised on its own props. */
 const GalleryCard = memo(function GalleryCard({ kind, item, image, name, lastId, layout, actions, index }) {
   const { big, wide, desc } = layout;
-  const blurb = desc ? clip((kind === "universe" ? item.tagline || item.story : item.tagline || item.description) || "") : "";
+  const blurb = desc ? clip((kind === "universe" ? item.tagline || item.story : kind === "story" ? item.tagline || item.premise || item.text : item.tagline || item.description) || "") : "";
   /* too small to hold it over the picture: it goes underneath instead */
   const under = blurb && !big;
   const corner = "nv-card-corner w-7 min-h-7 px-0";
@@ -732,7 +755,7 @@ const GalleryCard = memo(function GalleryCard({ kind, item, image, name, lastId,
           <Media src={image} alt={name} className="w-full h-full object-cover" />
         ) : (
           <div className="w-full h-full flex items-center justify-center">
-            {kind === "universe" ? <Globe size={26} strokeWidth={1.2} className="text-zinc-600" /> : <User size={26} strokeWidth={1.2} className="text-zinc-600" />}
+            {kind === "universe" ? <Globe size={26} strokeWidth={1.2} className="text-zinc-600" /> : kind === "story" ? <BookOpen size={26} strokeWidth={1.2} className="text-zinc-600" /> : <User size={26} strokeWidth={1.2} className="text-zinc-600" />}
           </div>
         )}
 
@@ -747,6 +770,11 @@ const GalleryCard = memo(function GalleryCard({ kind, item, image, name, lastId,
             <p className={`${wide ? "text-lg" : big ? "text-[15px]" : "text-[12.5px]"} font-semibold tracking-tight text-[var(--nv-ink)] truncate`}>{name}</p>
             {blurb && big && <p className={`text-[11.5px] text-[var(--nv-muted)] leading-snug ${wide ? "line-clamp-3" : "line-clamp-2"} mt-0.5`}>{blurb}</p>}
           </div>
+          {kind === "story" ? (
+            <AccBtn size="sm" icon={big ? undefined : BookOpen} onClick={() => actions.current.openStory(item)} className="w-full min-w-0" aria-label="Open story">
+              {big && "Open"}
+            </AccBtn>
+          ) : (
           <div className="flex gap-1">
             <AccBtn
               size="sm"
@@ -768,6 +796,7 @@ const GalleryCard = memo(function GalleryCard({ kind, item, image, name, lastId,
               {big && "Continue"}
             </Button>
           </div>
+          )}
         </div>
       </div>
       {under && (

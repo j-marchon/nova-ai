@@ -1,4 +1,5 @@
 import { version } from "../../package.json";
+import { docsRoot } from "../lib/platform.js";
 import { useEffect, useRef, useState } from "react";
 import { Download, Upload } from "lucide-react";
 import { AccBtn, Button, ToggleRow } from "./ui.jsx";
@@ -138,7 +139,7 @@ export function BackupPanel({ data, update }) {
       <div>
         <p className="text-sm text-zinc-100">Backup</p>
         {!desktop && <p className="text-[11px] text-zinc-500 leading-snug mt-0.5">
-          {native ? "Saved in Documents/Nova." : "Browser storage can be cleared; keep a copy outside it."}
+          {native ? `Saved in ${docsRoot()}/Nova.` : "Browser storage can be cleared; keep a copy outside it."}
         </p>}
       </div>
       {!data.characters?.length && !data.universes?.length && !data.chats?.length && (
@@ -198,7 +199,7 @@ export function BackupPanel({ data, update }) {
         on={data.settings.dailyBackup !== false}
         onClick={() => update({ settings: { ...data.settings, dailyBackup: data.settings.dailyBackup === false } })}
         title="Daily backup"
-        sub="Documents/Nova/Daily · last 7 kept"
+        sub={`${docsRoot()}/Nova/Daily · last 7 kept`}
       />}
 
       <div className="text-[11px] text-zinc-400 space-y-1">

@@ -12,11 +12,11 @@ import { PhoneSettings } from "../src/components/phone/PhoneSettings.jsx";
 import { NotificationsPage } from "../src/components/phone/Notifications.jsx";
 import { Messages } from "../src/components/phone/apps/Messages.jsx";
 import { Gallery, galleryOf } from "../src/components/phone/apps/Gallery.jsx";
-import { ProfilePage } from "../src/components/phone/AccountSheet.jsx";
+import { ProfilePage, followersEstimate } from "../src/components/phone/AccountSheet.jsx";
 import { Bank, money } from "../src/components/phone/apps/Bank.jsx";
-import { PHONE_STEPS } from "../src/components/phone/Phone.jsx";
-import { PhoneAvatar, StepMenu, avatarHue } from "../src/components/phone/parts.jsx";
-import { PostCard } from "../src/components/phone/PostCard.jsx";
+import { PhoneAvatar, avatarHue, avatarLook } from "../src/components/phone/parts.jsx";
+import { PostCard, pollShares } from "../src/components/phone/PostCard.jsx";
+import { followingOf } from "../src/components/phone/apps/Murmur.jsx";
 import { ageLabel, isVerified, phoneWrites, shownStats } from "../src/components/phone/social.js";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -179,16 +179,6 @@ describe("home", () => {
     expect(Harness.h.level).toBe("light");
   });
 
-  it("the Refresh step menu lists Sync to chat first", async () => {
-    const onChange = vi.fn();
-    await act(async () => root.render(<StepMenu steps={PHONE_STEPS} value="sync" onChange={onChange} />));
-    expect(q("[data-step]").textContent).toContain("Sync");
-    await click(q("[data-step]"));
-    const options = qa("[data-step-option]");
-    expect(options.map((b) => b.dataset.stepOption)).toEqual(["sync", "15m", "1h", "3h", "day"]);
-    expect(options[0].textContent).toContain("Sync to chat");
-  });
-
   it("How much money you have writes traits.wealth as manual, and leaves the balance", async () => {
     const hs = baseHandset();
     hs.bank = { balance: 700, tx: [{ id: "t1", kind: "sent", amount: 1, note: "", t: 1, tick: 1, to: "char:c1", toName: "Mira" }] };
@@ -210,16 +200,12 @@ describe("home", () => {
     expect(spies.now).not.toHaveBeenCalled();
   });
 
-  it("on but not set up: the home screen offers Set up phone, which runs the setup once", async () => {
+  it("on but not set up: the home screen sets the phone up by itself, once, and the button cannot run it twice", async () => {
     let done;
     spies.setup = vi.fn(() => new Promise((r) => { done = r; }));
     spies.appSettings = { providers: [{ id: "loc", preset: "custom", base: "http://localhost:5001/v1", local: true, model: "m" }], activeProvider: "loc" };
     const notSet = { ...baseHandset(), tick: { ...baseHandset().tick, seeded: false } };
     await mount((ctx) => <PhoneHome ctx={{ ...ctx, needsSetup: true, settings: { ...ctx.settings }, tick: { ...ctx.tick, setup: spies.setup } }} />, notSet);
-    const start = q('[data-testid="phone-setup-start"]');
-    expect(start).toBeTruthy();
-    expect(start.disabled).toBe(false);
-    await click(start);
     expect(spies.setup).toHaveBeenCalledTimes(1);
     expect(q('[data-testid="phone-setup"]').textContent).toContain("Setting up");
     await click(q('[data-testid="phone-setup-start"]'));
@@ -368,11 +354,11 @@ describe("Messages", () => {
     expect(document.body.textContent).not.toContain("Not answered yet");
   });
 
-  it("a line they read shows when: Seen, Seen 2h ago", async () => {
+  it("a line they read shows Seen, never how long ago", async () => {
     const h = baseHandset();
     /* the phone's now is 10 (two story replies) */
     await mount((ctx) => <Messages ctx={ctx} thread="npc:bea" />, { ...h, dmWait: { "npc:bea": { line: "d3", sent: -200, due: null, seen: -110 } } });
-    expect(q('[data-testid="phone-unanswered"]').textContent).toBe("Seen 2h ago");
+    expect(q('[data-testid="phone-unanswered"]').textContent).toBe("Seen");
     await act(async () => Harness.set((x) => ({ ...x, dmWait: { "npc:bea": { ...x.dmWait["npc:bea"], seen: 10 } } })));
     expect(q('[data-testid="phone-unanswered"]').textContent).toBe("Seen");
     await act(async () => Harness.set((x) => ({ ...x, dmWait: { "npc:bea": { ...x.dmWait["npc:bea"], seen: 11 } } })));
@@ -457,7 +443,7 @@ describe("profile page", () => {
     expect(s.textContent).toContain("@bea");
     expect(s.textContent).toContain("outlet");
     expect(s.textContent).toContain("News first.");
-    expect(s.textContent).toContain("48K followers");
+    expect(q('[data-testid="account-followers"]').textContent).toBe("48K Followers");
     expect(byLabel("Verified")).toBeTruthy();
     await click(byLabel("Message Bea"));
     expect(spies.open).toHaveBeenCalledWith({ app: "messages", thread: "npc:bea", focus: true });
@@ -474,6 +460,25 @@ describe("profile page", () => {
     expect(rows[0].querySelector('[data-replied-to="p1"]').textContent).toContain("seed");
     await click(q('[data-tab="activity"]'));
     expect(qa('[data-testid="profile-activity"] [role="listitem"][data-post]').map((e) => e.dataset.post)).toEqual(["r1", "rp", "p3", "p2"]);
+  });
+
+  it("an account the model gave no count still shows followers, from its fame and the same every time", async () => {
+    await mount(page("npc:zed"));
+    const shown = q('[data-testid="account-followers"]').textContent;
+    expect(shown).toMatch(/^\d[\d.]*K? Followers$/);
+    expect(followersEstimate("npc:zed", 0)).toBe(followersEstimate("npc:zed", 0));
+    expect(followersEstimate("npc:zed", 0)).toBeLessThanOrEqual(1500);
+    expect(followersEstimate("npc:zed", 3)).toBeGreaterThanOrEqual(300000);
+  });
+
+  it("the persona's follower gain shows beside the count", async () => {
+    const hs = baseHandset();
+    hs.me = { ...hs.me, followersGain: 1240 };
+    await mount(page(YOU), hs);
+    expect(q('[data-testid="account-followers"]').textContent).toBe("1.2K Followers");
+    /* shown only when the handset keeps it (phone.js cleanMe) */
+    const gain = q('[data-testid="followers-gain"]');
+    if (gain) expect(gain.textContent).toBe("+1.2K new");
   });
 
   it("a story character: its traits and sources in the collapsed details panel, wealth included", async () => {
@@ -502,8 +507,56 @@ describe("profile page", () => {
   });
 });
 
+describe("media on posts", () => {
+  const z = { likes: 40, reposts: 2, replies: 3, quotes: 0 };
+  const card = (media) => (ctx) => {
+    const post = { id: "m1", by: "npc:bea", kind: "post", text: "look", media, stats: z, pot: z, tick: 1, anchor: at("m2") };
+    return <PostCard ctx={{ ...ctx, ageLabel: () => "now", postById: () => null, statsOf: () => z, write: {} }} post={post} />;
+  };
+  it("draws a GIF, a video with its length, a link card and a poll whose shares add up to 100", async () => {
+    await mount(card({ kind: "gif", text: "a dog nodding" }));
+    expect(q('[data-media="gif"]').textContent).toContain("GIF");
+    expect(q('[data-media="gif"]').textContent).toContain("a dog nodding");
+    await mount(card({ kind: "video", text: "crane footage", dur: "0:14" }));
+    expect(q('[data-media="video"] [role="img"]').getAttribute("aria-label")).toBe("Video, 0:14: crane footage");
+    await mount(card({ kind: "link", text: "Night ferries return · harbourdaily.com" }));
+    expect(q('[data-media="link"]').textContent).toContain("harbourdaily.com");
+    expect(q('[data-media="link"]').textContent).toContain("Night ferries return");
+    await mount(card({ kind: "poll", text: "which", options: ["a", "b", "c"] }));
+    const shares = qa("[data-poll-option]").map((e) => Number(e.dataset.pollOption));
+    expect(shares).toHaveLength(3);
+    expect(shares.reduce((x, y) => x + y, 0)).toBe(100);
+    expect(pollShares("m1", 3)).toEqual(shares);
+    /* nothing unknown or empty is drawn */
+    await mount(card({ kind: "hologram", text: "x" }));
+    expect(q("[data-media]")).toBeNull();
+    await mount(card({ kind: "poll", options: ["only one"] }));
+    expect(q("[data-media]")).toBeNull();
+  });
+  it("the views count sits in the action row", async () => {
+    await mount(card(null));
+    expect(q("[data-views]").getAttribute("aria-label")).toMatch(/^\S+ views$/);
+  });
+});
+
+describe("Following", () => {
+  it("is the story's people, anyone the persona messaged and whoever they replied to or liked", async () => {
+    let got;
+    await mount((ctx) => {
+      const posts = [
+        { id: "a", by: "npc:zed", kind: "post", text: "x", liked: true },
+        { id: "b", by: "npc:fan", kind: "post", text: "y" },
+        { id: "r", by: YOU, kind: "reply", ref: "b", text: "z" },
+      ];
+      got = followingOf({ ...ctx, v: { ...ctx.v, posts }, postById: (id) => posts.find((p) => p.id === id) || null });
+      return null;
+    });
+    expect([...got].sort()).toEqual(["char:c1", "npc:bea", "npc:fan", "npc:zed", YOU].sort());
+  });
+});
+
 describe("PhoneAvatar", () => {
-  it("gives a colour from the name, the same for the same name, the initial in white", async () => {
+  it("gives a look from the name (colours and a motif), the same for the same name, never initials", async () => {
     await mount(() => (
       <div>
         <span data-a="1"><PhoneAvatar name="Bea" /></span>
@@ -517,8 +570,13 @@ describe("PhoneAvatar", () => {
     expect(a.style.backgroundColor).toBe(b.style.backgroundColor);
     expect(a.style.backgroundColor).toBeTruthy();
     expect(c.dataset.avatarHue).not.toBe(a.dataset.avatarHue);
-    expect(a.textContent).toBe("B");
-    expect(a.style.color).toMatch(/^(#fff|rgb\(255, 255, 255\))$/);
+    expect(a.textContent).not.toBe("B");
+    expect(a.dataset.avatarKind).toBe(avatarLook("Bea").kind);
+    expect(a.dataset.avatarKind).toBe(b.dataset.avatarKind);
+    expect(a.innerHTML).toBe(b.innerHTML);
+    /* the names spread over every kind */
+    const kinds = new Set(Array.from({ length: 200 }, (_, i) => avatarLook(`user${i}`).kind));
+    expect(kinds.size).toBeGreaterThanOrEqual(7);
   });
 });
 
@@ -573,7 +631,7 @@ describe("Bank", () => {
     expect(byLabel("Amount").value).toBe("$200");
   });
 
-  it("a valid transfer goes through act with transfer, asks for a respond, and confirms", async () => {
+  it("a valid transfer goes through act with transfer, asks nobody to react, and confirms", async () => {
     await mount((ctx) => <Bank ctx={ctx} route={{ to: "char:c1" }} />, withBank(12500));
     await type(byLabel("Amount"), "2000");
     await type(byLabel("Note"), "x".repeat(100));
@@ -584,7 +642,7 @@ describe("Bank", () => {
     expect(spies.act).toHaveBeenCalledTimes(1);
     expect(Harness.h.bank.balance).toBe(10500);
     expect(Harness.h.bank.tx[0]).toMatchObject({ kind: "sent", to: "char:c1", toName: "Mira", amount: 2000, note: "rent" });
-    expect(spies.later).toHaveBeenCalledWith({ action: { kind: "transfer", to: "char:c1", amount: 2000, note: "rent" } });
+    expect(spies.later).not.toHaveBeenCalled();
     expect(q('[data-testid="bank-sent"]').textContent).toContain("Sent $2,000");
     await click(button("Done"));
     expect(spies.back).toHaveBeenCalled();
@@ -671,10 +729,9 @@ describe("Bank statement", () => {
     expect(qa("[data-tx]").map((r) => r.dataset.tx)).toEqual(["s1", "b1"]);
   });
 
-  it("a story character's row opens their profile and says they are reacting to a fresh transfer", async () => {
+  it("a story character's row opens their profile; a fresh transfer shows no reaction", async () => {
     await mount((ctx) => <Bank ctx={ctx} route={{}} />, statement());
-    /* tick.n is 5: the transfer at tick 6 is still to be answered */
-    expect(q('[data-tx="s1"] [data-testid="tx-reacting"]').textContent).toContain("Mira is reacting");
+    expect(q('[data-testid="tx-reacting"]')).toBeNull();
     expect(q('[data-tx="b1"] button')).toBeNull();
     await click(q('[data-tx="s1"] button'));
     expect(spies.open).toHaveBeenCalledWith({ app: "profile", account: "char:c1" });

@@ -94,9 +94,10 @@ describe("phoneStats", () => {
     expect(clampModelNumber("x", [0, 9])).toBeNull();
   });
   it("response chances match the table", () => {
-    expect(responseChance({ fame: 2 }, { fame: 1 }, "like", {})).toBe(0.25);
+    expect(responseChance({ fame: 2 }, { fame: 1 }, "like", {})).toBe(0.45);
+    expect(responseChance({ fame: 3 }, { fame: 1 }, "like", {})).toBe(0.85);
     expect(responseChance({ fame: 1 }, { fame: 1 }, "like", {})).toBe(0);
-    expect(responseChance({ fame: 3 }, { fame: 0 }, "repost", {})).toBe(0.5);
+    expect(responseChance({ fame: 3 }, { fame: 0 }, "repost", {})).toBe(1);
     expect(responseChance({ fame: 0 }, { fame: 0 }, "reply", {})).toBeCloseTo(0.7);
     expect(responseChance({ fame: 0 }, { fame: 3 }, "reply", {})).toBeCloseTo(0.04);
     expect(responseChance({ fame: 2 }, { fame: 0 }, "reply", {})).toBe(0.95);

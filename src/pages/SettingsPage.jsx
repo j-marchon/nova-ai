@@ -1,4 +1,5 @@
 import { useStage } from "../components/motion/hooks.js";
+import { isIOS } from "../lib/platform.js";
 import { normalizeUiScale, UI_SCALE_MIN, UI_SCALE_MAX } from "../lib/uiScale.js";
 import { BubbleSizeSlider } from "../components/theme.jsx";
 import { version } from "../../package.json";
@@ -246,7 +247,7 @@ export function AppearancePanel({ ap, onChange }) {
           title="Skin background in chats"
           sub="Off: a plain black or white page behind the chat. Bubbles, bar and buttons keep the skin"
         />
-        <IconPicker ap={ap} onChange={onChange} />
+        {!isIOS() && <IconPicker ap={ap} onChange={onChange} />}
       </Block>
       </div>
 
@@ -538,7 +539,7 @@ export function SettingsPage({ data, update }) {
 
         {tab === "update" && (
           <div className="space-y-3">
-            <UpdatePanel data={data} update={update} />
+            {!isIOS() && <UpdatePanel data={data} update={update} />}
             <ChangelogList />
           </div>
         )}

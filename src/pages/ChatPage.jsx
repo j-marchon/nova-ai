@@ -5,6 +5,8 @@ import { chatAppearance } from "../components/chatAppearance.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BookMarked, Brain, PanelLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, Eye, EyeOff, FastForward, Gauge, GitBranch, Globe, Image as ImageIcon, Languages, ListX, MoreVertical, Palette, Pencil, Play, Plus, RefreshCw, Reply, Send, Settings as Cog, Smartphone, SlidersHorizontal, Square, StickyNote, Trash2, User, Volume2, VolumeX, Wand2, X, Zap } from "lucide-react";
+import { UniverseHub } from "../components/UniverseHub.jsx";
+import { useWheelRows } from "../components/motion/navigation.js";
 import { BookmarksModal } from "../components/BookmarksModal.jsx";
 import { ImageGenModal } from "../components/ImageGenModal.jsx";
 import { QuickRepliesStrip, QuickRepliesManager, SendAsModal } from "../components/QuickReplies.jsx";
@@ -20,7 +22,7 @@ import { providerOf, short } from "../lib/api.js";
 import { fileSafe, fillNames, saveFile } from "../lib/cards.js";
 import { chatToJsonl } from "../lib/chatFile.js";
 import { DEFAULT_AUTHORS_NOTE, DEFAULT_HISTORY_TOKENS, addBookmark, bgListOf, castBgListOf, createChatBranch, greetingsOf, removeBookmark, themeOf, userNameOf } from "../lib/data.js";
-import { activeSummary, afterDeleting, cleanNote, keepIfCovered, memoryConflicts, memoryCovered, memoryOffEverywhere, sceneHead } from "../lib/memory.js";
+import { activeSummary, afterDeleting, cleanNote, keepIfCovered, memoryConflicts, memoryCovered, memoryOffEverywhere, parseWorldNote, sceneHead } from "../lib/memory.js";
 import { MemoryConflict } from "../components/MemoryConflict.jsx";
 import { buildSceneVisualPrompt } from "../lib/imageGen.js";
 import { runMacros } from "../lib/macros.js";
@@ -53,9 +55,10 @@ import { removeWithUndo } from "../lib/removal.js";
 import { activity, cancelWhere, takeActivityResult, useActivity, useActivityFocus } from "../lib/activity.js";
 import { retryRun, startReply, startChatSide, waitForReply } from "./chat/replyJob.js";
 import { Phone } from "../components/phone/Phone.jsx";
-import { usePhoneTick } from "../components/phone/usePhoneTick.js";
-import { handsetOf, keepPhoneOnDelete, phoneAccounts, phoneNote, setLevel, unread as phoneUnreadOf } from "../lib/phone.js";
-import { messageStamp, phoneGapOf, phoneNow, spanLabel, timeLabel } from "../lib/phoneClock.js";
+import { usePhoneBusy, usePhoneTick } from "../components/phone/usePhoneTick.js";
+import { YOU, handsetOf, keepPhoneOnDelete, phoneAccounts, phoneNote, setLevel, unread as phoneUnreadOf, visiblePhone } from "../lib/phone.js";
+import { haveOf, movesWaiting, openPlays, playNews, playNote, playOf, playState, playTurnId, stateLine } from "../lib/play.js";
+import { messageStamp } from "../lib/phoneClock.js";
 import { visibleLog as phoneWorldLog } from "../lib/memory.js";
 
 export { MessageImages, rpHtml, rpText } from "./chat/bubbles.jsx";
@@ -121,6 +124,9 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   const [naming, setNaming] = useState(false);
   /* the message box owns the draft (chat/Composer.jsx); this reaches it */
   const composerRef = useRef(null);
+  /* the strips above the message box scroll sideways under a mouse wheel */
+  const dockRef = useRef(null);
+  useWheelRows(dockRef);
   const [speakingMsgId, setSpeakingMsgId] = useState(null);
 
   useEffect(() => {
@@ -288,6 +294,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
       scene: chat.scene,
       world: isUni ? phoneWorldLog(chat) : undefined,
       phone: phoneNote(chat, { userName, nameOf: phoneAccounts({ chat, character, ensemble, universe, userName }).nameOf }) || undefined,
+      play: isUni ? playNote(universe, chat.messages, userName) || undefined : undefined,
       history: chat.messages,
       settings: data.settings,
       maxTokens: tokenMax,
@@ -560,17 +567,60 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   /* nothing on the phone runs by itself on open or mount: its first fill is
      the setup, which the person starts from the phone (SetupCard) */
   const phoneLevel = handsetOf(chat).level;
-  /* the phone's in-world now while it is on: each message shows how long
-     ago it was in the story ("5m ago"), from its stamp (m.wt) */
-  const clockNow = useMemo(() => (phoneLevel !== "off" ? phoneNow(handsetOf(chat), chat.messages) : null), [chat.handset, chat.messages]); // eslint-disable-line react-hooks/exhaustive-deps
-  /* phone time since the newest stamped message (phone actions, a refresh):
-     from 15 minutes on, a caption under the transcript says so */
-  const phoneGap = useMemo(() => (phoneLevel !== "off" ? phoneGapOf(handsetOf(chat), chat.messages) : null), [chat.handset, chat.messages]); // eslint-disable-line react-hooks/exhaustive-deps
-  const whenOf = (m) => {
-    if (clockNow == null || !Number.isFinite(m.wt)) return null;
-    const l = timeLabel(clockNow - m.wt);
-    return l === "now" ? "now" : `${l} ago`;
+  /* the link between the story and the phone: under each message, what
+     landed on the phone with it ("phone · 2 posts · text from Mia"), from
+     the items hung on that message; the newest shows "updating" while the
+     phone's job runs */
+  const phoneBusy = usePhoneBusy(chatId);
+  const phoneChips = useMemo(() => {
+    if (phoneLevel === "off") return null;
+    const h = handsetOf(chat);
+    const v = visiblePhone(h, chat.messages);
+    const { nameOf } = phoneAccounts({ chat, character, ensemble, universe, userName });
+    const at = new Map();
+    const of = (id) => { if (!at.has(id)) at.set(id, { posts: 0, from: [] }); return at.get(id); };
+    for (const p of v.posts) if (p.by !== YOU && p.kind !== "repost" && p.anchor?.id) of(p.anchor.id).posts++;
+    for (const x of v.stories) if (x.by !== YOU && x.anchor?.id) of(x.anchor.id).posts++;
+    for (const [key, lines] of Object.entries(v.threads)) {
+      for (const l of lines) {
+        if (l.from === YOU || !l.anchor?.id) continue;
+        const name = nameOf(key);
+        const e = of(l.anchor.id);
+        if (!e.from.includes(name)) e.from.push(name);
+      }
+    }
+    const out = new Map();
+    for (const [id, e] of at) {
+      const parts = [e.posts && `${e.posts} post${e.posts > 1 ? "s" : ""}`, e.from.length && `text from ${e.from.slice(0, 2).join(", ")}${e.from.length > 2 ? " +" : ""}`].filter(Boolean);
+      if (parts.length) out.set(id, ["phone", ...parts].join(" · "));
+    }
+    return out;
+  }, [chat.handset, chat.messages, phoneLevel, character, ensemble, universe, userName]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* Play (a universe played like a story game, play.js): the persona's
+     state, folded from the visible messages, for the strip's chip and sheet */
+  const playing = isUni && playOf(universe).on;
+  const gameState = useMemo(() => (playing ? playState(universe, chat.messages) : null), [playing, universe, chat.messages]);
+  const gameLine = gameState ? stateLine(gameState) : "";
+  /* the hub (UniverseHub.jsx): the newest reply's open cards, the state,
+     and what happened lately, beside + in the message box */
+  const [showHub, setShowHub] = useState(false);
+  const playTurn = useMemo(() => (isUni ? playTurnId(chat.messages) : null), [isUni, chat.messages]);
+  const hubOpen = useMemo(() => (isUni ? openPlays(chat.messages) : null), [isUni, chat.messages]);
+  const hubNews = useMemo(() => (isUni ? playNews(chat.messages, 6) : []), [isUni, chat.messages]);
+  const hubWorld = useMemo(() => (isUni ? { happening: chat.scene?.text ? parseWorldNote(chat.scene.text).happening : "", log: phoneWorldLog(chat).slice(-3).reverse() } : null), [isUni, chat.scene?.text, chat.world, chat.messages]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* a card shows on its message and in the hub, each with its own timer:
+     whichever answers first plays it, the other is ignored */
+  const playedNow = useRef(new Map());
+  const firstPlay = (m, key) => {
+    const k = `${m.id}:${key}`;
+    if (m.played?.[key] != null || Date.now() - (playedNow.current.get(k) || 0) < 5000) return false;
+    playedNow.current.set(k, Date.now());
+    return true;
   };
+  /* a game card answered: its choice kept on its message */
+  const markPlayed = (id, key, value) => patchChatWith((c) => ({
+    ...c, messages: c.messages.map((x) => (x.id === id ? { ...x, played: { ...(x.played || {}), [key]: value } } : x)),
+  }));
   /* a new message's in-world stamp, once the phone is set up (any level) */
   const stampOf = (role) => {
     const wt = messageStamp(getData().chats.find((c) => c.id === chatId), role);
@@ -1310,6 +1360,41 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
     longPress: (m) => longPress(() => setMenuMsg(m)),
     tap: (m, e) => bubbleTap(m)(e),
     openMenu: (m) => setMenuMsg(m),
+    /* a chip or a phone card under a message: the phone, at that app when given */
+    openPhone: (route) => setShowPhone(route && route.app ? route : true),
+    /* a speaker's picture, for the voice blocks (StoryText) */
+    picOf,
+    /* Play (play.js), the game cards in a reply. Each marks the card played
+       on its message (m.played[key]) and sends the persona's turn. */
+    playPick: (m, key, option, part) => {
+      if (streaming || chainOn || !firstPlay(m, key)) return;
+      markPlayed(m.id, key, option.text);
+      if (option.remember) showToast(option.remember);
+      const said = option.silent ? `*${userName} says nothing.*` : option.text;
+      const what = part.kind === "actions" ? `${userName} does this` : option.silent ? `${userName} hesitated and let the moment pass` : `${userName} chose this at the decision point${part.title ? ` (${part.title})` : ""}`;
+      void sendText(said, { sendAs: { type: "user", id: null, name: "" }, reply: { instruction: `${what}. Play out what follows; the people present react, and it shapes what comes later.` } });
+    },
+    playQte: (m, key, won, part) => {
+      if (streaming || chainOn || !firstPlay(m, key)) return;
+      markPlayed(m.id, key, won ? "won" : "lost");
+      showToast(won ? `${part.label}: made it` : `${part.label}: too slow`, won ? {} : { tone: "warn" });
+      void sendText(won ? `*${userName} makes it.*` : `*${userName} doesn't make it in time.*`, {
+        sendAs: { type: "user", id: null, name: "" },
+        reply: { instruction: `${userName} ${won ? "succeeded at" : "failed"} the quick-time event "${part.label}". Play out the result.` },
+      });
+    },
+    /* a purchase: one narrator line carrying the cost and the item, no reply */
+    playBuy: (m, part, item) => {
+      if (streaming || chainOn) return;
+      const state = playState(universe, chatRef.current.messages);
+      const currency = part.currency || state.currency?.name || "";
+      if (item.price > 0 && currency && haveOf(state, currency) < item.price) { showToast(`Not enough ${currency}`, { tone: "warn" }); return; }
+      const effects = [...(item.price > 0 && currency ? [{ thing: currency, n: -item.price }] : []), { thing: item.name, n: 1 }];
+      const line = { id: uid(), role: "system", speaker: "Narrator", at: Date.now(), play: effects,
+        content: `*${userName} buys ${item.name}${item.price > 0 && currency ? ` for ${item.price} ${currency}` : ""}${part.name ? ` at ${part.name}` : ""}.*` };
+      patchChatWith((c) => ({ ...c, messages: [...c.messages, line], updatedAt: Date.now() }));
+      showToast(`${item.name} · ${item.price > 0 && currency ? `−${item.price} ${currency}` : "free"}`);
+    },
     saveEdit: saveInlineEdit,
     cancelEdit: () => setInlineEdit(null),
     toggleTranslate,
@@ -1338,6 +1423,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
     openPhone: () => (phoneLevel === "off" ? setPhoneOffMenu(true) : setShowPhone(true)),
     openModel: () => setShowModelPick(true),
     openMenu: () => setShowComposerMenu(true),
+    openHub: () => setShowHub(true),
     stop: stopAll,
     continueScene,
   });
@@ -1433,16 +1519,14 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
                   greetCount={greetHere ? greets.length : 0}
                   greetLabel={greetHere ? greetLabel(greets[greetIdx], greetIdx) : ""}
                   continuing={continuingId === m.id}
-                  when={whenOf(m)}
+                  phone={phoneChips?.get(m.id) || null}
+                  phoneBusy={isLast && phoneBusy && m.role === "assistant"}
+                  playLive={isUni ? m.id === playTurn : undefined}
                   store={stream}
                   actions={rowActions}
                 />
               );
             })}
-
-            {phoneGap != null && phoneGap >= 15 && (
-              <p className="py-2 text-center text-[11px] text-zinc-500" data-testid="phone-time-gap">{spanLabel(phoneGap)} later</p>
-            )}
 
             {/* the reply arriving, in one bubble */}
             {streaming && !paused && !continuingId && (
@@ -1457,6 +1541,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
                 isThinking={isThinking}
                 thinkOpen={thinkOpen}
                 onToggleThink={() => setThinkOpen((o) => !o)}
+                actions={rowActions}
               />
             )}
 
@@ -1499,6 +1584,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
 
       {/* composer */}
       <div
+        ref={dockRef}
         className="nv-chat-dock relative px-4 pt-2 z-10"
         style={{ background: "transparent" }}
       >
@@ -1520,6 +1606,8 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
               chipBlur={chipBlur}
               world={world}
               onOpenWorld={() => setShowWorld(true)}
+              game={playing && gameLine ? gameLine : null}
+              onOpenGame={() => setShowHub(true)}
               onAdd={addToScope}
               onLead={toggleLead}
               onStepIn={stopAll}
@@ -1558,6 +1646,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
             look={composerLook}
             phoneUnread={phoneUnread}
             phoneOn={phoneLevel !== "off"}
+            hub={isUni ? movesWaiting(hubOpen) : null}
           />
         </div>
       </div>
@@ -1587,6 +1676,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
           onSettings={(patch) => update((d) => ({ ...d, settings: { ...d.settings, ...patch } }))}
           tick={phoneTick}
           onPreview={setLightboxUrl}
+          start={typeof showPhone === "object" ? showPhone : null}
           onClose={() => setShowPhone(false)}
         />
       )}
@@ -1702,6 +1792,24 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
           onNarrate={() => toggleLead({ id: "narrator", name: "Narrator", narrator: true })}
           onGo={goTo}
           onClose={() => setShowWorld(false)}
+        />
+      )}
+
+      {showHub && isUni && (
+        <UniverseHub
+          title={universe?.name}
+          userName={userName}
+          open={hubOpen}
+          state={gameState}
+          news={hubNews}
+          happening={hubWorld.happening}
+          log={hubWorld.log}
+          phone={phoneLevel !== "off" ? [...(phoneChips?.values() || [])].at(-1) || "" : ""}
+          busy={streaming || !!chainOn}
+          actions={rowActions}
+          onWorld={() => { setShowHub(false); setShowWorld(true); }}
+          onPhone={phoneLevel !== "off" ? () => { setShowHub(false); setShowPhone(true); } : null}
+          onClose={() => setShowHub(false)}
         />
       )}
 

@@ -30,12 +30,27 @@ export function Murmur({ ctx, route = {} }) {
   if (route.compose === "story") return <StoryComposer ctx={ctx} />;
   if (route.quote) return <QuoteScreen ctx={ctx} id={route.quote} focus={!!route.focus} />;
   if (route.post) return <Detail ctx={ctx} id={route.post} focus={!!route.focus} />;
-  return <Home ctx={ctx} tab={route.tab === "activity" ? "activity" : "feed"} />;
+  return <Home ctx={ctx} tab={["activity", "following"].includes(route.tab) ? route.tab : "feed"} />;
 }
 
-/* the feed's header row: the tabs, and on the feed the filter icon */
+/* Who the persona follows, as far as the phone knows: the story's people,
+   anyone they message, and whoever they replied to, quoted or reposted. */
+export function followingOf(ctx) {
+  const out = new Set([YOU]);
+  for (const a of ctx.accounts?.list || []) if (a.story) out.add(a.key);
+  for (const [key, lines] of Object.entries(ctx.h.threads || {})) if (lines.some((m) => m.from === YOU)) out.add(key);
+  for (const p of ctx.v.posts) {
+    if (p.by !== YOU || !p.ref) continue;
+    const t = ctx.postById(p.ref);
+    if (t) out.add(t.by);
+  }
+  for (const p of ctx.v.posts) if (p.liked || p.reposted) out.add(p.by);
+  return out;
+}
+
+/* the feed's header row: the tabs, and on a feed the filter icon */
 function Tabs({ ctx, tab, order, onOrder }) {
-  const tabs = [["feed", "Feed"], ["activity", "Activity"]];
+  const tabs = [["feed", "For you"], ["following", "Following"], ["activity", "Activity"]];
   return (
     <div className="flex items-center gap-1 pr-2 border-b border-[var(--nv-line)]" data-testid="murmur-header">
     <div role="tablist" aria-label="Murmur" className="flex flex-1 min-w-0">
@@ -53,7 +68,7 @@ function Tabs({ ctx, tab, order, onOrder }) {
         </button>
       ))}
     </div>
-    {tab === "feed" && <FilterMenu value={order} onChange={onOrder} label="Sort feed" />}
+    {tab !== "activity" && <FilterMenu value={order} onChange={onOrder} label="Sort feed" />}
     </div>
   );
 }
@@ -68,7 +83,7 @@ function Home({ ctx, tab }) {
   return (
     <div>
       <Tabs ctx={ctx} tab={tab} order={order} onOrder={sortBy} />
-      {tab === "activity" ? <Activity ctx={ctx} /> : <Feed ctx={ctx} order={order} />}
+      {tab === "activity" ? <Activity ctx={ctx} /> : <Feed ctx={ctx} order={order} following={tab === "following"} />}
     </div>
   );
 }
@@ -125,8 +140,9 @@ function feedIncoming(ctx, loadingMore, streamed) {
   return null;
 }
 
-function Feed({ ctx, order = "recent" }) {
-  const feed = sortPosts(ctx, ctx.v.posts.filter((p) => p.kind !== "reply"), order);
+function Feed({ ctx, order = "recent", following = false }) {
+  const follows = following ? followingOf(ctx) : null;
+  const feed = sortPosts(ctx, ctx.v.posts.filter((p) => p.kind !== "reply" && (!follows || follows.has(p.by))), order);
   const [loadingMore, setLoadingMore] = useState(false);
   const streamed = streamedPosts(ctx);
   const want = feedIncoming(ctx, loadingMore, streamed);
@@ -162,8 +178,8 @@ function Feed({ ctx, order = "recent" }) {
             {place === "bottom" && incoming}
           </MotionList>
         </div>
-      ) : <EmptyLine>{ctx.emptyText}</EmptyLine>}
-      {feed.length > 0 && <MoreButton label="Load more" onClick={more} running={loadingMore} disabled={loadingMore || ctx.busy} />}
+      ) : <EmptyLine>{following ? "Nobody you follow has posted yet." : ctx.emptyText}</EmptyLine>}
+      {feed.length > 0 && !following && <MoreButton label="Load more" onClick={more} running={loadingMore} disabled={loadingMore || ctx.busy} />}
     </div>
   );
 }
@@ -210,10 +226,9 @@ function DetailOf({ ctx, head, focus }) {
   const s = ctx.statsOf(head);
   const canAsk = !exhausted && typeof ctx.tick?.moreReplies === "function";
   const more = replies.length > shown || canAsk;
-  /* showing a stored page needs nothing; asking waits for the job */
-  const waiting = replies.length <= shown && !!ctx.busy;
+  /* asking while the job is busy is fine: the queue runs it next */
   const loadMore = () => {
-    if (loading || waiting) return;
+    if (loading) return;
     if (replies.length > shown) { setShown((n) => n + page); return; }
     if (!canAsk) return;
     const before = stored.length;
@@ -227,6 +242,13 @@ function DetailOf({ ctx, head, focus }) {
         if (storedCount.current <= before) setExhausted(true);
       });
   };
+  /* a post that counts replies but has none written yet: they load as it opens */
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current || stored.length || !(s.replies > 0) || !canAsk) return;
+    asked.current = true;
+    loadMore();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const visible = replies.slice(0, shown);
   const list = useRef(null);
   const ready = useRef(false);
@@ -254,10 +276,9 @@ function DetailOf({ ctx, head, focus }) {
   return (
     <div className="flex flex-col min-h-full">
       <div className="flex-1">
-        <PostCard ctx={ctx} post={head} />
-        {s.quotes > 0 && <p className="px-4 pb-2 text-xs text-zinc-500" data-testid="quote-count">{compactCount(s.quotes)} {s.quotes === 1 ? "quote" : "quotes"}</p>}
+        <PostCard ctx={ctx} post={head} big />
         <div className="flex items-center gap-2 pl-4 pr-2 h-12 border-t border-[var(--nv-line)] min-w-0">
-          <p className="flex-1 min-w-0 text-xs text-zinc-500 truncate">Replies</p>
+          <p className="flex-1 min-w-0 text-[15px] font-bold text-zinc-100 truncate">Replies{s.replies > 0 && <span className="ml-1.5 font-normal text-zinc-500 tabular-nums">{compactCount(s.replies)}</span>}</p>
           <FilterMenu value={order} onChange={sortBy} label="Sort replies" />
         </div>
         <div ref={list} role="list" aria-label="Replies" className="divide-y divide-[var(--nv-line)] border-t border-[var(--nv-line)]">
@@ -266,8 +287,8 @@ function DetailOf({ ctx, head, focus }) {
           {!top && incoming}
         </div>
         {/* a post can count more replies than are stored: the rest come with Load more */}
-        {!replies.length && !show && !(s.replies > 0 && more) && <EmptyLine>No replies yet.</EmptyLine>}
-        {more && <MoreButton label="Load more replies" testid="more-replies" onClick={loadMore} running={loading} disabled={loading || waiting} />}
+        {!replies.length && !show && !(s.replies > 0 && more) && <EmptyLine>{s.replies > 0 ? "Replies didn't load." : "No replies yet."}</EmptyLine>}
+        {more && !(loading && !replies.length) && <MoreButton label="Show more replies" testid="more-replies" onClick={loadMore} running={loading} disabled={loading} />}
       </div>
       <div className="sticky bottom-0 px-4 py-3 border-t border-[var(--nv-line)]" style={{ background: "var(--nv-bg)" }}>
         <CountedInput placeholder="Post your reply" label="Reply" sendLabel="Send reply" max={TEXT_LIMITS.post} autoFocus={focus} onSend={(t) => ctx.write.reply(head, t)} />

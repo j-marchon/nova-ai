@@ -1,5 +1,5 @@
-import { YOU, addMessage, addPost, addStory, phoneAct, setPostImage, toggleLike, toggleRepost, traitsOf } from "../../lib/phone.js";
-import { ageUnits, itemMinutes, timeLabel } from "../../lib/phoneClock.js";
+import { YOU, addMessage, addPost, addStory, phoneAct, repliesAfter, sceneLabelOf, setPostImage, toggleLike, toggleRepost, traitsOf } from "../../lib/phone.js";
+import { ageUnits } from "../../lib/phoneClock.js";
 import { ownPostPot, personaAction, statsOf } from "../../lib/phoneStats.js";
 
 /* ---------- what the social screens read and write ----------
@@ -14,8 +14,15 @@ import { ownPostPot, personaAction, statsOf } from "../../lib/phoneStats.js";
    the old reply clock. */
 export const ageFor = (post, messages, handset) => ageUnits(post, handset, messages);
 
-/* "now", "12m", "3h", "2d", "3w", "4mo" */
-export const ageLabel = (item, messages, handset) => timeLabel(itemMinutes(item, handset, messages));
+/* When an item went up, without a clock: "now" for this story beat (nothing
+   replied since its message), else the "when" of its beat's scene label
+   ("Friday night") when the story has moved to another, else "earlier". */
+export function ageLabel(item, messages, handset) {
+  if (!repliesAfter(item?.anchor, messages)) return "now";
+  const at = sceneLabelOf(handset, item?.anchor, messages);
+  const nowAt = sceneLabelOf(handset, messages?.at(-1), messages);
+  return at && at !== nowAt ? at.split(" · ")[0] : "earlier";
+}
 
 /* The counts a post shows: the stored floor rising toward its ceiling as the
    story goes on; replies and quotes never below the real ones in the feed. */
@@ -42,8 +49,10 @@ const pending = (h) => ({ ...h, tick: { ...h.tick, pending: true } });
    phone's now plus what it costs (PHONE_COST), hung loose on the chat's last
    message (so a swipe or regenerate keeps it), and the phone's clock moves
    on by that cost. Likes and reposts cost nothing. */
-export function phoneWrites({ act, tick }) {
+export function phoneWrites({ act, tick, onSent }) {
   const later = (hint) => tick?.later?.(hint);
+  /* what the persona just put out, for "Skip forward?" */
+  const sent = (kind, key) => onSent?.({ kind, ...(key ? { key } : {}) });
   const write = (kind, fn) => act((x, c) => phoneAct(x, c?.messages, kind, (h, o) => fn(h, o, c)));
   return {
     like(post) {
@@ -67,15 +76,18 @@ export function phoneWrites({ act, tick }) {
     reply(post, text) {
       write("reply", (h, o) => addPost(h, { kind: "reply", ref: post.id, text, ...at(o) }, o.anchor));
       later();
+      sent("reply");
     },
     /* a public comment under a story: a reply whose ref is the story */
     comment(story, text) {
       write("comment", (h, o) => addPost(h, { kind: "reply", ref: story.id, text, ...at(o) }, o.anchor));
       later();
+      sent("comment");
     },
     quote(post, text, photo = "") {
       write("quote", (h, o) => addPost(h, { kind: "quote", ref: post.id, text, photo, ...at(o) }, o.anchor));
       later();
+      sent("quote");
     },
     /* the persona's own post: text, a described photo, or a device picture */
     post({ text = "", photo = "", image = null }) {
@@ -87,6 +99,7 @@ export function phoneWrites({ act, tick }) {
         return image && made && made.by === YOU && made.id !== x.posts[0]?.id ? setPostImage(next, made.id, image) : next;
       });
       later();
+      sent("post");
     },
     story({ text = "", photo = "", image = null }) {
       write("story", (x, o) => {
@@ -99,6 +112,7 @@ export function phoneWrites({ act, tick }) {
     dm(key, text) {
       write("dm", (h, o) => addMessage(h, key, text, o.anchor, at(o)));
       later({ dm: true });
+      sent("dm", key);
     },
   };
 }

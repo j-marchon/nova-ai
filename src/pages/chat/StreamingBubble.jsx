@@ -1,5 +1,5 @@
 import { ChevronDown, Globe } from "lucide-react";
-import { RP } from "../../components/RP.jsx";
+import { StoryText } from "./StoryText.jsx";
 import { Pic } from "../../components/ui.jsx";
 import { SpeakerName } from "./bubbles.jsx";
 import { useStream } from "./streamStore.js";
@@ -8,10 +8,11 @@ import { useStream } from "./streamStore.js";
 
    The only part of the chat that re-renders while a reply streams: it reads
    the text straight from the stream store. A reply with several speakers
-   is one bubble, its **Name:** labels shown as bold text. */
+   shows each voice apart as it arrives, and its game and phone cards once
+   each tag is complete (StoryText). */
 export function StreamingBubble({
   store, look, streamSpeaker, title, isUni, universe, character,
-  isThinking, thinkOpen, onToggleThink,
+  isThinking, thinkOpen, onToggleThink, actions,
 }) {
   const streamText = useStream(store, "text");
   const thinkText = useStream(store, thinkOpen ? "think" : null) || "";
@@ -38,7 +39,7 @@ export function StreamingBubble({
           </SpeakerName>
         </div>
         <div className="nv-bubble-box nv-msg-stream max-w-full min-w-0 px-3.5 py-2.5 rounded-2xl rounded-tl-sm text-sm leading-relaxed whitespace-pre-wrap" style={bubbleStyle}>
-          {streamText ? <div className="nv-fade"><RP text={streamText} display={look.display} /></div> : (
+          {streamText ? <div className="nv-fade"><StoryText m={{ id: "stream", role: "assistant", content: streamText }} look={look} actions={actions} streaming /></div> : (
             /* Two waiting states, told apart by how they move rather than by
                any text: plain dots while the request is still in the air, a
                slower travelling lift once the model has started thinking.

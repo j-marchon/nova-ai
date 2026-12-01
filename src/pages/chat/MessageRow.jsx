@@ -1,20 +1,22 @@
 import { CyclingAvatar } from "../../components/CyclingAvatar.jsx";
 import { enter, respond } from "../../components/motion/runtime.js";
 import { memo, useMemo, useRef, useLayoutEffect, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, EyeOff, FastForward, Languages, MoreHorizontal, Pencil, Play, RefreshCw, Trash2, Wand2, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, EyeOff, FastForward, Languages, MoreHorizontal, Pencil, Play, RefreshCw, Smartphone, Trash2, Wand2, X } from "lucide-react";
 import { RP } from "../../components/RP.jsx";
 import { Button, Pic, Skeleton } from "../../components/ui.jsx";
 import { short } from "../../lib/api.js";
 import { swipeIndex, swipeList } from "../../lib/swipes.js";
 import { joinContinuation } from "../../lib/text.js";
+import { StoryText } from "./StoryText.jsx";
 import { EditableBubble, MessageImages, SpeakerName } from "./bubbles.jsx";
 import { useStream } from "./streamStore.js";
 
 /* ---------- one message ----------
 
    Memoised: a row re-renders only when its own message, its flags, or the
-   chat's look change. `when` ("5m ago", or null) is a plain string: the
-   message's in-world age on the phone's clock, shown by the name. Everything it does goes through `actions`, one object
+   chat's look change. `phone` ("phone · 2 posts · text from Mia", or null)
+   is a plain string: what landed on the phone with this message, a chip
+   under it; `phoneBusy` shows "Phone updating…" there. Everything it does goes through `actions`, one object
    that never changes (see useStableActions), so a keystroke in the composer
    or a frame of a streamed reply never reaches the rows at all.
 
@@ -68,7 +70,7 @@ export const MessageRow = memo(function MessageRow(props) {
 
 function RowBody({
   m, depth, look, avSrc, avName, avPeople, label, editing, anyEditing, isLast, busy,
-  swipeable, highlight, translation, speaking, greetIdx, greetCount, greetLabel, actions, when,
+  swipeable, highlight, translation, speaking, greetIdx, greetCount, greetLabel, actions, phone, phoneBusy, playLive,
 }) {
   const rowRef = useRef(null);
   const previous = useRef({ swipe: m.swipeIdx, greeting: greetIdx, editing: !!editing, highlight });
@@ -147,12 +149,13 @@ function RowBody({
     >
       {/* name row above the bubble, so the text gets the full width */}
       <div className={`nv-msg-head flex items-center gap-2 mb-1.5 px-0.5 w-full ${m.role === "user" ? "flex-row-reverse" : ""}`}>
-        {avPeople?.length > 1 ? <CyclingAvatar people={avPeople} size="w-6 h-6" /> : <Pic src={avSrc} name={avName} size="w-6 h-6" />}
+        {/* nobody pictured: CyclingAvatar draws nothing, so the plain picture (initials) stands in */}
+        {avPeople?.length > 1 && avPeople.some((p) => p.src) ? <CyclingAvatar people={avPeople} size="w-6 h-6" /> : <Pic src={avSrc} name={avName} size="w-6 h-6" />}
         <SpeakerName bare={m.role === "assistant" && !avSrc} style={nameStyle}>
           {label}
         </SpeakerName>
-        {/* how long ago in the story (the phone's clock), while the phone is on */}
-        {when && <span className="nv-label leading-none" style={{ fontSize: 9.5 }} data-wt="">{when}</span>}
+        {/* a turn the scene played by itself (Nova Scope carry) */}
+        {m.auto && <span className="nv-label leading-none text-[var(--nv-faint)]" style={{ fontSize: 9.5 }} data-auto="" title={`Turn ${m.auto} played on its own`}>played on</span>}
         {speaking && <span aria-label="Reading aloud" className="nv-breathe w-1.5 h-1.5 rounded-full bg-[var(--nv-ink)]" />}
         {m.hidden && (
           <span role="img" aria-label="Hidden from AI" title="Hidden from AI" className="text-[var(--nv-faint)]" data-hidden-mark="">
@@ -195,8 +198,20 @@ function RowBody({
               )}
               {m.image && <MessageImages images={[m.image]} onPreview={preview} />}
               {m.reasoning && <Thought m={m} display={look.display} depth={depth} />}
-              {m.content ? <RP text={m.content} display={look.display} role={m.role} depth={depth} /> : null}
+              {m.content ? <StoryText m={m} look={look} depth={depth} actions={actions} live={(playLive ?? isLast) && !busy} /> : null}
             </div>
+          )}
+          {/* what this message put on the phone; tap to open it */}
+          {(phone || phoneBusy) && !editing && (
+            <button
+              type="button"
+              onClick={() => actions.openPhone?.()}
+              className="nv-phone-chip -my-1.5 inline-flex items-center gap-1.5 min-h-[44px] px-1 text-[11px] text-[var(--nv-muted)] hover:text-[var(--nv-ink)]"
+              data-testid="phone-chip"
+            >
+              <Smartphone size={12} aria-hidden className={phoneBusy ? "nv-breathe" : ""} />
+              <span className="truncate">{phoneBusy ? "Phone updating…" : phone}</span>
+            </button>
           )}
           {/* translation display */}
           {translation && (

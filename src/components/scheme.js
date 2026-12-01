@@ -24,8 +24,8 @@ export function useResolvedScheme(pref) {
     const root = document.documentElement;
     root.dataset.theme = scheme;
     root.classList.toggle("dark", scheme === "dark");
+    /* the page itself takes --nv-bg (index.css), so a skin's own colour wins */
     const bg = scheme === "light" ? "#ffffff" : "#000000";
-    document.body.style.background = bg;
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bg);
   }, [scheme]);
   return scheme;

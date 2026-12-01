@@ -6,6 +6,9 @@ import "./index.css";
 import { loadSkin, storedSkin, wearSkin } from "./skins/skins.js";
 import { reconcileSkins } from "./skins/store.js";
 
+/* A phone with 4 GB or less (Galaxy A14 class): skins draw lighter (shader.js, LayeredScene.jsx, skin css) */
+if ((navigator.deviceMemory || 8) <= 4) document.documentElement.dataset.weak = "1";
+
 /* A promise nobody handled is a bug somewhere; say so where it can be seen. */
 window.addEventListener("unhandledrejection", (e) => { console.error("Unhandled promise rejection", e.reason); });
 

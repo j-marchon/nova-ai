@@ -17,6 +17,7 @@ import { ActivityIsland } from "./components/ActivityIsland.jsx";
 import { requestActivityOpen } from "./lib/activity.js";
 import { showToast } from "./lib/toast.js";
 import { bootUpdateCheck, installUpdate, shortVersion } from "./lib/updates.js";
+import { edgeBack, isIOS } from "./lib/platform.js";
 import { ChatSkeleton, NovaMark, useNeedsSetup, PageSkeleton, ScreenSkeleton, topModal } from "./components/ui.jsx";
 import { findBridgeOnce, pageHost } from "./lib/bridgeFind.js";
 import { activeProvider, patchProvider } from "./lib/providers.js";
@@ -36,6 +37,7 @@ import { exportPacks } from "./skins/store.js";
 import { appIconOf, applyAppIcon } from "./skins/icons.js";
 import { version } from "../package.json";
 import { uid } from "./lib/util.js";
+import { normalizeStory } from "./lib/storyMode.js";
 import { isVideo } from "./lib/video.js";
 import { CreatePage } from "./pages/CreatePage.jsx";
 import { ChatDataSource } from "./pages/chat/appData.jsx";
@@ -55,6 +57,8 @@ const CharacterForm = named(loadForms, "CharacterForm");
 const PersonaForm = named(loadForms, "PersonaForm");
 const UniverseForm = named(loadForms, "UniverseForm");
 const LorebookForm = named(loadLorebook, "LorebookForm");
+const StoryPage = named(() => import("./pages/StoryPage.jsx"), "StoryPage");
+const StoryForm = named(() => import("./components/StoryForm.jsx"), "StoryForm");
 
 const TABS = ["create", "history", "settings"];
 const SPLASH = import.meta.env?.MODE !== "test";
@@ -140,6 +144,8 @@ function Nova({ data, setData }) {
      beside the open chat, and the rail stays */
   const desktop = useWide();
   const [activeChatId, setActiveChatId] = useState(null);
+  /* the story open on the "story" page (StoryPage) */
+  const [activeStoryId, setActiveStoryId] = useState(null);
   const [editing, setEditing] = useState(null); // { type, item }
   const [chatOrigin, setChatOrigin] = useState("create"); // tab a chat was opened from
   const saveTimer = useRef(null);
@@ -188,7 +194,8 @@ function Nova({ data, setData }) {
         });
       }
       /* Check for updates (Settings → You): on every launch while it is on */
-      if (d) bootUpdateCheck(d.settings.updateCheck === true, version).then((u) => {
+      /* iOS updates come as a new IPA, never from inside the app */
+      if (d && !isIOS()) bootUpdateCheck(d.settings.updateCheck === true, version).then((u) => {
         if (u?.newer) setUpdateNotice(u);
       });
     }, 5000);
@@ -364,6 +371,15 @@ function Nova({ data, setData }) {
     openNew(chat.id);
   };
 
+  /* a story opens over Create and goes back to it */
+  const openStory = (id) => navigate("open", () => { setActiveStoryId(id); setPage("story"); });
+  /* Blank story: an empty document, no premise, straight into the editor */
+  const blankStory = () => {
+    const story = normalizeStory({ id: uid(), name: "", text: "" });
+    update((d) => ({ ...d, stories: [story, ...(d.stories || [])] }));
+    openStory(story.id);
+  };
+
   const openNew = (id) => openChatFrom(page, id);
   const openChatFrom = (origin, id) => navigate("open", () => {
     setActiveChatId(id);
@@ -502,7 +518,8 @@ function Nova({ data, setData }) {
      go back to; otherwise back leaves the app as before. */
   const [peek, setPeek] = useState(false);
   useEffect(() => {
-    const nb = window.Capacitor?.Plugins?.NovaBack;
+    /* iOS: a left-edge swipe stands in for the plugin (lib/platform.js) */
+    const nb = window.Capacitor?.Plugins?.NovaBack || (isIOS() ? edgeBack(() => !!topModal()?.screen) : null);
     if (!nb?.addListener) return;
     const sync = () => {
       const can = !!topModal() || !!editingRef.current || pageRef.current !== "create";
@@ -565,6 +582,7 @@ function Nova({ data, setData }) {
       window.removeEventListener("nova-modals", sync);
       window.removeEventListener("nova-page", sync);
       handles.forEach((h) => Promise.resolve(h).then((x) => x?.remove?.()).catch(() => {}));
+      nb.destroy?.();
     };
   }, [goBack]);
   useEffect(() => { window.dispatchEvent(new Event("nova-page")); }, [page, editing]);
@@ -649,6 +667,8 @@ function Nova({ data, setData }) {
     startGroupChat,
     openFromCreate: (id) => openChatFrom("create", id),
     openFromHistory: (id) => openChatFrom("history", id),
+    openStory,
+    blankStory,
   });
   const tabClass = `nv-tab ${swipeDir === "left" ? "nv-slide-left" : swipeDir === "right" ? "nv-slide-right" : "nv-page"}`;
 
@@ -767,6 +787,8 @@ function Nova({ data, setData }) {
               startChat={pageActions.startChat}
               startGroupChat={pageActions.startGroupChat}
               openChat={pageActions.openFromCreate}
+              openStory={pageActions.openStory}
+              blankStory={pageActions.blankStory}
             />
           </div>
         </Activity>
@@ -792,6 +814,18 @@ function Nova({ data, setData }) {
             </Suspense>
           </div>
         </Activity>
+        {page === "story" && (
+          <Suspense fallback={<ChatSkeleton />}>
+            <StoryPage
+              key={activeStoryId}
+              data={data}
+              update={update}
+              storyId={activeStoryId}
+              goBack={() => navigate("close", () => setPage("create"))}
+              goSettings={() => navigate("close", () => setPage("settings"))}
+            />
+          </Suspense>
+        )}
         {page === "chat" && (
           <Suspense fallback={<ChatSkeleton />}>
             <ChatPage
@@ -813,14 +847,14 @@ function Nova({ data, setData }) {
       {/* The dock: a floating instrument strip the pages scroll under. A
           block of accent slides to the current tab, with a hairline beam
           along its top edge. */}
-      {(page !== "chat" || desktop) && (
+      {((page !== "chat" && page !== "story") || desktop) && (
         <nav className="nv-nav" aria-label="Main navigation">
           <div className="nv-dock nv-nav-dock nv-hair">
           <div className="nv-rail-brand"><NovaMark size={26} /></div>
           <div className="nv-nav-inner" ref={navigationRef}>
             <span className="nv-nav-marker" aria-hidden />
             <span className="nv-nav-trail" aria-hidden />
-            {navItems.map(n => { const here = page === n.id || (page === "chat" && n.id === "history"); return <button key={n.id} onClick={() => goTab(n.id)} aria-current={here ? "page" : undefined}>
+            {navItems.map(n => { const here = page === n.id || (page === "chat" && n.id === "history") || (page === "story" && n.id === "create"); return <button key={n.id} onClick={() => goTab(n.id)} aria-current={here ? "page" : undefined}>
               <n.icon size={20} strokeWidth={here ? 1.9 : 1.5} /><span>{n.label}</span>
               {n.id === "settings" && needsKey && <span className="nv-nav-badge nv-beacon" role="img" aria-label="Provider setup needed" />}
             </button>; })}
@@ -840,6 +874,9 @@ function Nova({ data, setData }) {
           )}
           {editing.type === "lorebooks" && (
             <LorebookForm initial={editing.item} onSave={(b) => saveEntity("lorebooks", b)} onClose={() => setEditing(null)} />
+          )}
+          {editing.type === "stories" && (
+            <StoryForm initial={editing.item} onSave={(f) => saveEntity("stories", f)} onClose={() => setEditing(null)} />
           )}
           {editing.type === "universes" && (
             <UniverseForm initial={editing.item} dirtyRef={formDirty} existingCharacters={data.characters} settings={data.settings} onSave={(f) => saveEntity("universes", f)} onSettings={patchSettings} onClose={() => setEditing(null)} />

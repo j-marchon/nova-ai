@@ -7,6 +7,11 @@
     "backgroundColor": "#000000",
     "allowMixedContent": true
   },
+  "ios": {
+    "path": "mobile/ios",
+    "backgroundColor": "#000000",
+    "contentInset": "never"
+  },
   "plugins": {
     "Keyboard": {
       "resize": "none"

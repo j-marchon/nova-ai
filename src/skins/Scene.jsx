@@ -14,8 +14,9 @@ import { startField, startGlyph } from "./shader.js";
    The background (from Aero's water, the first skin):
    - plays only in Full motion, while the app shows and nothing covers it
      (a full screen or a sheet gets a still frame);
-   - "scene" animations also hold still while a chat is open, and the
-     root gets data-reading then, so the stylesheet can push it back;
+   - "scene" animations and the field shader also hold still while a chat
+     is open, and the root gets data-reading then, so the stylesheet can
+     push it back;
    - a part marked phone: false is left out on a phone-sized screen;
    - Calm, Off or reduced motion: one still frame, everything parked.
    Nothing here reads or writes React state per frame. */
@@ -85,7 +86,8 @@ export function SkinBackground({ spec, paused = false }) {
       const el = root.current;
       if (!el) return;
       el.toggleAttribute("data-reading", reading);
-      if (moving) field.current?.play(); else field.current?.still();
+      /* the field holds still under a chat too: that is where the time is spent */
+      if (moving && !reading) field.current?.play(); else field.current?.still();
       if (!ambient && typeof el.animate === "function") {
         const w = wiring(el, spec.root);
         const phone = innerWidth < PHONE;

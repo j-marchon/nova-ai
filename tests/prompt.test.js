@@ -19,6 +19,8 @@ describe("buildApiMessages", () => {
     const [sys] = buildApiMessages({ universe, username: "Ana", history: [], settings: settings() });
     for (const text of ["Ana visits Vale.", "Ana obeys harbor rules.", "Ana's dock: In Vale by the harbor.", "Elder greets Ana.", "Elder is kind.", "[secret] Ana knows harbor."]) expect(sys.content).toContain(text);
     expect(sys.content).not.toContain("{{");
+    /* the scene rules Nova Scope uses, always in a universe */
+    expect(sys.content).toContain("Hand-off: stop where Ana would naturally answer");
   });
   const history = [msg("assistant", "Hello."), msg("user", "Hi Mira")];
 

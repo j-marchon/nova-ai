@@ -3,7 +3,7 @@ import { ChevronRight, SquarePen } from "lucide-react";
 import { Disclosure } from "../../motion/Disclosure.jsx";
 import { MotionList } from "../../motion/MotionList.jsx";
 import { TEXT_LIMITS, YOU, dmStatus, isRequest, markSeen } from "../../../lib/phone.js";
-import { phoneNow, timeLabel } from "../../../lib/phoneClock.js";
+import { phoneNow } from "../../../lib/phoneClock.js";
 import { EmptyLine, PhoneAvatar, SetupCard, SkeletonRows, openAccount } from "../parts.jsx";
 import { CountedInput } from "./PhoneComposer.jsx";
 import { Button } from "../../ui.jsx";
@@ -160,7 +160,7 @@ function Thread({ ctx, personKey, focus }) {
   /* typing only while the job runs and their answer is due */
   const typing = lastMine && !!ctx.busy && w?.due != null && now !== null && w.due <= now;
   const read = lastMine && !typing ? dmStatus(ctx.h, personKey, now)?.seen ?? null : null;
-  const status = lastMine && !typing ? (read === null ? "Delivered" : now - read < 1 ? "Seen" : `Seen ${timeLabel(now - read)} ago`) : null;
+  const status = lastMine && !typing ? (read === null ? "Delivered" : "Seen") : null;
   const log = useRef(null);
   /* the lines are read live from the handset on every render (no copy),
      each keyed by its id, and stand at the bottom by the input (the log is

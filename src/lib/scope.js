@@ -37,12 +37,13 @@
 
    Off is the fallback for everything: a chat with no `scope` field behaves
    as the plain chat it always was. */
+import { SCENE_VOICE } from "./storyVoice.js";
 
 /* Who speaks in a reply: the **Name:** labels that open each part, in the
    order they first speak, each once. */
 export function replySpeakers(text) {
   const out = [];
-  for (const m of String(text || "").matchAll(/^[ \t]*\*\*([^*\n:]{1,40}):\*\*/gm)) {
+  for (const m of String(text || "").matchAll(/^[ \t]*\*\*([^*\n:]{1,40})(?::\*\*|\*\*:)/gm)) {
     const name = m[1].trim();
     if (name && !out.some((n) => n.toLowerCase() === name.toLowerCase())) out.push(name);
   }
@@ -79,7 +80,9 @@ export function scopeOf(chat) {
   return {
     ...SCOPE_DEFAULTS,
     ...s,
-    mode: SCOPE_MODES.includes(s.mode) ? s.mode : "off",
+    /* a universe is a living world: Auto unless a mode was chosen (older
+       universe chats were saved without one) */
+    mode: SCOPE_MODES.includes(s.mode) ? s.mode : chat?.kind === "universe" ? "auto" : "off",
     cast: Array.isArray(s.cast) ? s.cast.filter((c) => c && c.name) : [],
     dismissed: Array.isArray(s.dismissed) ? s.dismissed : [],
   };
@@ -297,6 +300,8 @@ export function scopeNote({ scope, character, universe, ensemble = [], userName,
     "- They can talk to each other, not only to " + userName + ". Each keeps their own voice, goals and knowledge: nobody knows what they did not see or hear.",
     `- When more than one person speaks or acts, begin each one's part with **Name:** on its own line, the first one included. ${universe ? "Narration that belongs to nobody in particular needs no label." : `A reply that is only ${char} needs no label; a reply by anyone else alone still starts with their label.`} That is the only place double asterisks are allowed.`,
     `- Never write ${userName}'s words, actions or thoughts.`,
+    /* a universe has these in its system block (prompt.js), always */
+    ...(universe ? [] : SCENE_VOICE(userName)),
   ];
   if (scope.carry) {
     lines.push(

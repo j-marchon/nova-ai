@@ -9,12 +9,12 @@ import { emptyData } from "../src/lib/data.js";
 import { activity, cancelWhere, clearActivity, startActivity } from "../src/lib/activity.js";
 import { ROOT_ANCHOR, anchorOf, looseAnchorOf } from "../src/lib/anchor.js";
 import { POST_CAP, addMessage as sendDm, addPost, emptyHandset, setMe } from "../src/lib/phone.js";
-import { syncPendingOf } from "../src/lib/phoneClock.js";
+import { clockNowOf, syncPendingOf } from "../src/lib/phoneClock.js";
 import { BUDGETS, mergeBatch, owedSlots } from "../src/lib/phoneBatch.js";
 import { addSwipe } from "../src/lib/swipes.js";
 import {
   RESPOND_DELAY, RESPOND_DM_DELAY, loadMorePhone, notePhoneAction, pendingPhoneActions, phoneEstimates, phoneOnMount, phoneQueueOf, phoneReplyStarting,
-  refreshPhone as refreshRaw, requestPhone, requestRespond, resetPhoneJobs, startPhoneSeed, loadMoreReplies, setupPhone,
+  refreshPhone as refreshRaw, requestPhone, requestRespond, resetPhoneJobs, startPhoneSeed, loadMoreReplies, setupPhone, skipForward,
 } from "../src/pages/chat/phoneJob.js";
 import { REPLIES_PER_POST, repliesTo, transfer } from "../src/lib/phone.js";
 
@@ -118,7 +118,8 @@ describe("seed", () => {
     expect(h().tick.seeded).toBe(true);
     expect(texts()).toEqual(["Morning, harbour.", "Ferry late again."]);
     expect(h().posts.every((p) => p.anchor.id === ROOT_ANCHOR.id)).toBe(true);
-    expect(h().threads["char:c"].map((m) => m.text)).toEqual(["You up?"]);
+    /* a new phone starts with an empty inbox, whatever the model sends */
+    expect(h().threads["char:c"]).toBeUndefined();
     expect(phoneQueueOf("a")).toMatchObject({ preview: null, expect: null, setup: false });
     expect(phoneRunning()).toHaveLength(0);
     expect(toasts.get().slice(before).at(-1)).toMatchObject({ text: "Your phone is set up" });
@@ -616,18 +617,12 @@ describe("more replies", () => {
 });
 
 describe("transfers", () => {
-  it("a transfer to a story character queues a respond after 2.5 s with [Money]", async () => {
+  it("a transfer asks nobody for a reaction: a respond after it owes nothing and sends nothing", async () => {
     vi.useFakeTimers();
     setHandset(transfer(base("light"), { to: "char:c", toName: "Mira", amount: 40, note: "the key" }));
     requestRespond("a", { action: { kind: "transfer", to: "char:c", amount: 40, note: "the key" }, ...deps() });
-    await vi.advanceTimersByTimeAsync(RESPOND_DM_DELAY - 100); await flushFake();
+    await vi.advanceTimersByTimeAsync(RESPOND_DELAY + 100); await flushFake();
     expect(batches()).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(100); await flushFake();
-    expect(batches()).toHaveLength(1);
-    expect(batches()[0].user).toContain("[Money]\nAna sent 40 (the key) to Mira.");
-    batches()[0].finish(JSON.stringify({ dms: [{ from: "mira", text: "Forty? What is this for?" }] })); await flushFake();
-    expect(h().threads["char:c"].at(-1).text).toBe("Forty? What is this for?");
-    expect(h().tick.pending).toBe(false);
   });
 });
 
@@ -807,7 +802,7 @@ describe("the phone's clock: refresh = skip", () => {
 });
 
 describe("Sync to chat", () => {
-  it("re-times the story since the last sync by the answer's elapsed, then merges what appeared", async () => {
+  it("never re-times the story: a sync reads the story since the last one and merges what appeared", async () => {
     /* set up after the greeting; then 4 user + reply pairs, stamped */
     let x = base("light");
     x = { ...x, clock: { ...x.clock, min: 5, at: looseAnchorOf(chat().messages[0]), sync: looseAnchorOf(chat().messages[0]) } };
@@ -818,16 +813,16 @@ describe("Sync to chat", () => {
     refreshRaw("a", deps(), { step: "sync" }); await flush();
     expect(batches()).toHaveLength(1);
     expect(batches()[0].user).toContain("[The story since Ana's phone was last checked]");
-    expect(batches()[0].user).toMatch(/Return "elapsed"/);
-    batches()[0].finish(JSON.stringify({ elapsed: 180, posts: [{ by: "bea", text: "Long night.", ago: "1h" }] })); await flush();
+    expect(batches()[0].user).not.toContain("elapsed");
+    /* an "elapsed" from an old-style answer is ignored */
+    batches()[0].finish(JSON.stringify({ elapsed: 180, scene: "Friday night · the docks", posts: [{ by: "bea", text: "Long night.", ago: "1h" }] })); await flush();
     const last = chat().messages.at(-1);
-    /* D = 20 already counted; X = 160 spread over the 4 replies */
-    expect(last.wt).toBe(25 + 160);
-    expect(chat().messages.find((m) => m.id === "sr2").wt).toBe(15 + 80);
-    expect(h().clock).toMatchObject({ min: 185, last: 185, at: looseAnchorOf(last), sync: looseAnchorOf(last) });
-    const post = h().posts.find((p) => p.text === "Long night.");
-    expect(post.at).toBe(125);
-    expect(post.at).toBeGreaterThan(5);
+    expect(last.wt).toBe(25);
+    expect(chat().messages.find((m) => m.id === "sr2").wt).toBe(15);
+    expect(h().clock).toMatchObject({ min: 25, last: 25, at: looseAnchorOf(last), sync: looseAnchorOf(last) });
+    expect(h().posts.find((p) => p.text === "Long night.").at).toBeLessThanOrEqual(25);
+    /* the beat's scene label, for the phone's "when" */
+    expect(h().scenes[last.id]).toBe("Friday night · the docks");
     expect(chat().world?.log || []).toHaveLength(0);
     expect(syncPendingOf(chat())).toBe(0);
   });
@@ -870,5 +865,26 @@ describe("usage", () => {
     data.ledger = { spent: 1, tokensIn: 500000, tokensOut: 500000 };
     expect(phoneEstimates("a").refresh.cost).toBeCloseTo((e.refresh.in + e.refresh.out) / 1e6, 9);
     expect(phoneEstimates("nope")).toBeNull();
+  });
+});
+
+describe("Skip forward?", () => {
+  it("moves the clock to a slow DM's answer and asks for it at once; a DM nobody answers changes nothing", async () => {
+    const seeded = { ...base("light"), tick: { ...base("light").tick, seeded: true } };
+    const sent = sendDm(seeded, "char:c", "you around?", { id: "u1", swipe: 0 });
+    const w = sent.dmWait["char:c"];
+    setHandset({ ...sent, dmWait: { "char:c": { ...w, due: w.sent + 10 } } });
+    const plan = skipForward("a", { kind: "dm", key: "char:c" }, deps());
+    expect(plan.queued).toBe(true);
+    await flush();
+    expect(clockNowOf(h(), chat().messages)).toBeGreaterThanOrEqual(w.sent + 10);
+    expect(batches().at(-1).user).toMatch(/answers Ana's message: "you around\?"/);
+    resetPhoneJobs(); calls = [];
+    setHandset({ ...sent, dmWait: { "char:c": { ...w, due: null } } });
+    const before = h();
+    expect(skipForward("a", { kind: "dm", key: "char:c" }, deps())).toEqual({ queued: false, minutes: 0 });
+    await flush();
+    expect(h()).toBe(before);
+    expect(batches()).toHaveLength(0);
   });
 });

@@ -53,7 +53,7 @@ export const SUPPORT_URL = "https://ko-fi.com/bjmar";
    zip's) so the list and the startup screen know them before it loads. */
 export const BUNDLED_SKINS = [
   { id: "aero", name: "Aero", note: "Koi, glass and clear water in Frutiger Aero light", version: "1.2.0", scheme: "light", surface: true, bundle: "skins/aero.zip", thumb: "skins/aero.webp", loop: "skins/aero-loop.webp", swatch: "linear-gradient(180deg, oklch(0.83 0.08 235), oklch(0.97 0.02 215) 58%, oklch(0.84 0.09 225))" },
-  { id: "holo", name: "Holo", note: "Liquid chrome and prism light, in dark and light", version: "1.1.0", scheme: null, surface: true, bundle: "skins/holo.zip", thumb: "skins/holo.webp", loop: "skins/holo-loop.webp", swatch: "conic-gradient(from 200deg at 55% 50%, oklch(0.3 0.08 240), oklch(0.55 0.15 200), oklch(0.85 0.1 90), oklch(0.45 0.17 300), oklch(0.3 0.08 240))" },
+  { id: "holo", name: "Holo", note: "Liquid chrome and prism light, in dark and light", version: "1.2.0", scheme: null, surface: true, bundle: "skins/holo.zip", thumb: "skins/holo.webp", loop: "skins/holo-loop.webp", swatch: "conic-gradient(from 200deg at 55% 50%, oklch(0.3 0.08 240), oklch(0.55 0.15 200), oklch(0.85 0.1 90), oklch(0.45 0.17 300), oklch(0.3 0.08 240))" },
 ];
 const bundled = (id) => BUNDLED_SKINS.find((k) => k.id === id) || null;
 export const isBundledSkin = (id) => !!bundled(id);

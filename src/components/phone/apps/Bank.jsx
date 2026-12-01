@@ -12,12 +12,12 @@ import { EmptyLine, PhoneAvatar, openAccount } from "../parts.jsx";
    The balance (never the hidden wealth tier), Send money, and the
    statement, newest first, filtered All / Money in / Money out (sent and
    received in their own colours; source and category when the engine gives
-   them; a story character's row opens their profile, and a transfer they are
-   still to react to says so: reactingTo).
+   them; a story character's row opens their profile). A transfer owes no
+   reaction: the story hears of it through phoneNote.
    Send money: choose a contact (route { app: "bank", pick: true }, a search
    over the persona's accounts, the most recent contact first), then the
    amount and an optional note ({ app: "bank", to }). Send is one
-   `ctx.act(h => transfer(h, ...))` and a `tick.later` for the respond batch;
+   `ctx.act(h => transfer(h, ...))`, nothing else;
    the engine refuses a transfer over the balance. */
 
 export const NOTE_MAX = 80;
@@ -73,8 +73,6 @@ function otherOf(ctx, tx) {
 
 const isStory = (ctx, key) => !!key && !!(ctx.accounts.list || []).find((p) => p.key === key && p.story);
 
-/* `reactingTo(h, key)`: the transfer a payee is still to answer, or null */
-const reactingId = (h, key) => (key && typeof phoneLib.reactingTo === "function" ? phoneLib.reactingTo(h, key)?.id || null : null);
 
 export function TxRow({ ctx, tx }) {
   const cash = moneyIn(ctx);
@@ -82,7 +80,6 @@ export function TxRow({ ctx, tx }) {
   const other = otherOf(ctx, tx);
   const age = txAge(ctx, tx);
   const story = isStory(ctx, other.key);
-  const reacting = sent && story && reactingId(ctx.h, other.key) === tx.id;
   const source = tx.world || !other.key ? (tx.source && tx.source !== YOU && !String(tx.source).includes(":") ? tx.source : "") : "";
   const sub = [tx.category, source, tx.note].filter(Boolean).join(" · ") || (sent ? "Sent" : "Received");
   const body = (
@@ -94,7 +91,6 @@ export function TxRow({ ctx, tx }) {
           {tx.category && <span className="mr-1 px-1.5 rounded-full text-[10px] font-medium uppercase tracking-wide text-zinc-200 bg-[var(--nv-control)] border border-[var(--nv-line)]" data-category={tx.category}>{tx.category}</span>}
           {[source, tx.note].filter(Boolean).join(" · ") || (tx.category ? "" : sub)}
         </span>
-        {reacting && <span className="block mt-0.5 text-xs italic text-zinc-400 truncate" data-testid="tx-reacting">{other.name} is reacting…</span>}
       </span>
       <span className="shrink-0 text-right leading-tight">
         <span className="block text-sm font-semibold tabular-nums" style={{ color: sent ? SENT : RECEIVED }} data-amount="">
@@ -265,7 +261,6 @@ function SendTo({ ctx, to }) {
     /* the engine refuses what the balance cannot cover: check on the handset as it is */
     if (transfer(ctx.h, payment) === ctx.h) { setError("That's more than your balance."); return; }
     ctx.act((x, c) => phoneAct(x, c?.messages, "transfer", (h, o) => transfer(h, { ...payment, anchor: o.anchor, ...(Number.isFinite(o.at) ? { at: o.at } : {}) })));
-    ctx.tick?.later?.({ action: { kind: "transfer", to, amount, note: payment.note } });
     setError("");
     setDone({ amount, name });
   };

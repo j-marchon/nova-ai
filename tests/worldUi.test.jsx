@@ -17,7 +17,7 @@ Object.assign(HTMLMediaElement.prototype, { play: () => Promise.resolve(), pause
 
 let root, host, requests, hold, held;
 
-const isSide = (body) => /You keep the (?:tracker|long-term memory|cast list)|You read .*character card/.test(body.messages?.[0]?.content || "");
+const isSide = (body) => /You keep the (?:tracker|long-term memory|cast list)|You read .*(?:character card|list the other people)/.test(body.messages?.[0]?.content || "");
 const replies = () => requests.filter((r) => r.stream === true && !isSide(r));
 const sentText = (r) => r.messages.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
 
@@ -260,5 +260,33 @@ describe("Go here", () => {
     for (const g of held.splice(0)) g();
     await flush();
     expect(place("Old Bridge").querySelector('[aria-label="Go to Old Bridge"]').disabled).toBe(false);
+  });
+});
+
+describe("Actions and news (the hub beside +)", () => {
+  it("counts the moves waiting, shows the cards and what happened, and a choice taken there plays it", async () => {
+    const choice = '<choice title="The door"><option>Knock again</option><option>Leave</option></choice>';
+    await mount([uniChat({
+      scene: { text: NOTE, lastId: "m2" },
+      messages: [
+        { id: "m0", role: "assistant", content: "Rain. <gain>5 Coins</gain>" },
+        { id: "m1", role: "user", content: "I knock." },
+        { id: "m2", role: "assistant", content: `Nobody answers. ${choice}` },
+      ],
+    })]);
+    expect(host.querySelector('[data-testid="hub-badge"]').textContent).toBe("1");
+    await click(host.querySelector('[data-testid="hub-button"]'));
+    const hub = document.body.querySelector('[data-testid="universe-hub"]');
+    expect([...hub.querySelectorAll("[data-option]")].map((b) => b.textContent)).toEqual(["Knock again", "Leave"]);
+    expect(hub.querySelector('[data-testid="hub-news"]').textContent).toContain("a lantern moves along the river path.");
+    expect(hub.querySelector('[data-testid="hub-news"]').textContent).toContain("5 Coins");
+    await click([...hub.querySelectorAll("[data-option]")][1]);
+    expect(chat().messages.find((m) => m.id === "m2").played).toBeTruthy();
+    expect(chat().messages.some((m) => m.role === "user" && m.content === "Leave")).toBe(true);
+    expect(host.querySelector('[data-testid="hub-badge"]')).toBeNull();
+  });
+  it("is only in universe chats", async () => {
+    await mount([{ id: "cc", kind: "character", characterId: "c1", personaId: "", createdAt: 1, updatedAt: 1, messages: [] }], "cc");
+    expect(host.querySelector('[data-testid="hub-button"]')).toBeNull();
   });
 });

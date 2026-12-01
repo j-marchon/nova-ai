@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /* The phone's job beside replies (replyJob.js -> phoneJob.js): a saved
-   reply queues nothing; the phone's own batches are quiet, one at a time per
+   reply moves the phone on (phoneAfterReply); the phone's own batches are quiet, one at a time per
    chat, never during a reply, and guarded by their (loose) anchor. The model is hand-driven through api.js, as in chatJobs.test.jsx;
    the queue itself is in phoneQueue.test.jsx. */
 import { act } from "react";
@@ -51,19 +51,19 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("a saved reply queues nothing; asked for, it runs as one quiet job labelled Phone, and the next reply hears about it", async () => {
+it("a saved reply moves a Lively phone on by itself, as one quiet job labelled Phone, and the next reply hears about it", async () => {
   await act(async () => { void run(); });
   mocks.streams[0].onToken("Half a reply");
   await flush();
   expect(phoneSides()).toHaveLength(0);
   await act(async () => mocks.streams[0].finish(" and the rest.")); await flush();
-  expect(phoneSides()).toHaveLength(0);
-  await act(async () => { void startChatSide({ getData, update, chatId: "a", kind: "phone" }); }); await flush();
   expect(phoneSides()).toHaveLength(1);
   const job = phoneJobs().find(j => j.status === "running");
   expect(job).toMatchObject({ label: "Phone", quiet: true, owner: { chatId: "a" }, dedupeKey: "phone:a" });
   expect(phoneSides()[0].system).toContain("You run the social media on Ana's phone");
-  expect(phoneSides()[0].maxTokens).toBe(900);
+  expect(phoneSides()[0].system).toContain("Typing, not writing");
+  expect(phoneSides()[0].user).toContain("[The story since Ana's phone was last checked]");
+  expect(phoneSides()[0].maxTokens).toBe(800);
 
   await act(async () => phoneSides()[0].finish(TICK)); await flush();
   const h = chat().handset;
@@ -76,11 +76,24 @@ it("a saved reply queues nothing; asked for, it runs as one quiet job labelled P
   expect(sent(mocks.streams[1])).toContain("Did you find the key?");
 });
 
-it("never seeds a chat by itself after a reply: the phone is set up by hand", async () => {
+it("a phone that is on but not set up sets itself up after a story reply (profiles first)", async () => {
   patchChat(c => ({ ...c, handset: emptyHandset("light") }));
   await act(async () => { void run(); mocks.streams[0].finish("Reply."); }); await flush();
-  expect(phoneSides()).toHaveLength(0);
-  expect(chat().handset.tick.seeded).toBe(false);
+  expect(phoneSides()).toHaveLength(1);
+  expect(phoneSides()[0].system).toMatch(/read character descriptions/);
+  expect(phoneJobs()[0]).toMatchObject({ label: "Phone setup" });
+});
+
+it("Light moves on every third story reply, or at once when the reply touches phones or money", async () => {
+  const { phoneBeatDue } = await import("../src/pages/chat/phoneJob.js");
+  const withReplies = (n, last = "She nods.") => ({ handset: seeded("light"), messages: [{ id: "u0", role: "user", content: "Hi" }, ...Array.from({ length: n }, (_, i) => ({ id: `r${i}`, role: "assistant", content: i === n - 1 ? last : "She nods." }))] });
+  expect(phoneBeatDue(withReplies(1))).toBe(false);
+  expect(phoneBeatDue(withReplies(2))).toBe(false);
+  expect(phoneBeatDue(withReplies(3))).toBe(true);
+  expect(phoneBeatDue(withReplies(1, "Her phone buzzes on the table."))).toBe(true);
+  expect(phoneBeatDue(withReplies(1, 'She smirks. <phone from="Jo">u up</phone>'))).toBe(true);
+  expect(phoneBeatDue({ ...withReplies(1), handset: seeded("lively") })).toBe(true);
+  expect(phoneBeatDue({ ...withReplies(9, "Her phone buzzes."), handset: seeded("off") })).toBe(false);
 });
 
 it("an assistant reply carries the phone's in-world minute once the phone is set up", async () => {
@@ -129,7 +142,8 @@ it("keeps a result after a swipe of its message, drops it when the message is de
 
 it("a failure sets tick.error quietly and keeps a pending action", async () => {
   /* read and answered at once (handset.dmWait) */
-  const sent = addMessage(seeded("lively"), "char:c", "Where are you?", { id: "u1", swipe: 0 });
+  /* Light: one quiet reply does not move the phone on by itself */
+  const sent = addMessage(seeded("light"), "char:c", "Where are you?", { id: "u1", swipe: 0 });
   const w = sent.dmWait["char:c"];
   patchChat(c => ({ ...c, handset: { ...sent, dmWait: { "char:c": { ...w, due: w.sent, seen: w.sent } } } }));
   await act(async () => { void run(); mocks.streams[0].finish("Reply."); }); await flush();

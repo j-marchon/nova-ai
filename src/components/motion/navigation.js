@@ -108,21 +108,35 @@ export function useNavigationMarker(page) {
 
 // A mouse wheel scrolls a horizontal tab row sideways. Touchpads that already
 // scroll sideways keep their own deltas; nothing is smoothed natively.
+export function wheelSideways(row, event) {
+  if (!row || Math.abs(event.deltaX) >= Math.abs(event.deltaY) || row.scrollWidth <= row.clientWidth) return;
+  const max = row.scrollWidth - row.clientWidth;
+  const step = event.deltaY * (event.deltaMode === 1 ? 32 : 1);
+  if ((step < 0 && row.scrollLeft <= 0) || (step > 0 && row.scrollLeft >= max)) return;
+  event.preventDefault();
+  const target = Math.max(0, Math.min(max, Number(row.dataset.wheelTo ?? row.scrollLeft) + step));
+  row.dataset.wheelTo = target;
+  tween(row, { scrollLeft: target, duration: .32, ease: "power3.out", onComplete: () => { delete row.dataset.wheelTo; } });
+}
+
 export function useWheelScroll(ref) {
   useLayoutEffect(() => {
     const row = ref.current;
     if (!row) return;
-    const wheel = event => {
-      if (Math.abs(event.deltaX) >= Math.abs(event.deltaY) || row.scrollWidth <= row.clientWidth) return;
-      const max = row.scrollWidth - row.clientWidth;
-      const step = event.deltaY * (event.deltaMode === 1 ? 32 : 1);
-      if ((step < 0 && row.scrollLeft <= 0) || (step > 0 && row.scrollLeft >= max)) return;
-      event.preventDefault();
-      const target = Math.max(0, Math.min(max, Number(row.dataset.wheelTo ?? row.scrollLeft) + step));
-      row.dataset.wheelTo = target;
-      tween(row, { scrollLeft: target, duration: .32, ease: "power3.out", onComplete: () => { delete row.dataset.wheelTo; } });
-    };
+    const wheel = event => wheelSideways(row, event);
     row.addEventListener("wheel", wheel, { passive: false });
     return () => { row.removeEventListener("wheel", wheel); stop(row); };
+  }, []);
+}
+
+/* The same for every row marked data-wheel-x inside `ref` (rows that come
+   and go, like the strips above the message box): one listener on the host. */
+export function useWheelRows(ref) {
+  useLayoutEffect(() => {
+    const host = ref.current;
+    if (!host) return;
+    const wheel = event => wheelSideways(event.target.closest?.("[data-wheel-x]"), event);
+    host.addEventListener("wheel", wheel, { passive: false });
+    return () => host.removeEventListener("wheel", wheel);
   }, []);
 }

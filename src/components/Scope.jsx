@@ -1,6 +1,6 @@
 import { MotionList } from "./motion/MotionList.jsx";
 import { useState } from "react";
-import { BookOpen, Check, Globe, MapPin, MessagesSquare, Plus, RefreshCw, ScanSearch, UserRound, Users, X } from "lucide-react";
+import { Backpack, BookOpen, Check, Globe, MapPin, MessagesSquare, Plus, RefreshCw, ScanSearch, UserRound, Users, X } from "lucide-react";
 import { Avatar, Button, Modal, NovaMark, Pic, Segmented, TextArea, TextInput, Toggle, selStyle, SwapIcon } from "./ui.jsx";
 
 /* ============================================================
@@ -65,9 +65,9 @@ export function worldChipText(world) {
   return world.place ? [world.place, world.time].filter(Boolean).join(" · ") : world.name || "World";
 }
 
-export function ScopeStrip({ scope, active = true, leads = [], lead, characters, suggestions, describing, scanning, playing, chipBlur, world, onOpenWorld, onAdd, onLead, onStepIn }) {
+export function ScopeStrip({ scope, active = true, leads = [], lead, characters, suggestions, describing, scanning, playing, chipBlur, world, onOpenWorld, game, onOpenGame, onAdd, onLead, onStepIn }) {
   const cast = active ? scope.cast : [];
-  if (!world && !leads.length && !playing && !scanning && !cast.length && !suggestions.length) return null;
+  if (!world && !game && !leads.length && !playing && !scanning && !cast.length && !suggestions.length) return null;
   const chip = "nv-chip inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs whitespace-nowrap shrink-0";
   /* a picture sits close to the chip's edge; without one the name is
      centred, padded the same on both sides */
@@ -90,7 +90,7 @@ export function ScopeStrip({ scope, active = true, leads = [], lead, characters,
     );
   };
   return (
-    <MotionList horizontal className="nv-fade-x flex items-center gap-1.5 overflow-x-auto pb-2 -mx-1 px-1" style={{ scrollbarWidth: "none" }} data-noswipe>
+    <MotionList horizontal className="nv-fade-x flex items-center gap-1.5 overflow-x-auto pb-2 -mx-1 px-1" style={{ scrollbarWidth: "none" }} data-noswipe data-wheel-x>
       {playing && (
         <button
           onClick={onStepIn}
@@ -99,7 +99,8 @@ export function ScopeStrip({ scope, active = true, leads = [], lead, characters,
           aria-label="Step in"
         >
           <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--acc)" }} />
-          Scene playing · step in
+          {/* `playing`: true, or the turn playing now ("2/3", replyJob.js) */}
+          {typeof playing === "string" ? `Scene playing · turn ${playing.replace("/", " of ")} · step in` : "Scene playing · step in"}
         </button>
       )}
       {world && (
@@ -112,6 +113,20 @@ export function ScopeStrip({ scope, active = true, leads = [], lead, characters,
         >
           {world.place ? <MapPin size={12} className="shrink-0" style={{ color: "var(--acc)" }} /> : <Globe size={12} className="shrink-0" style={{ color: "var(--acc)" }} />}
           <span className="truncate min-w-0">{worldChipText(world)}</span>
+        </button>
+      )}
+      {/* a played universe: what the persona has ("35 Gold · Health 90"), opening the list */}
+      {game && (
+        <button
+          key="game"
+          onClick={onOpenGame}
+          aria-label={`Your things: ${game}`}
+          className={`${chip} nv-glass text-zinc-200 max-w-[13rem]`}
+          style={chipBlur}
+          data-testid="game-chip"
+        >
+          <Backpack size={12} className="shrink-0" style={{ color: "var(--acc)" }} />
+          <span key={game} className="truncate min-w-0 nv-fade">{game}</span>
         </button>
       )}
       {leads.map((l) => leadChip(l, { src: l.avatar }))}

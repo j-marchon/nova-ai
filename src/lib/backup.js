@@ -1,4 +1,5 @@
 import { DEFAULTS_GEN, normalizeData } from "./data.js";
+import { docsRoot } from "./platform.js";
 import { coreRecord, extractImages, imageId, isImage, joinState } from "./storage.js";
 import { writeChunked } from "./cards.js";
 
@@ -117,6 +118,7 @@ export function backupSummary(state, skins = null) {
     return `${k} ${one}${k === 1 ? "" : "s"}`;
   };
   const parts = [n(state.characters, "character"), n(state.universes, "universe"), n(state.personas, "persona"), n(state.chats, "chat")];
+  if (state.stories?.length) parts.splice(2, 0, state.stories.length === 1 ? "1 story" : `${state.stories.length} stories`);
   if (Array.isArray(skins) && skins.length) parts.push(n(skins, "skin"));
   return parts.join(" · ");
 }
@@ -154,7 +156,7 @@ export async function dailyBackup(state, version = "", fs = nativeFs(), { skins 
   if (!fs) return null;
   /* An empty app, as right after a reinstall, is not worth a backup and
      would push a real one out of the seven. */
-  if (!state.characters?.length && !state.universes?.length && !state.chats?.length) return null;
+  if (!state.characters?.length && !state.universes?.length && !state.chats?.length && !state.stories?.length) return null;
   const name = dailyName();
   const path = `${DAILY_FOLDER}/${name}`;
   try {
@@ -174,7 +176,7 @@ export async function dailyBackup(state, version = "", fs = nativeFs(), { skins 
     const listing = await fs.readdir({ path: DAILY_FOLDER, directory: "DOCUMENTS" });
     for (const n of staleDaily(names(listing))) await Promise.resolve().then(() => fs.deleteFile({ path: `${DAILY_FOLDER}/${n}`, directory: "DOCUMENTS" })).catch(() => {});
   } catch {}
-  return `Documents/${path}`;
+  return `${docsRoot()}/${path}`;
 }
 
 function nativeFs() {

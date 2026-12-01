@@ -24,7 +24,7 @@ import { CREDENTIAL_KEY, backupParts, backupSummary, readBackup } from "./backup
    another device has synced since, the Bridge refuses, so nobody overwrites
    changes they have not seen; getting and merging first clears it. */
 
-export const SYNCED = ["characters", "universes", "personas", "lorebooks", "chats"];
+export const SYNCED = ["characters", "universes", "personas", "lorebooks", "chats", "stories"];
 
 /* The saved Nova Bridge, whether or not it is the provider in use. */
 export function syncEndpoint(settings) {

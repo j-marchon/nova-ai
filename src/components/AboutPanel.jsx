@@ -4,7 +4,7 @@ import { SUPPORT_URL } from "../skins/skins.js";
 /* Ko-fi's mark: a white mug with a red heart */
 function KofiCup({ size = 22 }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden className="shrink-0">
       <path d="M3 6h13v7a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z" fill="#fff" />
       <path d="M16 8h1.5a3 3 0 0 1 0 6H16" stroke="#fff" strokeWidth="2" fill="none" />
       <path d="M9.5 15l-2.7-2.6a1.65 1.65 0 0 1 2.7-1.9 1.65 1.65 0 0 1 2.7 1.9z" fill="#ff5e5b" />
@@ -35,7 +35,7 @@ export function AboutPanel() {
           href={SUPPORT_URL}
           target="_blank"
           rel="noopener noreferrer"
-          className="nv-kofi inline-flex flex-1 sm:flex-none justify-center items-center gap-2 h-12 px-5 rounded-full text-[15px] font-semibold"
+          className="nv-kofi inline-flex basis-full sm:basis-auto justify-center items-center gap-2 min-h-12 py-2 px-5 rounded-full text-[15px] font-semibold leading-tight text-center"
           /* inline: the light theme remaps text-white */
           style={{ color: "#fff" }}
         >

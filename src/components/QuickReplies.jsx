@@ -28,7 +28,7 @@ export function QuickRepliesStrip({
   if (!replies || replies.length === 0) return null;
 
   return (
-    <MotionList horizontal className="nv-fade-x flex items-center gap-1.5 overflow-x-auto nv-no-scrollbar py-1 px-1 min-w-0 select-none">
+    <MotionList horizontal className="nv-fade-x flex items-center gap-1.5 overflow-x-auto nv-no-scrollbar py-1 px-1 min-w-0 select-none" data-noswipe data-wheel-x>
       {replies.map((qr) => {
         const isAction = qr.mode === "action";
         const isImp = isAction && qr.action === "impersonate";

@@ -1,38 +1,103 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Heart, ListFilter, Loader2, Send, Smartphone } from "lucide-react";
+import { Check, Heart, ListFilter, Loader2, Send, Smartphone } from "lucide-react";
 import { Avatar, Button } from "../ui.jsx";
 import { activeModel, hasKey } from "../../lib/api.js";
 import { MOTION, enter, gsap, motionMode, stop, track } from "../motion/runtime.js";
 
 /* ---------- small pieces the phone's apps share ---------- */
 
-/* A hue (0..359) from a name: the same name always gets the same colour. */
-export function avatarHue(name) {
+/* A 32-bit hash of a name (FNV-1a): the same name always gets the same look. */
+function nameHash(name) {
   const s = String(name || "?").trim().toLowerCase();
   let x = 2166136261;
   for (let i = 0; i < s.length; i++) x = Math.imul(x ^ s.charCodeAt(i), 16777619);
-  return (x >>> 0) % 360;
+  return x >>> 0;
 }
+
+/* the same hash for anything seeded by an id */
+export const hashOf = nameHash;
+
+/* A hue (0..359) from a name: the same name always gets the same colour. */
+export const avatarHue = (name) => nameHash(name) % 360;
 
 /* the colour an avatar without a picture gets: mid-dark so white reads on it */
 export const avatarColor = (name) => `hsl(${avatarHue(name)} 62% 42%)`;
 
+const AVATAR_KINDS = ["emoji", "face", "rings", "blob", "stripes", "sun", "dots", "moon", "emoji", "face"];
+const AVATAR_EMOJI = ["🐸", "🦊", "🐙", "🐈", "🍓", "🌵", "🔥", "🌙", "⚡", "🎧", "👾", "🍜", "🌊", "🎮", "🪐", "🦋", "🍄", "🐝", "🧃", "🌻", "🐢", "🦖", "🍒", "🎲", "🐻", "🥐", "💿", "🛹", "🐌", "🦈"];
+
+/* What an account without a picture looks like, from its name alone: a
+   kind (an emoji, a little face, or a pattern), its colours and a few
+   seeded details. Profile pictures people actually pick, not initials. */
+export function avatarLook(name) {
+  const x = nameHash(name);
+  const hue = x % 360;
+  const bit = (shift, n) => (x >>> shift) % n;
+  const pastel = bit(9, 3) === 0;
+  return {
+    kind: AVATAR_KINDS[bit(11, AVATAR_KINDS.length)],
+    hue,
+    hue2: (hue + 25 + bit(15, 140)) % 360,
+    bg: pastel ? `hsl(${hue} 70% 80%)` : `hsl(${hue} 62% 42%)`,
+    ink: pastel ? `hsl(${hue} 45% 22%)` : "#fff",
+    pastel,
+    emoji: AVATAR_EMOJI[bit(4, AVATAR_EMOJI.length)],
+    angle: bit(20, 4) * 45,
+    variant: bit(24, 4),
+  };
+}
+
+/* the motif of one look, drawn in a 40×40 box */
+function AvatarMotif({ a }) {
+  const ink = a.ink;
+  const deep = `hsl(${a.hue2} 70% ${a.pastel ? 62 : 30}%)`;
+  switch (a.kind) {
+    case "face": {
+      const mouth = ["M14 25 Q20 30 26 25", "M15 26 L25 26", "M14 24 Q20 31 26 24 Z", "M16 27 Q20 23 24 27"][a.variant];
+      return (
+        <g>
+          <circle cx="14.5" cy="18" r="2.2" fill={ink} />
+          <circle cx="25.5" cy="18" r="2.2" fill={ink} />
+          {a.variant % 2 === 0 && <><circle cx="11" cy="24" r="2.4" fill="#ff7a90" opacity=".45" /><circle cx="29" cy="24" r="2.4" fill="#ff7a90" opacity=".45" /></>}
+          <path d={mouth} stroke={ink} strokeWidth="2" strokeLinecap="round" fill={a.variant === 2 ? ink : "none"} />
+        </g>
+      );
+    }
+    case "rings":
+      return <g fill="none" stroke={ink} opacity=".55">{[6, 11, 16, 21].map((r) => <circle key={r} cx={a.variant < 2 ? 12 : 28} cy={a.variant % 2 ? 12 : 28} r={r} strokeWidth="2" />)}</g>;
+    case "blob":
+      return <g><circle cx="15" cy="16" r="12" fill={deep} /><circle cx="26" cy="25" r="11" fill={ink} opacity=".35" /></g>;
+    case "stripes":
+      return <g transform={`rotate(${a.angle} 20 20)`} stroke={deep} strokeWidth="3" opacity=".7">{[-14, -4, 6, 16, 26, 36, 46].map((v) => <line key={v} x1={v} y1="-10" x2={v} y2="50" />)}</g>;
+    case "sun":
+      return <g><circle cx="20" cy={22 + a.variant} r="9" fill={`hsl(${(a.hue + 180) % 360} 85% 65%)`} /><rect x="0" y="26" width="40" height="14" fill={deep} /><rect x="0" y="31" width="40" height="9" fill={ink} opacity=".25" /></g>;
+    case "dots":
+      return <g fill={ink} opacity=".6">{[8, 16, 24, 32].flatMap((cx, i) => [8, 16, 24, 32].map((cy, j) => <circle key={`${i}${j}`} cx={cx} cy={cy} r={((i + j + a.variant) % 3) + 1.2} />))}</g>;
+    case "moon":
+      return <g><circle cx="20" cy="20" r="11" fill={ink} opacity=".9" /><circle cx={a.variant % 2 ? 25 : 15} cy="16" r="10" fill={a.bg} /></g>;
+    default:
+      return null;
+  }
+}
+
 /* A picture where the account has one (the persona, a card, a universe
-   character, a Scope cast member), else its initial in white on a colour
-   from its name. */
+   character, a Scope cast member), else a look made from its name
+   (avatarLook): an emoji, a little face or a pattern on its colours. */
 export function PhoneAvatar({ src, name, size = 36 }) {
   const px = { width: size, height: size };
   if (src) return <span className="shrink-0 inline-flex" style={px}><Avatar src={src} name={name} size="w-full h-full" /></span>;
-  const letter = String(name || "?").trim().charAt(0).toUpperCase() || "?";
-  const hue = avatarHue(name);
+  const a = avatarLook(name);
   return (
     <span
       aria-hidden
-      data-avatar-hue={hue}
-      className="shrink-0 inline-flex items-center justify-center rounded-full font-semibold select-none"
-      style={{ ...px, fontSize: Math.round(size * 0.42), backgroundImage: `linear-gradient(135deg, hsl(${hue} 70% 50%), hsl(${(hue + 40) % 360} 65% 36%))`, backgroundColor: avatarColor(name), color: "#fff" }}
+      data-avatar-hue={a.hue}
+      data-avatar-kind={a.kind}
+      className="shrink-0 inline-flex items-center justify-center rounded-full overflow-hidden select-none relative"
+      style={{ ...px, backgroundImage: `linear-gradient(${135 + a.angle}deg, ${a.bg}, hsl(${a.hue2} ${a.pastel ? "65% 72%" : "60% 34%"}))`, backgroundColor: a.bg, color: a.ink }}
     >
-      {letter}
+      {a.kind === "emoji"
+        ? <span style={{ fontSize: Math.round(size * 0.52), lineHeight: 1 }}>{a.emoji}</span>
+        : <svg viewBox="0 0 40 40" width="100%" height="100%" className="absolute inset-0"><AvatarMotif a={a} /></svg>}
     </span>
   );
 }
@@ -106,15 +171,15 @@ function Bone({ className }) {
 
 export function SkeletonPost() {
   return (
-    <div className="flex gap-3 px-4 py-3 min-w-0" data-skeleton-row="">
+    <div className="flex gap-3 px-4 pt-3 pb-1 min-w-0" data-skeleton-row="">
       <Bone className="w-10 h-10 rounded-full shrink-0" />
       <div className="flex-1 min-w-0">
-        <div className="h-10 flex items-center"><Bone className="h-3 w-32 rounded-md" /></div>
-        <div className="mt-0.5">
-          <div className="h-6 flex items-center"><Bone className="h-3 w-full rounded-md" /></div>
-          <div className="h-6 flex items-center"><Bone className="h-3 w-2/3 rounded-md" /></div>
+        <div className="h-6 flex items-center"><Bone className="h-3 w-32 rounded-md" /></div>
+        <div>
+          <div className="h-5 flex items-center"><Bone className="h-3 w-full rounded-md" /></div>
+          <div className="h-5 flex items-center"><Bone className="h-3 w-2/3 rounded-md" /></div>
         </div>
-        <div className="mt-1 h-10 flex items-center gap-10 max-w-[300px]"><Bone className="h-3.5 w-8 rounded-md" /><Bone className="h-3.5 w-8 rounded-md" /><Bone className="h-3.5 w-8 rounded-md" /></div>
+        <div className="mt-0.5 h-9 flex items-center justify-between max-w-[340px] pr-6"><Bone className="h-3.5 w-8 rounded-md" /><Bone className="h-3.5 w-8 rounded-md" /><Bone className="h-3.5 w-8 rounded-md" /><Bone className="h-3.5 w-8 rounded-md" /></div>
       </div>
     </div>
   );
@@ -198,8 +263,9 @@ export function useScrollAnchor(list, deps) {
 /* ---------- the first setup ----------
 
    While the phone is on but not set up yet (ctx.needsSetup) the home
-   screen opens with this card and the apps show it as their page: Set up
-   phone runs the setup job (tick.setup: profiles, then the first posts and
+   screen opens with this card and the apps show it as their page. It runs
+   the setup job by itself when it appears (and after the first story reply,
+   phoneJob.js phoneAfterReply); Set up phone retries it (tick.setup: profiles, then the first posts and
    messages from the chat as it stands) on the activity island; the chat
    can go on meanwhile, and a toast says when it is done. Without a key and
    a model it says so instead. */
@@ -212,6 +278,8 @@ export function SetupCard({ ctx, compact = false }) {
     setAsked(true);
     Promise.resolve().then(() => ctx.tick.setup()).catch(() => {}).finally(() => setAsked(false));
   };
+  /* it sets itself up as soon as it is opened; the button stays for a retry after a failure */
+  useEffect(() => { if (!ctx.h.tick?.error) start(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section aria-label="Phone setup" className={compact ? "" : "px-5 pt-8 pb-6"} data-testid="phone-setup">
       <div className="nv-phone-pane rounded-2xl px-4 pt-4 pb-4 bg-[var(--nv-control)] border border-[var(--nv-line)] text-center">
@@ -220,7 +288,7 @@ export function SetupCard({ ctx, compact = false }) {
         </span>
         <p className="text-sm font-semibold text-zinc-100">Set up your phone</p>
         <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-          {running ? "Setting up… you can keep chatting. You'll get a notice when it's ready." : "Fills it from the story so far: people, posts and messages."}
+          {running ? "Filling it from the story so far. You can keep chatting." : "Fills it from the story so far: people, posts and messages."}
         </p>
         <Button
           type="button"
@@ -320,24 +388,6 @@ export function FilterMenu({ value, onChange, label = "Sort" }) {
       style={value !== "recent" ? { color: "var(--acc, var(--nv-ink))" } : { color: "var(--nv-ink)" }}
     >
       <ListFilter size={17} aria-hidden />
-    </ChoiceMenu>
-  );
-}
-
-/* How far a Refresh moves the phone's clock: a pill with the step's short
-   label ("1h") beside Refresh, dropping down `steps` ({ id, label, short }). */
-export function StepMenu({ steps, value, onChange, label = "Refresh step" }) {
-  const current = steps.find((o) => o.id === value) || steps[0];
-  return (
-    <ChoiceMenu
-      options={steps} value={current.id} onChange={onChange} label={label} current={current}
-      data={{ "data-step-menu": "" }}
-      optionData={{ attr: "data-step-option", button: { "data-step": current.id } }}
-      className="h-10 min-w-10 px-3 box-border inline-flex items-center justify-center gap-1 rounded-full bg-[var(--nv-control)] border border-[var(--nv-line)] text-xs font-medium tabular-nums"
-      style={{ color: "var(--nv-ink)" }}
-    >
-      {current.short || current.label}
-      <ChevronDown size={13} aria-hidden className="-mr-0.5 text-zinc-500" />
     </ChoiceMenu>
   );
 }

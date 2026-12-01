@@ -160,14 +160,22 @@ describe("the phone", () => {
     expect(q('[data-testid="phone-off-mark"]')).toBeTruthy();
   });
 
-  it("Refresh and its step sit on the home screen's top row, not in Murmur", async () => {
+  it("nothing to refresh or sync by hand, anywhere: the phone moves on with the story", async () => {
     await mount();
     await openPhone();
-    expect(q('[data-testid="phone-refresh"]')).toBeTruthy();
-    expect(q("[data-step-menu]")).toBeTruthy();
-    await openApp("Murmur");
     expect(q('[data-testid="phone-refresh"]')).toBeNull();
     expect(q("[data-step-menu]")).toBeNull();
+    expect(q('[data-testid="phone-sync-count"]')).toBeNull();
+    await openApp("Murmur");
+    expect(q('[data-testid="phone-refresh"]')).toBeNull();
+  });
+
+  it("the top row shows the story's scene the phone last saw, not a clock", async () => {
+    const d = seed();
+    d.chats[0].handset.scenes = { [d.chats[0].messages.at(-1).id]: "Friday night · the docks" };
+    await mount(d);
+    await openPhone();
+    expect(q('[data-testid="phone-scene"]').textContent).toBe("Friday night · the docks");
   });
 
   it("the name in the top row opens the persona's profile; home has no You row", async () => {
@@ -179,21 +187,6 @@ describe("the phone", () => {
     await click(you);
     expect(q('[data-route="profile"]')).toBeTruthy();
     expect(byLabel("Back")).toBeTruthy();
-  });
-
-  it("with the Sync step, Refresh shows how many story replies wait; another step shows none", async () => {
-    const d = seed();
-    d.chats[0].handset.clock = { min: 0, at: { id: "m0", swipe: 0 }, sync: { id: "m0", swipe: 0 }, step: "sync", last: 0 };
-    await mount(d);
-    await openPhone();
-    const badge = q('[data-testid="phone-sync-count"]');
-    expect(badge).toBeTruthy();
-    expect(badge.textContent).toBe("1");
-    expect(q('[data-testid="phone-refresh"]').getAttribute("aria-label")).toBe("Sync to chat, 1 new in the chat");
-    await act(async () => Harness.setData((x) => ({ ...x, chats: [{ ...x.chats[0], handset: { ...x.chats[0].handset, clock: { ...x.chats[0].handset.clock, step: "1h" } } }] })));
-    await flush();
-    expect(q('[data-testid="phone-sync-count"]')).toBeNull();
-    expect(q('[data-testid="phone-refresh"]').getAttribute("aria-label")).toBe("Refresh, 1 hour later");
   });
 
   it("Settings shows the phone's token use as one sum, in and out, with the next requests below and no price", async () => {

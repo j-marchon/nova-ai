@@ -5,7 +5,7 @@ async function files(dir) {
   return (await Promise.all(entries.map(e => e.isDirectory() ? files(`${dir}/${e.name}`) : `${dir}/${e.name}`))).flat();
 }
 const packages = ["react", "react-dom", "scheduler", "lucide-react", "dompurify", "mediabunny", "gsap",
-  "@capacitor/android", "@capacitor/core", "@capacitor/filesystem", "@capacitor/share", "@capacitor/app", "@capacitor/keyboard", "@capacitor/synapse"];
+  "@capacitor/android", "@capacitor/ios", "@capacitor/core", "@capacitor/filesystem", "@capacitor/share", "@capacitor/app", "@capacitor/keyboard", "@capacitor/synapse"];
 const notices = [await readFile("src/assets/fonts/LICENSE.txt", "utf8")];
 for (const name of packages) {
   const dir = `node_modules/${name}`;
