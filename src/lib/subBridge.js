@@ -28,7 +28,7 @@ export const SUBSCRIPTION_PROVIDERS = [
     id: "antigravity",
     name: "Google Antigravity",
     studentOffer: "Any Google account; more with Google AI Pro",
-    description: "Signs in like the Antigravity app. Available models are fetched from your account; access depends on your plan.",
+    description: "Runs agy, Antigravity's own CLI, on the Bridge's computer. Sign in to agy there once.",
     auth: "browser",
   },
   {

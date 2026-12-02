@@ -118,12 +118,20 @@ async function signIn(id, button) {
   finally { $("subs")._markup = null; await tick(); }
 }
 
-/* Claude: the warning first, its button held for three seconds */
-const claudeDialog = $("claude-dialog");
+/* A service whose terms the Bridge's way in breaks gets a warning first, its
+   button held for three seconds. A service not listed signs in with none. */
+const RISKS = {
+  claude: ["Claude", "Anthropic's terms only allow a Claude Pro or Max plan inside Claude Code and claude.ai. Using it through Nova Bridge breaks those terms, and Anthropic can limit or permanently ban your account. Connect only if you accept that risk."],
+  "gemini-web": ["the Gemini app", "Nova Bridge talks to gemini.google.com with your signed-in session, which is not an interface Google offers to other software. Google can limit your access to Gemini or your account. Connect only if you accept that risk."],
+};
+const claudeDialog = $("risk-dialog");
 let claudeTimer = 0, claudeButton = null;
-function warnClaude(button) {
+function warnRisk(button) {
   claudeButton = button;
-  const ok = $("claude-ok");
+  const [name, text] = RISKS[button.dataset.in];
+  $("risk-title").textContent = `Before connecting ${name}`;
+  $("risk-text").textContent = text;
+  const ok = $("risk-ok");
   let left = 3;
   const label = () => { ok.innerHTML = left ? `Connect anyway<span class="count">${left}</span>` : "Connect anyway"; ok.disabled = left > 0; };
   label();
@@ -132,9 +140,9 @@ function warnClaude(button) {
   BridgeMotion.open(claudeDialog);
 }
 const closeClaude = () => { clearInterval(claudeTimer); BridgeMotion.close(claudeDialog); };
-$("claude-cancel").onclick = closeClaude;
+$("risk-cancel").onclick = closeClaude;
 claudeDialog.addEventListener("cancel", (e) => { e.preventDefault(); closeClaude(); });
-$("claude-ok").onclick = () => { if ($("claude-ok").disabled) return; closeClaude(); signIn("claude", claudeButton); };
+$("risk-ok").onclick = () => { if ($("risk-ok").disabled) return; closeClaude(); signIn(claudeButton.dataset.in, claudeButton); };
 
 document.addEventListener("click", async (e) => {
   const link = e.target.closest("[data-open]");
@@ -143,7 +151,7 @@ document.addEventListener("click", async (e) => {
   if (link && /^https:\/\//.test(link.dataset.open)) window.open(link.dataset.open);
   const s = e.target.closest("[data-in]");
   if (s) {
-    if (s.dataset.in === "claude") warnClaude(s);
+    if (RISKS[s.dataset.in]) warnRisk(s);
     else signIn(s.dataset.in, s);
   }
   const out = e.target.closest("[data-out]");

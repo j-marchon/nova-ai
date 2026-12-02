@@ -67,26 +67,8 @@ for (const f of ["index.html", "titlebar.css", "titlebar.js", "preload.cjs"]) {
   await writeFile(path.join(STAGE, "titlebar", f), text);
 }
 
-/* Google sign-in (Antigravity) for the packaged Bridge: read from the
-   builder's .env (NOVA_GOOGLE_CLIENT_ID / NOVA_GOOGLE_CLIENT_SECRET, or the
-   same names in the environment) and built into the bundle, so downloads
-   work without setup. Never kept in the repository. */
-function readEnv(file) {
-  const out = {};
-  if (!existsSync(file)) return out;
-  for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
-    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-    if (m) out[m[1]] = m[2].replace(/^(["'])(.*)\1$/, "$2");
-  }
-  return out;
-}
-const env = { ...readEnv(path.join(ROOT, ".env")), ...process.env };
-const google = env.NOVA_GOOGLE_CLIENT_ID && env.NOVA_GOOGLE_CLIENT_SECRET ? { id: env.NOVA_GOOGLE_CLIENT_ID, secret: env.NOVA_GOOGLE_CLIENT_SECRET } : null;
-if (!google) console.warn("No NOVA_GOOGLE_CLIENT_ID / NOVA_GOOGLE_CLIENT_SECRET in .env: this build's Antigravity sign-in will need a .env next to the Bridge.");
-
 /* the Bridge itself, as one minified file */
 await build({
-  define: { __NOVA_BUILT_GOOGLE__: JSON.stringify(google) },
   entryPoints: [path.join(ROOT, "bridge", "bridge.mjs")],
   outfile: path.join(STAGE, "bridge.mjs"),
   bundle: true,

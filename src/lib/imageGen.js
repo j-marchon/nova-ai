@@ -43,16 +43,17 @@ export const IMAGE_PROVIDERS = [
    and address are reused, so nothing is typed twice. Nova Bridge makes
    pictures with a connected ChatGPT subscription; an OpenAI key makes them
    with its Images API. Both speak the OpenAI images format. */
-export const SAVED_IMAGE_PRESETS = ["nova-bridge", "openai"];
+export const SAVED_IMAGE_PRESETS = ["nova-bridge", "openai", "openrouter"];
 export const savedImageProviders = (settings) =>
-  (settings?.providers || []).filter((p) => SAVED_IMAGE_PRESETS.includes(p.preset));
+  /* OpenRouter is in every install, so it is offered once it has a key */
+  (settings?.providers || []).filter((p) => SAVED_IMAGE_PRESETS.includes(p.preset) && (p.preset !== "openrouter" || p.key));
 
 /* the choices a picker shows: saved providers first, then the services */
 export function imageChoices(settings) {
   const saved = savedImageProviders(settings).map((p) => ({
     id: `saved:${p.id}`,
-    label: p.name || (p.preset === "nova-bridge" ? "Nova Bridge" : "OpenAI"),
-    sub: p.preset === "nova-bridge" ? "ChatGPT subscription through the Bridge" : "OpenAI Images API",
+    label: p.name || (p.preset === "nova-bridge" ? "Nova Bridge" : p.preset === "openrouter" ? "OpenRouter" : "OpenAI"),
+    sub: p.preset === "nova-bridge" ? "ChatGPT subscription through the Bridge" : p.preset === "openrouter" ? "Any picture model OpenRouter lists" : "OpenAI Images API",
   }));
   return [
     ...saved,
@@ -71,6 +72,7 @@ export function resolveImageBackend(settings, cfg = settings?.imageGen || {}) {
   if (id.startsWith("saved:")) {
     const p = (settings?.providers || []).find((x) => x.id === id.slice(6));
     if (!p || !SAVED_IMAGE_PRESETS.includes(p.preset)) return null;
+    if (p.preset === "openrouter") return p.key ? { provider: "openrouter", apiKey: p.key, model } : null;
     const bridge = p.preset === "nova-bridge";
     if (bridge && p.pairedBase && p.base !== p.pairedBase) return null;
     if (!bridge && !p.key) return null;
@@ -390,6 +392,35 @@ export async function generateImageOpenAI({
   throw new Error("OpenAI did not return image data");
 }
 
+/* ---------- OpenRouter pictures ----------
+
+   POST /api/v1/images: any model OpenRouter lists with image output. The
+   picture comes back as base64 in data[0]. */
+
+const orRatio = (w, h) => (!w || !h || w === h ? "1:1" : w > h ? "16:9" : "2:3");
+
+export async function generateImageOpenRouter({ prompt, apiKey, model, width, height, signal, onProgress } = {}) {
+  if (!apiKey?.trim()) throw new Error("An OpenRouter key is required for pictures");
+  if (!model?.trim()) throw new Error("Pick a picture model first (Settings → Model → Models used).");
+  const res = await providerFetch("https://openrouter.ai/api/v1/images", {
+    method: "POST",
+    signal,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey.trim()}` },
+    body: JSON.stringify({ model: model.trim(), prompt, n: 1, aspect_ratio: orRatio(width, height), response_format: "b64_json" }),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    let msg = text;
+    try { msg = JSON.parse(text)?.error?.message || text; } catch { /* plain text */ }
+    throw new Error(`OpenRouter could not make the picture (${res.status}): ${msg || res.statusText}`);
+  }
+  const item = (await res.json()).data?.[0];
+  onProgress?.(1);
+  if (item?.b64_json) return `data:${item.media_type || "image/png"};base64,${item.b64_json}`;
+  if (item?.url) return item.url;
+  throw new Error("OpenRouter did not return a picture");
+}
+
 /* ---------- SD WebUI (AUTOMATIC1111 / SD.Next) Client ---------- */
 
 export async function generateImageSDWebUI({
@@ -600,6 +631,8 @@ async function generateImageRequest(options) {
     case "openai":
     case "dall-e":
       return generateImageOpenAI(options);
+    case "openrouter":
+      return generateImageOpenRouter(options);
     case "sd_webui":
     case "automatic1111":
       return generateImageSDWebUI(options);

@@ -17,6 +17,7 @@ import { SyncPanel } from "../components/SyncPanel.jsx";
 import { BridgeUsage } from "../components/BridgeUsage.jsx";
 import { StyleChips } from "../components/StylePicker.jsx";
 import { ModelList, useEndpointLabel } from "../components/models.jsx";
+import { ModelRoles } from "../components/ModelRoles.jsx";
 import { NovaBridgeCard, ProvidersPanel } from "../components/ProvidersPanel.jsx";
 import { VoiceSection } from "../components/VoiceSection.jsx";
 import { Button, Field, ScrollTabs, Segmented, Slider, TextArea, ToggleRow, TopBar, inputCls, selStyle, useNeedsSetup } from "../components/ui.jsx";
@@ -382,6 +383,7 @@ export function SettingsPage({ data, update }) {
                 <ModelList settings={s} onChange={setS} />
               </div>
             )}
+            {(s.providers || []).length > 0 && <ModelRoles settings={s} onChange={setS} />}
           </>
         )}
 

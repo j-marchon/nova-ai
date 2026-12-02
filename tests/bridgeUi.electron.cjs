@@ -44,15 +44,15 @@ if (!process.versions.electron) {
    await wait('!document.querySelector("#blocked .row")');
    /* Claude: the red warning, its button held three seconds */
    await js('document.querySelector("[data-in=claude]").click()');
-   await wait('document.querySelector("#claude-dialog").open');
-   assert.equal(await js('document.querySelector("#claude-ok").disabled'),true);
-   assert.match(await js('document.querySelector("#claude-text").textContent'),/ban/);
-   assert.equal(await js('getComputedStyle(document.querySelector("#claude-text")).color === getComputedStyle(document.querySelector("#claude-ok")).backgroundColor'),true);
+   await wait('document.querySelector("#risk-dialog").open');
+   assert.equal(await js('document.querySelector("#risk-ok").disabled'),true);
+   assert.match(await js('document.querySelector("#risk-text").textContent'),/ban/);
+   assert.equal(await js('getComputedStyle(document.querySelector("#risk-text")).color === getComputedStyle(document.querySelector("#risk-ok")).backgroundColor'),true);
    assert.equal(await js('(async()=>(await bridge.callsForTest()).some(c=>c[0]==="signin"))()'),false);
    await new Promise(r=>setTimeout(r,3200));
-   assert.equal(await js('document.querySelector("#claude-ok").disabled'),false);
-   await js('document.querySelector("#claude-ok").click()');
-   await wait('!document.querySelector("#claude-dialog").open');
+   assert.equal(await js('document.querySelector("#risk-ok").disabled'),false);
+   await js('document.querySelector("#risk-ok").click()');
+   await wait('!document.querySelector("#risk-dialog").open');
    assert.equal(await js('(async()=>JSON.stringify((await bridge.callsForTest()).find(c=>c[0]==="signin")))()'),'["signin","claude"]');
    /* other subscriptions sign in straight away */
    await js('document.querySelector("[data-in=antigravity]").click()');

@@ -2023,7 +2023,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
       {showModelPick && (
         <ModelPicker
           settings={data.settings}
-          onChange={(patch) => update({ settings: { ...data.settings, ...patch } })}
+          onChange={(patch) => update((d) => ({ ...d, settings: { ...d.settings, ...patch } }))}
           onClose={() => setShowModelPick(false)}
           onProviders={() => { setShowModelPick(false); goSettings(); }}
         />

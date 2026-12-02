@@ -58,7 +58,7 @@ function revealText(el, delay = 0) {
 // Sheets rise from the bottom on phones and zoom in as dialogs on wide screens;
 // their first rows follow in a short cascade.
 function arriveSheet(el) {
-  const desktop = window.matchMedia?.("(min-width: 640px)")?.matches;
+  const desktop = el.dataset.popup || window.matchMedia?.("(min-width: 640px)")?.matches;
   enter(el, desktop ? { y: 0, scale: .92, duration: .48, ease: "expo.out" } : { y: 80, duration: .52, ease: "expo.out" });
   if (motionMode() !== "full") return;
   const rows = [...(el.querySelector(".nv-sheet-body")?.firstElementChild?.children || [])].slice(0, 8);

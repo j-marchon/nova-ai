@@ -498,6 +498,7 @@ html[data-skin="minimal"] .nv-root { --nv-shadow: none; --nv-lamp-line: transpar
 /* sheets: a hairline frame and a short handle line */
 .nv-root .nv-sheet { border: 1px solid var(--nv-line) !important; border-bottom: 0 !important; border-radius: var(--nv-r-sheet) var(--nv-r-sheet) 0 0; }
 @media(min-width:640px) { .nv-root .nv-sheet:not([data-full="1"]) { border-bottom: 1px solid var(--nv-line) !important; border-radius: var(--nv-r-sheet); } }
+.nv-root .nv-sheet[data-popup] { border: 1px solid var(--nv-line) !important; border-radius: var(--nv-r-sheet); max-height: calc(84dvh / var(--nv-ui-scale)); }
 .nv-sheet-handle { width: 36px; height: 4px; border-radius: 99px; background: var(--nv-line-strong); }
 
 /* blocks: numbered settings sections */

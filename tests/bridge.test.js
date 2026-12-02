@@ -22,7 +22,8 @@ process.env.FAKE_CLAUDE_SCENARIO = path.join(TMP, "claude.json");
 process.env.NOVA_BRIDGE_ORIGINS = "http://localhost:5173,capacitor://localhost,https://localhost";
 process.env.NOVA_BRIDGE_HOME = TMP;
 /* no real Antigravity sign-in from this computer's keychain */
-process.env.NOVA_BRIDGE_AGY_CRED = "none";
+process.env.NOVA_BRIDGE_AGY_BIN = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "fixtures", "fake-agy.mjs");
+process.env.FAKE_AGY_OUT = "1";
 /* Claude Code's saved claude.ai sign-in, which the model list is read with */
 process.env.CLAUDE_CONFIG_DIR = path.join(TMP, ".claude");
 fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR);
@@ -252,18 +253,6 @@ describe("Nova Bridge server", () => {
     expect(r.status).toBe(400);
     expect((await r.json()).error.message).toMatch(/Bridge window/);
     expect((await realFetch(`${base}/auth/claude/token`, { method: "POST", headers: KEY, body: JSON.stringify({ token: "x" }) })).status).toBe(400);
-  });
-
-  it("requires host OAuth credentials before starting a Google sign-in", async () => {
-    const r = await realFetch(`${base}/auth/antigravity/start`, { method: "POST", headers: KEY, body: "{}" });
-    expect(r.status).toBe(503);
-    expect((await r.json()).error.message).toContain("NOVA_GOOGLE_CLIENT_ID");
-  });
-
-  it("refuses a pasted Google address when no sign-in is waiting", async () => {
-    const r = await realFetch(`${base}/auth/antigravity/callback`, { method: "POST", headers: KEY, body: JSON.stringify({ url: "http://localhost:51121/oauth-callback?code=abc&state=x" }) });
-    expect(r.status).toBe(409);
-    expect((await r.json()).error.message).toMatch(/No Google sign-in is waiting/);
   });
 
   it("rejects unauthenticated loopback clients", async () => {

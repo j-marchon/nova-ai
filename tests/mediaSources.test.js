@@ -7,9 +7,14 @@ const openai = { id: "o1", preset: "openai", name: "OpenAI", base: "https://api.
 const router = { id: "r1", preset: "openrouter", name: "OpenRouter", base: "https://openrouter.ai/api/v1", key: "x" };
 
 describe("where pictures come from", () => {
-  it("offers saved Bridge and OpenAI providers first, then the services", () => {
+  it("offers saved Bridge, OpenRouter and OpenAI providers first, then the services", () => {
     const ids = imageChoices({ providers: [router, bridge, openai] }).map((c) => c.id);
-    expect(ids).toEqual(["saved:b1", "saved:o1", "ai_horde", "sd_webui", "comfyui"]);
+    expect(ids).toEqual(["saved:r1", "saved:b1", "saved:o1", "ai_horde", "sd_webui", "comfyui"]);
+  });
+
+  it("offers OpenRouter only once it has a key, and sends it to /images", () => {
+    expect(imageChoices({ providers: [{ ...router, key: "" }] }).map((c) => c.id)).toEqual(["ai_horde", "sd_webui", "comfyui"]);
+    expect(resolveImageBackend({ providers: [router] }, { provider: "saved:r1", model: "vendor/pic" })).toEqual({ provider: "openrouter", apiKey: "x", model: "vendor/pic" });
   });
 
   it("reuses a saved provider's address and key", () => {

@@ -200,7 +200,7 @@ export function useBackLayer(onBack, el) {
    itself out in columns from lg up); otherwise it keeps a reading measure. */
 /* `scrimCloses` false: a tap beside the sheet does nothing (the update
    dialog, which a stray tap used to dismiss before it was even read) */
-export function Modal({ title, onClose, children, wide = false, screen = false, fill = false, fixed = false, action, scrimCloses = true }) {
+export function Modal({ title, onClose, children, wide = false, screen = false, fill = false, fixed = false, action, scrimCloses = true, popup = false, footer }) {
   const self = useRef({});
   const previousFocus = useRef(null);
   const parent = useContext(ModalParent);
@@ -220,7 +220,7 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
     setClosing(true);
     const scrim = target?.parentElement?.querySelector(".nv-scrim");
     if (scrim) tween(scrim, { opacity: 0, duration: .2 });
-    const desktop = !screen && window.matchMedia?.("(min-width: 640px)")?.matches;
+    const desktop = !screen && (popup || window.matchMedia?.("(min-width: 640px)")?.matches);
     tween(target, { opacity: 0, y: screen || desktop ? 0 : 64, x: screen ? 40 : 0, scale: desktop ? .92 : screen ? .98 : 1, duration: MOTION.exit, ease: MOTION.leave, onComplete: done });
   };
 
@@ -351,7 +351,7 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
   const dragFns = useRef(null);
   dragFns.current = { dragStart, dragMove, dragEnd };
   useEffect(() => {
-    if (screen) return;
+    if (screen || popup) return;
     const body = sheetRef.current?.querySelector(".nv-sheet-body");
     if (!body) return;
     let s = null;
@@ -491,12 +491,13 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
       </div>
     </div>
   ) : (
-    <div className={`nv-kb nv-safe-x fixed inset-0 z-50 flex items-end justify-center ${full ? "" : "sm:items-center"}`} style={full ? undefined : { paddingTop: "var(--sa-t)" }}>
-      <div className="nv-scrim nv-fade absolute inset-0" data-closing={c} style={{ background: "var(--nv-scrim)" }} onClick={scrimCloses ? shut : undefined} />
+    <div className={`nv-kb nv-safe-x fixed inset-0 z-50 flex justify-center ${popup ? "items-center p-4" : `items-end ${full ? "" : "sm:items-center"}`}`} style={full || popup ? undefined : { paddingTop: "var(--sa-t)" }}>
+      <div className="nv-scrim nv-fade absolute inset-0" data-closing={c} style={popup ? { background: "var(--nv-scrim)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)" } : { background: "var(--nv-scrim)" }} onClick={scrimCloses ? shut : undefined} />
       <div
         ref={sheetRef}
         role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}
-        className={`nv-panel nv-frost nv-sheet relative w-full flex flex-col ${full ? "" : wide ? "max-w-2xl" : "max-w-lg"} overflow-hidden border-b-0 ${full ? "" : "sm:border-b"}`}
+        className={`nv-panel nv-frost nv-sheet relative ${popup ? "w-[calc(100%-2rem)]" : "w-full"} flex flex-col ${full ? "" : wide ? "max-w-2xl" : popup ? "max-w-md" : "max-w-lg"} overflow-hidden border-b-0 ${full ? "" : "sm:border-b"}`}
+        data-popup={popup ? "1" : undefined}
         data-closing={c}
         data-full={full ? "1" : undefined}
         data-fixed={fixed ? "1" : undefined}
@@ -505,13 +506,13 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
             screen, down to fold back or close. No band of its own colour:
             it is the same glass as the rest of the sheet. */}
         <div
-          className="shrink-0 touch-none select-none cursor-grab"
+          className={`shrink-0 select-none ${popup ? "pt-2" : "touch-none cursor-grab"}`}
           style={full ? { paddingTop: "var(--sa-t)" } : undefined}
-          {...drag}
+          {...(popup ? {} : drag)}
         >
-          <div className="flex justify-center pt-2.5 pb-1">
+          {!popup && <div className="flex justify-center pt-2.5 pb-1">
             <div className="nv-sheet-handle" />
-          </div>
+          </div>}
           <div className="flex items-center gap-3 pl-5 pr-14 pt-1.5 pb-3 min-h-[44px]">
             <h3 className="text-[17px] font-semibold tracking-tight text-zinc-100 truncate">{title}</h3>
           </div>
@@ -529,8 +530,9 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
           aria-label="Close"
         />
         <div className="nv-sheet-body flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain">
-          <div className={`px-5 pt-1 ${full ? "max-w-2xl mx-auto" : ""}`} style={{ paddingBottom: "calc(1.25rem + var(--sa-b))" }}>{children}</div>
+          <div className={`px-5 pt-1 ${full ? "max-w-2xl mx-auto" : ""}`} style={{ paddingBottom: footer ? "1rem" : "calc(1.25rem + var(--sa-b))" }}>{children}</div>
         </div>
+        {footer && <div className="shrink-0 px-5 pt-3 nv-hair-t max-h-[40%] overflow-y-auto" style={{ paddingBottom: "calc(1.25rem + var(--sa-b))" }}>{footer}</div>}
       </div>
     </div>
   );
@@ -551,7 +553,7 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
    actions: [{ icon, label, sub?, run, danger?, primary? }] */
 export function ActionMenu({ title, preview, actions, onClose }) {
   return (
-    <Modal title={title} onClose={onClose}>
+    <Modal title={title} onClose={onClose} popup footer={actions.some((a) => a.danger) ? <MenuDanger actions={actions} /> : undefined}>
       <MenuBody preview={preview} actions={actions} />
     </Modal>
   );
@@ -562,7 +564,6 @@ function MenuBody({ preview, actions }) {
   const small = actions.filter((a) => a.compact && !a.danger);
   const tiles = actions.filter((a) => a.primary && !a.compact && !a.danger);
   const rows = actions.filter((a) => !a.primary && !a.compact && !a.danger);
-  const danger = actions.filter((a) => a.danger);
   const go = (a) => { a.run?.(); dismiss(); };
   const cols = tiles.length === 1 ? "grid-cols-1" : tiles.length === 4 ? "grid-cols-2 min-[380px]:grid-cols-4" : tiles.length % 3 === 0 ? "grid-cols-3" : "grid-cols-2";
   let i = 0;
@@ -609,11 +610,22 @@ function MenuBody({ preview, actions }) {
         </div>
       )}
 
-      {/* deleting: big and red at the foot, each saying exactly what goes.
-          `soft` is the lighter of two (only this one), outlined rather than
-          filled. */}
+    </>
+  );
+}
+
+/* deleting: big and red, pinned under the scrolling list so it is always in
+   view, each saying exactly what goes. `soft` is the lighter of two (only
+   this one), outlined rather than filled. */
+function MenuDanger({ actions }) {
+  const dismiss = useContext(Dismiss);
+  const danger = actions.filter((a) => a.danger);
+  const go = (a) => { a.run?.(); dismiss(); };
+  let i = 0;
+  return (
+    <>
       {danger.length > 0 && (
-        <div className="mt-4 grid gap-2">
+        <div className="grid gap-2">
           {danger.map((a) => (
             <button
               key={a.label}

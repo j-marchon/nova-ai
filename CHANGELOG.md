@@ -2,6 +2,14 @@
 
 ## [1.4.0] — 2026-12-01
 
+### Menus and model picker
+- **Menus are pop-ups** — a message's options, the chat menus and the rest open as a floating card over a blurred background, on the phone and the computer. They scroll without closing, and the delete buttons stay in view under the list.
+- **A faster, truer model picker** — stars and filters no longer undo each other, typing in the search is smooth, and every word you type has to match. On OpenRouter each model shows whether anything is serving it right now (and whether your account allows it, or it is being retired). Sync asks for the list and every check again.
+- **Models used** — Settings → Model lists the chat model, the card writer, the picture model and the voice in one place, each with the same picker. OpenRouter can now make pictures and read aloud.
+
+### Nova Bridge
+- **Antigravity runs through agy** — the Bridge now uses Antigravity's own CLI, headless, instead of its sign-in token. Sign in to agy once on the Bridge's computer. A warning appears before connecting Claude or the Gemini app, the two that can get an account limited.
+
 ### Phone
 - **Runs by itself** — the phone sets itself up and moves on with the story after each reply (Lively), or every few replies and whenever the story touches phones, posts or money (Light). No more Refresh, Sync or time skips.
 - **No clock** — posts and messages show the scene they belong to ("Friday night") instead of minutes and hours, so time skips in the story never break it.

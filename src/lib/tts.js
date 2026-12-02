@@ -77,14 +77,14 @@ export function cleanTextForSpeech(text, { dialogueOnly = false } = {}) {
    with only an endpoint count as custom. Nova Bridge is not offered: a
    ChatGPT, Claude or Gemini sign-in has no speech API to reach. */
 export const OPENAI_VOICES = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"];
-export const SPEECH_PRESETS = ["openai"];
+export const SPEECH_PRESETS = ["openai", "openrouter"];
 
 export const sourceOfVoice = (vs) => vs?.source || (vs?.endpoint ? "custom" : "system");
 
 export function speechChoices(providers = []) {
   return [
     { id: "system", label: "This device", sub: "The voices your phone or browser has; free, offline" },
-    ...providers.filter((p) => SPEECH_PRESETS.includes(p.preset)).map((p) => ({ id: `saved:${p.id}`, label: p.name || "OpenAI", sub: "OpenAI speech, with this provider's key" })),
+    ...providers.filter((p) => SPEECH_PRESETS.includes(p.preset) && (p.preset !== "openrouter" || p.key)).map((p) => ({ id: `saved:${p.id}`, label: p.name || (p.preset === "openrouter" ? "OpenRouter" : "OpenAI"), sub: p.preset === "openrouter" ? "OpenRouter speech models, with this provider's key" : "OpenAI speech, with this provider's key" })),
     { id: "custom", label: "Custom address", sub: "Any OpenAI-compatible /audio/speech URL" },
   ];
 }
@@ -97,6 +97,8 @@ export function speechOptions(vs = {}, providers = []) {
   if (source.startsWith("saved:")) {
     const p = providers.find((x) => x.id === source.slice(6));
     if (!p?.key) return { ...base, unavailable: true };
+    /* OpenRouter has no default speech model: one must be picked */
+    if (p.preset === "openrouter" && !vs.model) return { ...base, unavailable: true };
     return { ...base, voiceName: vs.voice || "alloy", endpoint: `${String(p.base || "https://api.openai.com/v1").replace(/\/+$/, "")}/audio/speech`, apiKey: p.key, model: vs.model || "gpt-4o-mini-tts" };
   }
   if (source === "custom" && vs.endpoint) return { ...base, endpoint: vs.endpoint, apiKey: vs.apiKey || "", model: vs.model || "tts-1" };

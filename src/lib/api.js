@@ -1279,9 +1279,9 @@ function readPricing(pr) {
   return { prompt: i, completion: o };
 }
 
-export async function fetchOpenAIModels(base, key) {
+export async function fetchOpenAIModels(base, key, query = "") {
   const headers = key ? { Authorization: `Bearer ${key}` } : {};
-  const res = await send(`${base.replace(/\/+$/, "")}/models`, { headers });
+  const res = await send(`${base.replace(/\/+$/, "")}/models${query}`, { headers });
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const e = new Error(res.status === 401 || res.status === 403 ? "The key was rejected." : unwrapError(data)?.error?.message || `The model list answered with error ${res.status}.`);
@@ -1301,6 +1301,8 @@ export async function fetchOpenAIModels(base, key) {
         modality: m.architecture?.output_modalities || null,
         input: m.architecture?.input_modalities || null,
         pricing,
+        /* OpenRouter dates the models it is withdrawing */
+        expires: m.expiration_date || null,
         free: id.endsWith(":free") || (!!pricing && pricing.prompt === 0 && pricing.completion === 0),
       };
     });
@@ -1327,14 +1329,33 @@ export function textModels(list) {
 /* The live OpenRouter catalogue, fetched once per app session and reused,
    so reopening the picker is instant. Ten minutes is plenty for prices that
    change weekly. It needs no key. */
-export let CATALOGUE = null;
+export const CATALOGUE = new Map();
 
-export function loadCatalogue() {
-  if (CATALOGUE && Date.now() - CATALOGUE.at < 10 * 60 * 1000) return CATALOGUE.promise;
-  const promise = fetchOpenAIModels("https://openrouter.ai/api/v1").then(textModels);
-  CATALOGUE = { at: Date.now(), promise };
-  promise.catch(() => { CATALOGUE = null; });
+/* One catalogue per kind of model: "text" (what a chat can use), "image" or
+   "speech" (exactly what OpenRouter lists for that output). `fresh` asks
+   again now. */
+export function loadCatalogue(kind = "text", { fresh = false } = {}) {
+  const hit = CATALOGUE.get(kind);
+  if (!fresh && hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.promise;
+  const base = "https://openrouter.ai/api/v1";
+  const promise = kind === "text" ? fetchOpenAIModels(base).then(textModels) : fetchOpenAIModels(base, "", `?output_modalities=${encodeURIComponent(kind)}`);
+  const entry = { at: Date.now(), promise };
+  CATALOGUE.set(kind, entry);
+  promise.catch(() => { if (CATALOGUE.get(kind) === entry) CATALOGUE.delete(kind); });
   return promise;
+}
+
+/* The ids this OpenRouter key may use once its account's provider
+   preferences, privacy settings and guardrails apply: a Set, or null when it
+   cannot be told (no key, a failed call). */
+export async function fetchAllowedModelIds(key) {
+  if (!key) return null;
+  try {
+    const res = await send("https://openrouter.ai/api/v1/models/user", { headers: { Authorization: `Bearer ${key}` } });
+    if (!res.ok) return null;
+    const rows = (await res.json().catch(() => null))?.data;
+    return Array.isArray(rows) && rows.length ? new Set(rows.map((m) => m?.id).filter(Boolean)) : null;
+  } catch { return null; }
 }
 
 async function fetchAnthropicModels(base, key, custom) {
@@ -1374,12 +1395,12 @@ const MODEL_LISTS = new Map();
 /* One provider's chat models, for the picker and for "Test connection".
    Custom providers add the ids typed in by hand, first, for servers whose
    own list is missing or incomplete. */
-export function fetchProviderModels(provider, { fresh = false } = {}) {
+export function fetchProviderModels(provider, { fresh = false, kind = "text" } = {}) {
   if (provider.preset === "nova-bridge" && provider.pairedBase && provider.pairedBase !== provider.base) return Promise.reject(new Error("Request device access again for the new Bridge address."));
   const pre = presetOf(provider.preset);
   const base = String(provider.base || pre.base || "").trim().replace(/\/+$/, "");
   const key = (provider.key || "").trim();
-  const cacheKey = `${provider.id}|${base}|${key}|${provider.protocol}`;
+  const cacheKey = `${provider.id}|${base}|${key}|${provider.protocol}|${kind}`;
   const hit = MODEL_LISTS.get(cacheKey);
   if (!fresh && hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.promise;
 
@@ -1387,8 +1408,16 @@ export function fetchProviderModels(provider, { fresh = false } = {}) {
   const load = async () => {
     let list;
     try {
-      if (provider.preset === "openrouter") list = await loadCatalogue();
-      else if (provider.preset === "google") list = (await fetchGoogleModels(key)).map((m) => ({ id: m.id, name: m.name, ctx: m.ctx, pricing: null, free: false }));
+      if (provider.preset === "openrouter") {
+        const [all, allowed] = await Promise.all([loadCatalogue(kind, { fresh }), kind === "text" ? fetchAllowedModelIds(key) : null]);
+        /* a model the key's account settings rule out is listed, but marked */
+        list = allowed ? all.map((m) => (allowed.has(m.id) ? m : { ...m, blocked: true })) : all;
+      } else if (kind !== "text") {
+        /* pictures and speech: the OpenAI-style list, narrowed by id; a
+           server without such a list leaves the ids typed in by hand */
+        const pick = kind === "image" ? /image|dall-e|flux|diffusion|sdxl|imagen/i : /tts|speech|voice|audio/i;
+        list = provider.protocol === "anthropic" || provider.preset === "google" || provider.preset === "nova-bridge" ? [] : (await fetchOpenAIModels(base, key)).filter((m) => pick.test(m.id));
+      } else if (provider.preset === "google") list = (await fetchGoogleModels(key)).map((m) => ({ id: m.id, name: m.name, ctx: m.ctx, pricing: null, free: false }));
       else if (provider.protocol === "anthropic") list = await fetchAnthropicModels(base, key, provider.preset === "custom");
       else list = textModels(await fetchOpenAIModels(base, key));
     } catch (e) {
@@ -1398,10 +1427,10 @@ export function fetchProviderModels(provider, { fresh = false } = {}) {
       throw new Error(unreachable({ src: provider.preset === "custom" && isLocalProvider(provider) ? "local" : provider.preset, name }));
     }
     const typed = (provider.models || []).filter((id) => !list.some((m) => m.id === id));
-    return [...typed.map((id) => ({ id, name: id, ctx: null, pricing: null, free: false })), ...list];
+    return Object.assign([...typed.map((id) => ({ id, name: id, ctx: null, pricing: null, free: false })), ...list], { syncedAt: Date.now() });
   };
   const promise = load();
-  promise.then((l) => { if (l.length) markModelsSeen(); }, () => {});
+  promise.then((l) => { if (l.length && kind === "text") markModelsSeen(); }, () => {});
   MODEL_LISTS.set(cacheKey, { at: Date.now(), promise });
   promise.catch(() => MODEL_LISTS.delete(cacheKey));
   return promise;

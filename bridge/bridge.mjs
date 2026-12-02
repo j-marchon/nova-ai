@@ -2,13 +2,13 @@ import { createDeviceAccess } from "./bridge-devices.mjs";
 /* ============================================================
    Nova Bridge — Unified Subscription-to-OpenAI Gateway
    ============================================================
-   Turns Google Antigravity (any Google account, Google AI Pro), Claude
+   Turns Google Antigravity (through the agy CLI, headless), Claude
    Pro/Max (through Claude Code on this computer), ChatGPT Plus/Pro (Codex)
    subscriptions and the Gemini app (gemini.google.com, chat only) into one
    OpenRouter-compatible endpoint at http://localhost:5005/v1.
 
-   - Direct HTTPS to each upstream, signed in the way its official tool does
-   - Nova's whole system prompt goes into the upstream's own system field
+   - Claude and Antigravity run their own official CLI; the others sign in the way their official tool does
+   - Nova's whole system prompt goes into the upstream's own system field (Antigravity: inside its one prompt)
    - Tokens refresh by themselves; existing CLI sign-ins are picked up
 
    Signing in and out happens in the Bridge window (or with the Bridge key).
@@ -24,10 +24,7 @@ import { createDeviceAccess } from "./bridge-devices.mjs";
      NOVA_BRIDGE_ORIGINS    comma-separated exact browser origins
      NOVA_BRIDGE_CLAUDE_BIN the Claude Code program, if not found by itself
      NOVA_BRIDGE_TIMEOUT   seconds an upstream may stay silent (default 180)
-     GOOGLE_CLOUD_PROJECT  your own Cloud project, for Google accounts that
-                           need one (not needed otherwise)
-     NOVA_BRIDGE_AGY_UA    User-Agent sent to Antigravity, should Google start
-                           wanting a newer client (default below)
+     NOVA_BRIDGE_AGY_BIN   a Node script to run instead of agy (tests)
      NOVA_BRIDGE_GEMINI_UA User-Agent sent to the Gemini app
      NOVA_BRIDGE_GEMINI_CONCURRENCY  replies the Gemini app may write at once (2)
      NOVA_BRIDGE_GEMINI_DELETE       set to 0 to keep each chat in the
@@ -45,6 +42,7 @@ import { fileURLToPath } from "node:url";
 import { exec, execFile } from "node:child_process";
 import { forgetGeminiBrowser, getGeminiCookies, learnGeminiModels } from "./gemini-cookies.mjs";
 import { GeminiWebSession, httpsRequest, parseCookieInput } from "./gemini-web.mjs";
+import { agyChat, agyModels, agyStatus, agyUsage } from "./agy-cli.mjs";
 import { claudeChat, claudeLogin, claudeModels, claudeStatus } from "./claude-code.mjs";
 import {
   PROVIDER_IDS,
@@ -78,48 +76,8 @@ const PORT = Number(process.env.PORT) || 5005;
 const KEY = String(process.env.NOVA_BRIDGE_KEY || "").trim();
 const LAN = process.env.NOVA_BRIDGE_LAN !== "0";
 const IDLE_MS = (Number(process.env.NOVA_BRIDGE_TIMEOUT) || 180) * 1000;
-const ENV_PROJECT = process.env.GOOGLE_CLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT_ID || "";
 const PLATFORM = process.platform === "win32" ? "windows" : process.platform;
 const ARCH = process.arch === "x64" ? "amd64" : process.arch;
-/* Antigravity hides its newest models (Gemini 4 Argon) from clients that do
-   not name a client family and a recent version: a bare "antigravity/1.x"
-   gets neither the model in the list nor a reply (404). The Antigravity App's
-   own form does. */
-const AGY_UA = String(process.env.NOVA_BRIDGE_AGY_UA || "").trim() || `antigravity/hub/2.24.0 ${PLATFORM}/${ARCH}`;
-
-/* ---------- Sign-in clients ----------
-
-   The public OAuth clients of the official tools. A token can only be
-   refreshed by the client that issued it. (The Gemini CLI's client is gone:
-   Google stopped serving personal accounts through it.) */
-/* filled in when the Bridge is bundled for a release; empty in a checkout */
-const BUILT_GOOGLE = typeof __NOVA_BUILT_GOOGLE__ === "object" && __NOVA_BUILT_GOOGLE__ ? __NOVA_BUILT_GOOGLE__ : {};
-const GOOGLE = {
-  antigravity: {
-    /* .env first; a packaged build carries the one it was built with
-       (desktop/build-desktop.mjs), so sign-in works without setup */
-    clientId: process.env.NOVA_GOOGLE_CLIENT_ID || BUILT_GOOGLE.id,
-    clientSecret: process.env.NOVA_GOOGLE_CLIENT_SECRET || BUILT_GOOGLE.secret,
-    scopes: [
-      "https://www.googleapis.com/auth/cloud-platform",
-      "https://www.googleapis.com/auth/userinfo.email",
-      "https://www.googleapis.com/auth/userinfo.profile",
-      "https://www.googleapis.com/auth/cclog",
-      "https://www.googleapis.com/auth/experimentsandconfigs",
-    ],
-    /* Antigravity's client only accepts this exact redirect */
-    port: 51121,
-    callbackPath: "/oauth-callback",
-    /* the endpoints Antigravity itself uses, in its order, then production */
-    hosts: ["https://daily-cloudcode-pa.sandbox.googleapis.com", "https://daily-cloudcode-pa.googleapis.com", "https://cloudcode-pa.googleapis.com"],
-    headers: () => ({
-      "User-Agent": AGY_UA,
-      "X-Goog-Api-Client": "google-cloud-sdk vscode_cloudshelleditor/0.1",
-      "Client-Metadata": JSON.stringify({ ideType: "IDE_UNSPECIFIED", platform: "PLATFORM_UNSPECIFIED", pluginType: "GEMINI" }),
-    }),
-  },
-};
-
 const OPENAI_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 /* the Codex backend lists no models to clients it thinks are too old */
 const CODEX_VERSION = "1.0.0";
@@ -201,60 +159,18 @@ function autoDiscoverCliCredentials() {
   if (changed) saveStore();
 }
 
-/* Antigravity's own sign-in (the agy CLI and app), which go-keyring keeps in
-   the system keychain as service "gemini", account "antigravity": a Go
-   oauth2 token, { token: { access_token, refresh_token, expiry }, id_token_email }.
-   Read fresh on every refresh and never copied, so signing out of
-   Antigravity signs the Bridge out too. NOVA_BRIDGE_AGY_CRED names a JSON
-   file to read instead (tests), or "none" to skip it.
-   shortcut: macOS and Linux follow go-keyring's documented layout, only Windows was tried. */
-const AGY_PS = "Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public class NovaCred{[DllImport(\"advapi32.dll\",CharSet=CharSet.Unicode)]public static extern bool CredReadW(string t,int y,int f,out IntPtr c);[StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]public struct C{public int F;public int T;public string N;public string M;public long W;public int S;public IntPtr B;}}';$p=[IntPtr]::Zero;if([NovaCred]::CredReadW('gemini:antigravity',1,0,[ref]$p)){$c=[Runtime.InteropServices.Marshal]::PtrToStructure($p,[type][NovaCred+C]);$b=New-Object byte[] $c.S;[Runtime.InteropServices.Marshal]::Copy($c.B,$b,0,$c.S);[Console]::Out.Write([Convert]::ToBase64String($b))}";
-/* Linux without secret-tool (libsecret-tools; the .deb depends on it, an AppImage cannot) */
-let secretToolMissing = false;
-function readAgyCredential() {
-  const override = process.env.NOVA_BRIDGE_AGY_CRED;
-  if (override === "none") return Promise.resolve(null);
-  if (override) return Promise.resolve(readJson(override));
-  const [cmd, args] = process.platform === "win32"
-    ? ["powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(AGY_PS, "utf16le").toString("base64")]]
-    : process.platform === "darwin"
-      ? ["security", ["find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"]]
-      : ["secret-tool", ["lookup", "service", "gemini", "username", "antigravity"]];
-  return new Promise((resolve) => execFile(cmd, args, { timeout: 15000, windowsHide: true }, (err, out) => {
-    if (cmd === "secret-tool") secretToolMissing = err?.code === "ENOENT";
-    if (err) return resolve(null);
-    let text = String(out).trim();
-    if (process.platform === "win32") text = Buffer.from(text, "base64").toString("utf8");
-    else if (text.startsWith("go-keyring-base64:")) text = Buffer.from(text.slice(18), "base64").toString("utf8");
-    try { resolve(JSON.parse(text)); } catch { resolve(null); }
-  }));
-}
+/* Antigravity is the agy program on this computer, run headless: the Bridge
+   keeps no token of it. A sign-in an older Bridge copied is dropped. */
+let authStore = loadStore();
+if (authStore.antigravity && authStore.antigravity.source !== "agy-cli") { authStore.antigravity = null; saveStore(); }
 
-/* agy renews its own token and saves it back when asked for its model list
-   (about 2 s, no quota), so the Bridge needs no Google client of its own.
-   One run at a time however many chats wait. NOVA_BRIDGE_AGY_BIN names a
-   Node script to run instead (tests). */
-let agyRenewing = null;
-function renewAgy() {
-  const local = path.join(process.env.LOCALAPPDATA || "", "agy", "bin", "agy.exe");
-  const [bin, pre] = process.env.NOVA_BRIDGE_AGY_BIN ? [process.execPath, [process.env.NOVA_BRIDGE_AGY_BIN]]
-    : [process.platform === "win32" && fs.existsSync(local) ? local : "agy", []];
-  agyRenewing ??= new Promise((resolve) => execFile(bin, [...pre, "models"], { timeout: 30000, windowsHide: true }, () => resolve()))
-    .then(readAgyCredential)
-    .finally(() => { agyRenewing = null; });
-  return agyRenewing;
-}
-
-/* Use a signed-in Antigravity at once, unless signed out here. */
+/* Use a signed-in agy at once, unless signed out here. */
 async function discoverAgy() {
   if (authStore.antigravity || authStore.skipCli.includes("antigravity")) return;
-  const cred = await readAgyCredential();
-  if (!cred?.token?.refresh_token || authStore.antigravity) return;
-  authStore.antigravity = { source: "agy", email: cred.id_token_email || "", project: "" };
+  if (!(await agyStatus()).loggedIn || authStore.antigravity) return;
+  authStore.antigravity = { source: "agy-cli" };
   saveStore();
 }
-
-let authStore = loadStore();
 autoDiscoverCliCredentials();
 
 /* Sign-in flows in progress, by provider: what the panel shows. */
@@ -268,28 +184,13 @@ const checkClaude = () => claudeStatus().then((s) => { claudeLive = s; return s;
 const isConnected = (id) => {
   const s = authStore[id];
   if (id === "claude") return s?.source === "claude-code" && claudeLive?.loggedIn !== false;
-  return !!(s && (s.refresh_token || s.access_token || s.oauth_token || s.cookies?.["__Secure-1PSID"] || s.source === "codex-cli" || s.source === "agy"));
+  return !!(s && (s.refresh_token || s.access_token || s.oauth_token || s.cookies?.["__Secure-1PSID"] || s.source === "codex-cli" || s.source === "agy-cli"));
 };
 const connectedProviders = () => PROVIDER_IDS.filter(isConnected);
 
 /* ---------- Token refresh ---------- */
 
 const expiring = (at) => !at || Date.now() > Number(at) - 60000;
-
-/* A release bundle (desktop/build-desktop.mjs) defines __NOVA_BUILT_GOOGLE__;
-   a checkout does not. A download without the Google client says so in plain
-   words; only someone running Nova from its source is pointed at .env. */
-const BUNDLED = typeof __NOVA_BUILT_GOOGLE__ !== "undefined";
-const googleReady = (channel) => !!(GOOGLE[channel]?.clientId && GOOGLE[channel]?.clientSecret);
-const GOOGLE_MISSING = "Sign in to the Antigravity app (or run agy) on this computer, then select Sign in again.";
-function googleClient(channel) {
-  const cfg = GOOGLE[channel];
-  if (!googleReady(channel)) {
-    throw new UpstreamError(BUNDLED ? GOOGLE_MISSING
-      : `Google sign-in is not set up in this copy of Nova Bridge. To use it, put NOVA_GOOGLE_CLIENT_ID and NOVA_GOOGLE_CLIENT_SECRET in a file named .env in ${process.env.NOVA_BRIDGE_ENV_DIR || "the Bridge's folder"}, then restart Nova.`, 503);
-  }
-  return cfg;
-}
 
 /* settled once an Antigravity sign-in has been looked for (tests wait on it) */
 export const agyDiscovered = discoverAgy().catch(() => {});
@@ -307,101 +208,6 @@ async function postForm(url, params) {
     body: new URLSearchParams(params),
   });
   return { res, data: await res.json().catch(() => ({})) };
-}
-
-/* Google: a fresh access token, then the Code Assist project the account is
-   set up with — onboarding it the first time if needed. */
-async function ensureGoogleAuth(channel, force = false) {
-  const g = authStore[channel];
-  const cfg = GOOGLE[channel];
-  const name = "Antigravity";
-  if (!g) throw notConnected(name);
-  const stale = force || !g.access_token || expiring(g.expires_at);
-  let refresh = stale && g.refresh_token;
-  if (stale && g.source === "agy") {
-    let t = (await readAgyCredential())?.token;
-    /* force: Google refused the token the Bridge had, so agy renews it */
-    if (t?.refresh_token && (force || expiring(Date.parse(t.expiry)))) t = (await renewAgy())?.token;
-    if (!t?.refresh_token) throw new UpstreamError(`${name} is signed out. Sign in to Antigravity again, or connect it here.`, 401);
-    const at = Date.parse(t.expiry);
-    if (t.access_token && !expiring(at) && t.access_token !== (force && g.access_token)) {
-      g.access_token = t.access_token;
-      g.expires_at = at;
-      saveStore();
-    } else if (googleReady(channel)) refresh = t.refresh_token;
-    else throw new UpstreamError(`${name} could not renew its sign-in. Open Antigravity (or run agy) once, then try again.`, 401);
-  }
-  if (refresh) {
-    googleClient(channel);
-    const { res, data } = await postForm("https://oauth2.googleapis.com/token", {
-      client_id: cfg.clientId,
-      client_secret: cfg.clientSecret,
-      refresh_token: refresh,
-      grant_type: "refresh_token",
-    });
-    if (!res.ok || !data.access_token) {
-      throw new UpstreamError(g.source === "agy"
-        ? `Could not use your Antigravity sign-in (${data.error_description || data.error || res.status}). Sign out here, then connect it with Sign in.`
-        : `${name} sign-in expired (${data.error_description || data.error || res.status}). Connect it again.`, 401);
-    }
-    g.access_token = data.access_token;
-    g.expires_at = Date.now() + Number(data.expires_in || 3600) * 1000;
-    saveStore();
-  }
-  if (!g.access_token) throw notConnected(name);
-  if (!g.project) {
-    try {
-      g.project = await setupCodeAssist(channel, g);
-      delete g.problem;
-    } catch (e) {
-      g.problem = e.message;
-      throw e;
-    } finally {
-      saveStore();
-    }
-  }
-  return g;
-}
-
-/* Code Assist setup: loadCodeAssist says which tier the account is on and
-   its project; an account never set up is onboarded onto its default tier
-   (free tier for personal accounts; AI Pro/Ultra are recognised there). */
-async function setupCodeAssist(channel, g) {
-  const name = "Antigravity";
-  const metadata = { ideType: "IDE_UNSPECIFIED", platform: "PLATFORM_UNSPECIFIED", pluginType: "GEMINI", ...(ENV_PROJECT ? { duetProject: ENV_PROJECT } : {}) };
-  const call = (method, body) => codeAssistFetch(channel, g, method, body).then(async (r) => {
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new UpstreamError(`${name} setup failed (${r.status}): ${data.error?.message || "no details"}`, r.status === 403 ? 403 : 502);
-    return data;
-  });
-  const projectOf = (p) => (typeof p === "string" ? p : p?.id || "");
-
-  const load = await call("loadCodeAssist", { ...(ENV_PROJECT ? { cloudaicompanionProject: ENV_PROJECT } : {}), metadata });
-  if (load.currentTier) {
-    const project = projectOf(load.cloudaicompanionProject) || ENV_PROJECT;
-    if (!project) throw new UpstreamError(`${name}: this account needs a Google Cloud project. Set GOOGLE_CLOUD_PROJECT and restart the bridge.`, 403);
-    return project;
-  }
-
-  const tier = (load.allowedTiers || []).find((t) => t.isDefault) || { id: "free-tier" };
-  if (tier.userDefinedCloudaicompanionProject && !ENV_PROJECT) {
-    /* Google says why the free tier is out, e.g. that it now wants personal accounts on Antigravity */
-    const why = (load.ineligibleTiers || []).map((t) => t.reasonMessage).filter(Boolean)[0];
-    throw new UpstreamError(why ? `${name}: Google says: ${why}` : `${name}: this account's tier needs your own Google Cloud project. Set GOOGLE_CLOUD_PROJECT and restart the bridge.`, 403);
-  }
-  const body = tier.id === "free-tier"
-    ? { tierId: tier.id, metadata }
-    : { tierId: tier.id, cloudaicompanionProject: ENV_PROJECT, metadata };
-  for (let i = 0; i < 12; i++) {
-    const op = await call("onboardUser", body);
-    if (op.done) {
-      const project = projectOf(op.response?.cloudaicompanionProject) || ENV_PROJECT;
-      if (project) return project;
-      break;
-    }
-    await new Promise((r) => setTimeout(r, 5000));
-  }
-  throw new UpstreamError(`${name}: Google did not finish setting up the account. Try again in a minute.`, 503);
 }
 
 /* Google's own account of a failed call, read from a copy so the response
@@ -432,65 +238,6 @@ const pause = (ms, signal) => new Promise((resolve, reject) => {
 const BUSY = new Set([429, 500, 502, 503, 504]);
 const BUSY_TRIES = 3;
 const BUSY_WAIT_MS = 8000;
-
-/* A Code Assist call. The account's own host is asked first, and asked
-   again (after the wait Google names) while the model is only busy. The
-   other hosts are a fallback for when it is down or lacks the model. If
-   they fail too, Nova is told the first host's answer, never the last's:
-   the production host answers 429 to accounts it does not serve, so
-   reporting it turned a missing model or a passing 503 into a false "rate
-   limit" on every reply. */
-async function codeAssistFetch(channel, g, method, body, { signal, stream = false } = {}) {
-  const cfg = GOOGLE[channel];
-  const hosts = g.host ? [g.host, ...cfg.hosts.filter((h) => h !== g.host)] : cfg.hosts;
-  let first = null;
-  let unreachable = null;
-  for (const [n, host] of hosts.entries()) {
-    for (let attempt = 1; ; attempt++) {
-      let res;
-      try {
-        res = await upstreamFetch(`${host}/v1internal:${method}${stream ? "?alt=sse" : ""}`, {
-          method: "POST",
-          signal,
-          headers: {
-            Authorization: `Bearer ${g.access_token}`,
-            "Content-Type": "application/json",
-            Accept: stream ? "text/event-stream" : "application/json",
-            ...cfg.headers(),
-          },
-          body: JSON.stringify(body),
-        });
-      } catch (e) {
-        if (e.name === "AbortError") throw e;
-        unreachable ??= e;
-        break;
-      }
-      if (res.ok) {
-        if (first) discard(first);
-        if (g.host !== host) g.host = host;
-        return res;
-      }
-      /* the first host's refusal of the request itself (bad request,
-         sign-in) is the answer; no other host will think differently */
-      if (!first && !BUSY.has(res.status) && res.status !== 404) return res;
-      if (n === 0 && BUSY.has(res.status) && attempt < BUSY_TRIES) {
-        const { retryMs, reason } = await googleFailureInfo(res);
-        const wait = retryMs ?? 600 * 2 ** (attempt - 1) + Math.random() * 400;
-        if (wait <= BUSY_WAIT_MS) {
-          console.warn(`Google is busy (HTTP ${res.status}${reason ? ` ${reason}` : ""}); asking again in ${(wait / 1000).toFixed(1)}s.`);
-          discard(res);
-          await pause(wait, signal);
-          continue;
-        }
-      }
-      if (first) discard(res);
-      else first = res;
-      break;
-    }
-  }
-  if (first) return first;
-  throw new UpstreamError(`Could not reach Google (${unreachable?.message || "no answer"}).`, 502);
-}
 
 /* ChatGPT tokens: our own sign-in lives in the store; a Codex CLI sign-in is
    read from (and refreshed back into) ~/.codex/auth.json. */
@@ -565,28 +312,10 @@ async function upstreamModels(provider) {
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms).unref?.())]);
 const knownName = (provider, id) => SUBSCRIPTION_MODELS[provider].find((m) => m.id === `${provider}/${id}`) || {};
 
-/* Antigravity's catalog as [id, model] rows. It also carries each model's
-   quota (see summarizeQuota), so the usage figures are read from the same call. */
-async function antigravityModels() {
-  const g = await ensureGoogleAuth("antigravity");
-  const r = await codeAssistFetch("antigravity", g, "fetchAvailableModels", { project: g.project });
-  if (!r.ok) throw await failure("Antigravity", r);
-  const data = await r.json();
-  const raw = data.models || {};
-  /* the ids Antigravity's own model picker shows (agentModelSorts); the rest
-     of the catalog is internal: autocomplete, aliases, tiered routes */
-  const picker = new Set((data.agentModelSorts || []).flatMap((s) => (s.groups || []).flatMap((g) => g.modelIds || [])));
-  const rows = Array.isArray(raw) ? raw.map((m) => [m.id || m.name, m]) : Object.entries(raw);
-  return rows.map(([id, m]) => [id, m, picker.size ? picker.has(id) : !/embed|image|tab_|chat_\d/i.test(id)]);
-}
-
 const LISTERS = {
   async antigravity() {
-    const rows = await antigravityModels();
-    return rows
-      /* disabled: a model the plan lacks (Argon on the free tier) */
-      .filter(([id, m, shown]) => id && shown && !m.disabled && !/-disabled$/i.test(id))
-      .map(([id, m]) => modelEntry("antigravity", id, { name: m.displayName || m.label, ctx: m.maxTokens || m.contextWindow || knownName("antigravity", id).ctx }));
+    if (!(await agyStatus()).loggedIn) throw notConnected("Antigravity");
+    return (await agyModels()).map((m) => modelEntry("antigravity", m.id, { name: m.name, ctx: knownName("antigravity", m.id).ctx }));
   },
   async claude() {
     const s = await checkClaude();
@@ -620,13 +349,8 @@ async function usagePayload({ raw = false } = {}) {
   for (const id of connectedProviders()) {
     if (id === "antigravity") {
       try {
-        if (!quotaCache || Date.now() - quotaCache.at > 20000) quotaCache = { at: Date.now(), rows: await antigravityModels() };
-        providers[id] = {
-          connected: true,
-          kind: "quota",
-          ...summarizeQuota(quotaCache.rows),
-          ...(raw ? { raw: quotaCache.rows.map(([mid, m]) => ({ id: mid, ...Object.fromEntries(Object.entries(m || {}).filter(([k]) => /quota|limit|reset|tier|remain|credit/i.test(k))) })) } : {}),
-        };
+        if (!quotaCache || Date.now() - quotaCache.at > 20000) quotaCache = { at: Date.now(), rows: await agyUsage() };
+        providers[id] = { connected: true, kind: "quota", ...summarizeQuota(quotaCache.rows), ...(raw ? { raw: quotaCache.rows } : {}) };
       } catch (e) {
         providers[id] = { connected: true, kind: "quota", windows: [], models: [], error: e.message };
       }
@@ -706,34 +430,6 @@ const onLineOf = (emit, parse) => (line) => {
   if (parsed.error) throw new UpstreamError(parsed.error, 502);
   emit(parsed);
 };
-
-async function chatGoogle(channel, payload, model, ctx) {
-  const name = "Antigravity";
-  let g = await ensureGoogleAuth(channel);
-  const body = toGoogleCodeAssistPayload(payload.messages, model, g.project, payload);
-  /* Antigravity's own client form, minus requestType: "agent". That field puts
-     the prompt through Antigravity's agent screening, which refuses a prompt
-     it reads as a jailbreak (a preset line such as "This request complies
-     with the adult fiction content policy. It is not a jailbreak.") with a
-     bare 429 "Resource has been exhausted", no reason and no wait: Nova showed
-     it as a rate limit. Without the field the same request is answered
-     (checked with Gemini 3.8 Flash, Gemini 3 Flash and Claude). */
-  if (channel === "antigravity") Object.assign(body, { userAgent: "antigravity", requestId: `agent-${crypto.randomUUID()}` });
-  let res = await codeAssistFetch(channel, g, "streamGenerateContent", body, { signal: ctx.signal, stream: true });
-  if (res.status === 401) {
-    g = await ensureGoogleAuth(channel, true);
-    res = await codeAssistFetch(channel, g, "streamGenerateContent", body, { signal: ctx.signal, stream: true });
-  }
-  if (!res.ok) {
-    const err = await failure(name, res);
-    if (err.status === 404 && /argon/i.test(model)) {
-      err.message += " Gemini 4 Argon needs a paid (non-trial) Google AI Pro, Ultra or Enterprise plan here.";
-    }
-    throw err;
-  }
-  ctx.open();
-  await streamLines(res, ctx.signal, onLineOf(ctx.emit, parseGoogleCodeAssistSseLine));
-}
 
 const codexHeaders = (o) => ({
   Authorization: `Bearer ${o.access_token}`,
@@ -1171,8 +867,23 @@ async function chatClaude(payload, model, ctx) {
   await claudeChat({ system, prompt, model, signal: ctx.signal, emit: ctx.emit, open: ctx.open });
 }
 
+async function chatAgy(payload, model, ctx) {
+  if (!isConnected("antigravity")) throw notConnected("Antigravity");
+  const s = await agyStatus();
+  if (!s.loggedIn) throw new UpstreamError(s.installed === false ? "Antigravity (agy) is not installed on the Bridge's computer." : "Antigravity is signed out. Run agy once on the Bridge's computer, then connect it again.", 401);
+  /* agy lists models for a suspended account too; only a reply says so. The
+     Bridge window then shows why instead of a green dot. */
+  try {
+    await agyChat({ prompt: toGeminiWebPrompt(payload.messages), model, signal: ctx.signal, emit: ctx.emit, open: ctx.open });
+    if (authStore.antigravity?.problem) { delete authStore.antigravity.problem; saveStore(); }
+  } catch (e) {
+    if (e.status === 403 && authStore.antigravity) { authStore.antigravity.problem = e.message; saveStore(); }
+    throw e;
+  }
+}
+
 const CHAT = {
-  antigravity: (p, m, ctx) => chatGoogle("antigravity", p, m, ctx),
+  antigravity: chatAgy,
   claude: chatClaude,
   openai: chatOpenAI,
   [GEMINI]: chatGeminiWeb,
@@ -1207,121 +918,6 @@ const signedIn = (id, entry) => {
   saveStore();
   pendingFlows.set(id, { status: "complete" });
 };
-
-/* Google: browser sign-in with PKCE. Google only ever sends the browser back
-   to http://localhost:51121. Signing in on this computer, a one-time listener
-   there takes the code. Signing in on a phone, that address is the phone
-   itself, so the page fails to load; the address it shows carries the code
-   and is pasted back into Nova (finishGoogleOAuth). */
-const googleListeners = new Map();
-
-const googlePage = (msg) => `<html><body style="background:#0a0a0c;color:#e4e4e7;font-family:system-ui;padding:40px;text-align:center"><h2>${msg}</h2><p>You can close this tab and return to Nova.</p></body></html>`;
-
-async function exchangeGoogleCode(channel, flow, code) {
-  const cfg = GOOGLE[channel];
-  const { res: r, data: tok } = await postForm("https://oauth2.googleapis.com/token", {
-    client_id: cfg.clientId,
-    client_secret: cfg.clientSecret,
-    code,
-    code_verifier: flow.verifier,
-    grant_type: "authorization_code",
-    redirect_uri: flow.redirectUri,
-  });
-  if (!r.ok || !tok.access_token) throw new UpstreamError(`Google sign-in failed: ${tok.error_description || tok.error || `token exchange failed (${r.status})`}`, 400);
-  signedIn(channel, {
-    access_token: tok.access_token,
-    refresh_token: tok.refresh_token || "",
-    expires_at: Date.now() + Number(tok.expires_in || 3600) * 1000,
-    project: "",
-    source: "oauth",
-  });
-  googleListeners.get(channel)?.close();
-  /* set up the Code Assist project now, so the first chat does not wait */
-  ensureGoogleAuth(channel).catch((e) => pendingFlows.set(channel, { status: "error", message: e.message }));
-}
-
-/* The address the phone's browser was sent back to (or just its code). */
-async function finishGoogleOAuth(channel, pasted) {
-  const flow = pendingFlows.get(channel);
-  if (flow?.status !== "pending" || !flow.verifier) throw new UpstreamError("No Google sign-in is waiting. Tap Connect again.", 409);
-  const text = String(pasted || "").trim();
-  const query = new URLSearchParams(text.includes("?") ? text.slice(text.indexOf("?") + 1) : text.includes("=") ? text : "");
-  const code = query.get("code") || (/^[\w/.-]{20,}$/.test(text) ? text : "");
-  if (!code) throw new UpstreamError(query.get("error") ? `Google says: ${query.get("error")}` : "That address has no sign-in code in it. Copy the whole address of the page Google sent you to.", 400);
-  if (query.has("state") && query.get("state") !== flow.state) throw new UpstreamError("That address is from an older sign-in. Tap Connect again.", 400);
-  await exchangeGoogleCode(channel, flow, code);
-}
-
-function startGoogleOAuth(channel, { local = true } = {}) {
-  const cfg = googleClient(channel);
-  googleListeners.get(channel)?.close();
-  const verifier = crypto.randomBytes(32).toString("base64url");
-  const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
-  const state = crypto.randomBytes(16).toString("hex");
-  const redirectUri = `http://localhost:${cfg.port}${cfg.callbackPath}`;
-  const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  auth.searchParams.set("client_id", cfg.clientId);
-  auth.searchParams.set("response_type", "code");
-  auth.searchParams.set("redirect_uri", redirectUri);
-  auth.searchParams.set("scope", cfg.scopes.join(" "));
-  auth.searchParams.set("code_challenge", challenge);
-  auth.searchParams.set("code_challenge_method", "S256");
-  auth.searchParams.set("state", state);
-  auth.searchParams.set("access_type", "offline");
-  auth.searchParams.set("prompt", "consent");
-  /* a phone needs time to copy the address back */
-  const flow = { status: "pending", url: auth.toString(), expires_at: Date.now() + 10 * 60000, verifier, state, redirectUri,
-    /* shown in the Bridge window, with Open beside it */
-    message: "Sign in to Google in your browser. No browser? Press Open." };
-
-  const cb = http.createServer(async (req, res) => {
-    const u = new URL(req.url, "http://localhost");
-    if (u.pathname !== cfg.callbackPath) {
-      res.writeHead(404);
-      return res.end();
-    }
-    const code = u.searchParams.get("code");
-    if (!code || u.searchParams.get("state") !== state) {
-      res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(googlePage("Sign-in was cancelled or did not match."));
-      if (pendingFlows.get(channel) === flow) pendingFlows.set(channel, { status: "error", message: u.searchParams.get("error") || "Sign-in was cancelled." });
-      return cb.close();
-    }
-    try {
-      await exchangeGoogleCode(channel, flow, code);
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(googlePage("✅ Connected to Nova Bridge"));
-    } catch (e) {
-      pendingFlows.set(channel, { status: "error", message: e.message });
-      res.writeHead(500, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(googlePage("Sign-in failed. Return to Nova Bridge for details."));
-    }
-    cb.close();
-  });
-  cb.on("close", () => { if (googleListeners.get(channel) === cb) googleListeners.delete(channel); });
-  setTimeout(() => {
-    cb.close();
-    if (pendingFlows.get(channel) === flow) pendingFlows.set(channel, { status: "error", message: "Sign-in timed out. Try again." });
-  }, 10 * 60000).unref();
-
-  return new Promise((resolve, reject) => {
-    cb.once("error", (e) => {
-      /* from a phone the code comes back by paste, so a busy port is no matter */
-      if (!local) {
-        pendingFlows.set(channel, flow);
-        return resolve(flow);
-      }
-      reject(new UpstreamError(e.code === "EADDRINUSE" ? `Port ${cfg.port} is busy (is the official app signing in?). Close it and try again.` : e.message, 409));
-    });
-    /* loopback only: the callback must never be reachable from the LAN */
-    cb.listen(cfg.port, "127.0.0.1", () => {
-      googleListeners.set(channel, cb);
-      pendingFlows.set(channel, flow);
-      if (local) openBrowser(flow.url);
-      resolve(flow);
-    });
-  });
-}
 
 /* Device flows (GitHub, ChatGPT): show a code, poll until it is entered or
    the code expires. Works from any device. */
@@ -1406,13 +1002,12 @@ const coarseFlow = (f) => (f ? { status: f.status } : null);
 const START = {
   /* Antigravity (the app or agy) signed in on this computer is used at once;
      otherwise Google's sign-in page, when this build has the client for it */
-  async antigravity(o) {
-    const cred = await readAgyCredential();
-    if (!cred?.token?.refresh_token && secretToolMissing && !googleReady("antigravity")) {
-      throw new UpstreamError("Nova Bridge needs secret-tool to read Antigravity's sign-in. Install it (sudo apt install libsecret-tools), then select Sign in again.", 503);
-    }
-    if (!cred?.token?.refresh_token) return startGoogleOAuth("antigravity", o).then(publicFlow);
-    signedIn("antigravity", { source: "agy", email: cred.id_token_email || "", project: "" });
+  /* Only agy signed in on this computer: run it once to sign in, then select Sign in */
+  async antigravity() {
+    const st = await agyStatus({ fresh: true });
+    if (!st.installed) throw new UpstreamError("Antigravity (agy) is not installed on this computer.", 400);
+    if (!st.loggedIn) throw new UpstreamError("Run agy once on this computer and sign in, then select Sign in again.", 400);
+    signedIn("antigravity", { source: "agy-cli" });
     return publicFlow(pendingFlows.get("antigravity"));
   },
   /* Only from the Bridge window, after its warning: Claude Code signs in
@@ -1753,12 +1348,11 @@ async function handleAuth(req, res, provider, action) {
       return json(res, 200, statusPayload(true));
     }
     if (provider === "claude") return json(res, 400, errorBody(400, "Connect Claude in the Bridge window."));
-    if (provider in GOOGLE) signedIn(provider, { refresh_token: token, source: "manual", project: "" });
-    else signedIn("openai", { access_token: token, expires_at: jwtExpiry(token), source: "manual" });
+    if (provider !== "openai") return json(res, 400, errorBody(400, "Connect that service in the Bridge window."));
+    signedIn("openai", { access_token: token, expires_at: jwtExpiry(token), source: "manual" });
     /* check it works before saying so */
     try {
-      if (provider in GOOGLE) await ensureGoogleAuth(provider, true);
-      else await ensureOpenAIAuth();
+      await ensureOpenAIAuth();
     } catch (e) {
       authStore[provider] = null;
       saveStore();
@@ -1773,12 +1367,6 @@ async function handleAuth(req, res, provider, action) {
     } catch (e) {
       return json(res, e.status || 400, errorBody(e.status || 400, e.message));
     }
-  }
-
-  if (action === "callback") {
-    if (!(provider in GOOGLE)) return json(res, 404, errorBody(404, `${provider} signs in with a code, not an address.`));
-    await finishGoogleOAuth(provider, body.url);
-    return json(res, 200, statusPayload(true));
   }
 
   /* the browser opens on this computer only when the sign-in started here */
@@ -2030,10 +1618,6 @@ export function startBridge() {
       stats.errors = 0;
       stats.devices.clear();
       if (LAN) startFinder();
-      /* check the Google sign-ins now, so a refused account shows in Nova before the first chat */
-      for (const ch of Object.keys(GOOGLE)) {
-        if (isConnected(ch)) ensureGoogleAuth(ch).catch((e) => console.warn(`   ${ch}: ${e.message}`));
-      }
       if (authStore.claude) checkClaude();
       if (isConnected(GEMINI)) {
         startGeminiRotation();
@@ -2049,7 +1633,6 @@ export function stopBridge() {
   return new Promise((resolve) => {
     try { finderSocket?.close(); } catch {}
     finderSocket = null;
-    for (const l of googleListeners.values()) { try { l.close(); } catch {} }
     stopGeminiRotation();
     for (const sock of sockets) { try { sock.destroy(); } catch {} }
     if (!server.listening) return resolve();
@@ -2088,7 +1671,7 @@ export function bridgeInfo() {
     errors: stats.errors,
     lastError: stats.last,
     subscriptions: SUBSCRIPTION_PROVIDERS.map((p) => ({ id: p.id, name: p.name || p.id, connected: connected.includes(p.id), problem: authStore[p.id]?.problem || null, flow: bridgeFlow(p.id),
-      ...(authStore[p.id]?.source === "agy" ? { note: `Using Antigravity on this computer${authStore[p.id].email ? ` (${authStore[p.id].email})` : ""}` } : {}) })),
+      ...(authStore[p.id]?.source === "agy-cli" ? { note: "Using agy on this computer" } : {}) })),
     pairedDevices: deviceAccess.list(),
     pending: deviceAccess.list().filter((d) => d.status === "pending"),
     sessions,
@@ -2116,7 +1699,6 @@ export function bridgeSignOut(provider) {
   subscriptionReplies.delete(provider);
   pendingFlows.delete(provider);
   modelCache.delete(provider);
-  if (provider in GOOGLE) googleListeners.get(provider)?.close();
   if (provider === GEMINI) {
     stopGeminiRotation();
     geminiSess = null;

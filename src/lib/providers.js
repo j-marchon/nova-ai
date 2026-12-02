@@ -272,6 +272,7 @@ export function newProvider(presetId, extra = {}, existing = []) {
     /* "default" | "price-asc" | "price-desc" */
     sort: "default",
     freeOnly: false,
+    availableOnly: false,
     ...extra,
   };
 }

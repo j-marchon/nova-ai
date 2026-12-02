@@ -50,7 +50,7 @@
 
     <section class="card ask" id="pending-card" hidden><h2>New device</h2><div id="pending"></div></section>
 
-    <section class="card"><h2>Subscriptions</h2><p class="note">Each one signs in the way that company's own app does. Using a subscription outside its official app can break its terms, and the account can be limited or banned. Use them at your own risk.</p><div id="subs"></div><p class="note" id="sub-status" role="status" hidden></p></section>
+    <section class="card"><h2>Subscriptions</h2><div id="subs"></div><p class="note" id="sub-status" role="status" hidden></p></section>
 
     <section class="card" id="wifi-card" hidden><h2>Phone not finding this computer?</h2>
       <div class="row"><div class="grow"><b class="addr" id="wifi-addr"></b><small>Nova on a phone finds this computer by itself on the same Wi-Fi. If it does not, open Settings → Nova Bridge there, tap Enter address and type this.</small></div>
@@ -67,12 +67,12 @@
   </main>
 </div>
 
-<dialog id="claude-dialog" class="warn" aria-labelledby="claude-title" aria-describedby="claude-text">
-  <h2 id="claude-title">Before connecting Claude</h2>
-  <p id="claude-text">Anthropic's terms only allow a Claude Pro or Max plan inside Claude Code and claude.ai. Using it through Nova Bridge breaks those terms, and Anthropic can limit or permanently ban your account. Connect only if you accept that risk.</p>
+<dialog id="risk-dialog" class="warn" aria-labelledby="risk-title" aria-describedby="risk-text">
+  <h2 id="risk-title"></h2>
+  <p id="risk-text"></p>
   <div class="actions">
-    <button class="btn" id="claude-cancel" autofocus>Cancel</button>
-    <button class="btn danger" id="claude-ok" disabled>Connect anyway</button>
+    <button class="btn" id="risk-cancel" autofocus>Cancel</button>
+    <button class="btn danger" id="risk-ok" disabled>Connect anyway</button>
   </div>
 </dialog>
 
