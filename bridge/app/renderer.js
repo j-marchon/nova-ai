@@ -132,7 +132,6 @@ async function signIn(id, button) {
    button held for three seconds. A service not listed signs in with none. */
 const RISKS = {
   claude: ["Claude", "Anthropic's terms only allow a Claude Pro or Max plan inside Claude Code and claude.ai. Using it through Nova Bridge breaks those terms, and Anthropic can limit or permanently ban your account. Connect only if you accept that risk."],
-  "gemini-web": ["the Gemini app", "Nova Bridge talks to gemini.google.com with your signed-in session, which is not an interface Google offers to other software. Google can limit your access to Gemini or your account. Connect only if you accept that risk."],
 };
 const claudeDialog = $("risk-dialog");
 let claudeTimer = 0, claudeButton = null;

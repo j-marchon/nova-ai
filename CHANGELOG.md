@@ -13,6 +13,7 @@
 ### Nova Bridge
 - **Gemini app sign-in renews itself** — the Bridge refreshes the sign-in from the browser (never while Sign in or Learn models has it open), asks again after a stock refusal and says what a reply is waiting on.
 - **A signed-out Gemini app** is reported as a lost sign-in, not as missing models.
+- **No warning before connecting the Gemini app** — it signs in straight away.
 
 ## [1.4.1] — 2026-12-03
 
