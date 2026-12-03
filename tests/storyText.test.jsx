@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
+import { tavernRegex } from "../src/lib/tavern.js";
 import { SILENT, StoryText } from "../src/pages/chat/StoryText.jsx";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -24,6 +25,11 @@ describe("voices apart", () => {
     expect(qa("[data-voice-name]").map((e) => e.textContent)).toEqual(["Tom", "Aiko"]);
     expect(host.textContent).not.toContain("**");
     expect(a.picOf).toHaveBeenCalledWith("Tom");
+  });
+  it("a preset that draws HTML still gets one block per voice", async () => {
+    const display = tavernRegex([{ scriptName: "Tint", findRegex: "/Here/g", replaceString: "<b>Here</b>", placement: [2], markdownOnly: true }], "display");
+    await draw({ content: "The set is quiet.\n\n**Tom:** \"Here.\"\n\n**Aiko:** \"Coming!\"" }, { actions: actions(), look: { display } });
+    expect(qa("[data-voice-name]").map((e) => e.textContent)).toEqual(["Tom", "Aiko"]);
   });
   it("a plain reply stays plain", async () => {
     await draw({ content: "Just one voice." }, { actions: actions() });

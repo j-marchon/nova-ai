@@ -179,6 +179,31 @@ describe("requests to other services", () => {
     const s = withProvider(newProvider("xai", { key: "xai-1", model: "grok" }));
     await expect(streamChat({ settings: s, messages: [{ role: "user", content: "x" }], onToken: () => {} })).rejects.toThrow(/xAI rejected the key/);
   });
+
+  it("shows Nova Bridge's own words, not a guess from the status", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { code: 401, message: "The Gemini app sign-in has expired. Sign in again." } }), { status: 401 })));
+    const s = withProvider(newProvider("nova-bridge", { model: "gemini-web/4-hydrogen-high" }));
+    await expect(streamChat({ settings: s, messages: [{ role: "user", content: "x" }], onToken: () => {} })).rejects.toThrow(/^The Gemini app sign-in has expired/);
+  });
+
+  it("asks Nova Bridge to put a chat reply first, and passes on what it waits on", async () => {
+    const sse = (o) => `data: ${JSON.stringify(o)}\n\n`;
+    const fetchMock = vi.fn(async () => new Response(
+      sse({ choices: [{ delta: {} }], nova_status: "Waiting for a free Gemini slot" }) + sse({ choices: [{ delta: { content: "Hi" } }] }) + "data: [DONE]\n\n",
+      { status: 200 },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    const s = withProvider(newProvider("nova-bridge", { model: "gemini-web/4-hydrogen-high" }));
+    const statuses = [];
+    let text = "";
+    await streamChat({ settings: s, messages: [{ role: "user", content: "x" }], onToken: (t) => { text += t; }, onStatus: (t) => statuses.push(t) });
+    expect(statuses).toEqual(["Waiting for a free Gemini slot"]);
+    expect(text).toBe("Hi");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).nova_priority).toBe("reply");
+    /* an error after the stream opened keeps its own status and words */
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(sse({ choices: [{ delta: {} }], nova_status: "Waiting for Gemini" }) + sse({ error: { code: 422, message: "The Gemini app refused this reply twice." } }), { status: 200 })));
+    await expect(streamChat({ settings: s, messages: [{ role: "user", content: "x" }], onToken: () => {} })).rejects.toMatchObject({ status: 422, message: "The Gemini app refused this reply twice." });
+  });
 });
 
 describe("model lists", () => {

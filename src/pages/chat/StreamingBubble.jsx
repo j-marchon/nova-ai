@@ -16,6 +16,8 @@ export function StreamingBubble({
 }) {
   const streamText = useStream(store, "text");
   const thinkText = useStream(store, thinkOpen ? "think" : null) || "";
+  /* what Nova Bridge says the request waits on ("Waiting for a free Gemini slot") */
+  const status = useStream(store, "status") || "";
   const nameStyle = { background: "transparent", color: "var(--nv-ink)" };
   const bubbleStyle = { background: look.aiBubbleBg, color: look.aiBubbleFg, border: `1px solid ${look.bubbleBorder}` };
 
@@ -69,10 +71,13 @@ export function StreamingBubble({
                 )}
               </span>
             ) : (
-              <span className="inline-flex gap-1 items-center py-1 nv-wait">
-                <span className="w-1.5 h-1.5 rounded-full bg-zinc-600" />
-                <span className="w-1.5 h-1.5 rounded-full bg-zinc-600" />
-                <span className="w-1.5 h-1.5 rounded-full bg-zinc-600" />
+              <span className="inline-flex gap-1.5 items-center py-1">
+                <span className="inline-flex gap-1 items-center nv-wait">
+                  <span className="w-1.5 h-1.5 rounded-full bg-zinc-600" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-zinc-600" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-zinc-600" />
+                </span>
+                {status && <span className="text-[11px] text-zinc-500 nv-fade" role="status">{status}</span>}
               </span>
             )
           )}

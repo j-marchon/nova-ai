@@ -49,6 +49,15 @@ describe("display regex", () => {
     expect(html).not.toMatch(/body|@import|fixed/);
   });
 
+  it("keeps a hover card's stylesheet whole when its selectors use *= (Shiro-Mixtape)", () => {
+    const html = displayHtml(
+      "<div class='p'><style>.tip{display:none}[style*='a'] .x,[style*='b'] .x{opacity:1}</style>\n\nShe <span class='t'>smiled<span class='tip'>hidden</span></span>.\n\n</div>",
+      rules, "assistant", 0,
+    );
+    expect(html).toContain("<style>.nv-pv .pv-tip{display:none}.nv-pv [style*='a'] .pv-x,.nv-pv [style*='b'] .pv-x{opacity:1}</style>She");
+    expect(html).not.toContain("<em");
+  });
+
   it("limits what a scoped stylesheet can reach", () => {
     expect(scopeCss("@media (max-width:600px){.a{top:0}}@keyframes k{from{opacity:0}to{opacity:1}}@font-face{src:url(x)}")).toBe("@media (max-width:600px){.nv-pv .pv-a{top:0}}@keyframes k{from{opacity:0}to{opacity:1}}");
     expect(scopeCss("html{color:red}:root{--x:1}.a,.b{color:blue}")).toBe(".nv-pv .pv-a,.nv-pv .pv-b{color:blue}");

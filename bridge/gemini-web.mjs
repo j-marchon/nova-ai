@@ -401,6 +401,11 @@ export class GeminiWebSession {
     if (res.status >= 400) throw new GeminiWebError(`The Gemini app did not list its models (${res.status}).`, 502);
     const models = parseGeminiModelList(res.body);
     if (!models) throw new GeminiWebError("Could not read the Gemini app's model list (the app changed).", 502);
+    /* the app offers no model at all only to a signed-out visitor: the cookies went stale (checked live, Dec 2026) */
+    if (!models.length) {
+      this.ready = false;
+      throw new GeminiWebError("The Gemini app sign-in has expired. Sign in again.", 401);
+    }
     return models;
   }
 

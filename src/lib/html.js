@@ -20,7 +20,7 @@ import DOMPurify from "dompurify";
 import { RP_SPAN, hideNotes, tidyRP } from "./text.js";
 import { applyRegex } from "./tavern.js";
 
-const BLOCK = "(?:div|details|summary|ul|ol|li|p|table|thead|tbody|tr|td|th|h[1-6]|hr|blockquote|section|internal_states)";
+const BLOCK = "(?:div|details|summary|ul|ol|li|p|table|thead|tbody|tr|td|th|h[1-6]|hr|blockquote|section|style|internal_states)";
 const GAP_AFTER = new RegExp(`(<\\/?${BLOCK}\\b[^>]*>)[ \\t]*\\n\\s*`, "gi");
 const GAP_BEFORE = new RegExp(`\\s*\\n[ \\t]*(<\\/?${BLOCK}\\b)`, "gi");
 
@@ -33,8 +33,9 @@ const asterisks = (t) =>
 /* Steps 1-3: the HTML source for one message, not yet sanitised. */
 export function displaySource(text, rules, role, depth) {
   const s = tidyRP(hideNotes(applyRegex(text, rules, role, depth)));
+  /* a <style> is passed whole: its selectors use * ([style*='…']), which read as *italics* */
   return s
-    .split(/(<[^>]*>)/)
+    .split(/(<style\b[\s\S]*?<\/style\s*>|<[^>]*>)/i)
     .map((part, i) => (i % 2 ? part : asterisks(part)))
     .join("")
     .replace(GAP_AFTER, "$1")

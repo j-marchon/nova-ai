@@ -62,6 +62,7 @@ import {
   toCodexResponsesPayload,
   toClaudeCodePrompt,
   servedModelMatches,
+  isGeminiRefusal,
   toGeminiWebPrompt,
   toGoogleCodeAssistPayload,
 } from "../src/lib/subBridge.js";
@@ -641,13 +642,75 @@ async function readyGemini(signal) {
   return g;
 }
 
-/* Keep Google's rotating cookie fresh while the Bridge runs. */
+/* Google's short-lived sign-in cookies can only be renewed by the browser
+   that holds the session: the copy kept here went signed-out within hours
+   while the browser stayed signed in (checked live, Dec 2026), and signed out
+   the app quietly answers as a guest (no thinking levels, stricter refusals).
+   A sign-in made through the browser is renewed from it, unseen, whenever the
+   app stops knowing the account: no window, no Sign in. One renewal at a
+   time, never while Sign in or Learn models has the browser open (it would
+   reuse and then close that window); after one fails, none for half an hour
+   or until the next sign-in. */
+const GEMINI_RENEW_PAUSE_MS = 30 * 60000;
+let geminiRenewal = null;
+let geminiRenewFailedAt = 0;
+let renewFromBrowser = null;
+
+/* test hook: () => Promise<{ cookies, authuser } | null> instead of the browser */
+export function bridgeSetGeminiRenewal(fn) {
+  renewFromBrowser = typeof fn === "function" ? fn : null;
+  geminiRenewFailedAt = 0;
+}
+
+function renewGemini() {
+  if (geminiRenewal) return geminiRenewal;
+  const can = authStore[GEMINI]?.source === "browser"
+    && pendingFlows.get(GEMINI)?.status !== "pending"
+    && !learning
+    && Date.now() - geminiRenewFailedAt > GEMINI_RENEW_PAUSE_MS
+    && (renewFromBrowser || (process.env.NOVA_BRIDGE_GEMINI_BROWSER !== "none" && fs.existsSync(GEMINI_PROFILE)));
+  if (!can) return Promise.resolve(false);
+  geminiRenewal = (async () => {
+    try {
+      const r = await (renewFromBrowser ? renewFromBrowser() : getGeminiCookies({ profileDir: GEMINI_PROFILE, refresh: true }));
+      if (!r?.cookies) throw new Error("the browser has no Google sign-in");
+      await geminiSignedIn(r.cookies, r.authuser || 0, "browser");
+      console.log(`   ${GEMINI}: renewed the sign-in from the browser.`);
+      return true;
+    } catch (e) {
+      geminiRenewFailedAt = Date.now();
+      console.warn(`   ${GEMINI}: could not renew the sign-in from the browser (${e.message}).`);
+      return false;
+    }
+  })().finally(() => { geminiRenewal = null; });
+  return geminiRenewal;
+}
+
+/* fn, and once more after a renewal when it failed for a lost sign-in */
+async function withGeminiSignIn(fn, status) {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e.status !== 401 || !authStore[GEMINI]) throw e;
+    status?.("Renewing the Google sign-in");
+    if (!(await renewGemini())) throw e;
+    return fn();
+  }
+}
+
+/* Keep Google's rotating cookie fresh while the Bridge runs, and find a lost
+   sign-in here rather than in the next chat: signed out, the app lists no
+   models (listModels throws a 401). */
 function startGeminiRotation() {
   if (geminiTimer) return;
   geminiTimer = setInterval(async () => {
     if (!isConnected(GEMINI)) return stopGeminiRotation();
     try {
-      await geminiSession().rotate();
+      await withGeminiSignIn(async () => {
+        const g = await readyGemini();
+        await g.rotate().catch((e) => { if (e.status === 401) throw e; });
+        geminiAppList = { at: Date.now(), models: await g.listModels() };
+      });
     } catch (e) {
       if (e.status === 401) geminiProblem(e.message);
     }
@@ -677,6 +740,7 @@ async function geminiSignedIn(cookies, authuser, source) {
   };
   geminiSess = sess;
   geminiAppList = null;
+  geminiRenewFailedAt = 0;
   modelCache.delete(GEMINI);
   startGeminiRotation();
 }
@@ -695,12 +759,13 @@ let learning = null;
 export function bridgeLearnModels() {
   if (!isConnected(GEMINI)) return Promise.reject(new UpstreamError("Connect the Gemini app first.", 401));
   if (learning) return learning;
-  learning = learnGeminiModels({
+  /* a background renewal has the same browser profile open: wait for it */
+  learning = Promise.resolve(geminiRenewal).then(() => learnGeminiModels({
     profileDir: GEMINI_PROFILE,
     /* the saved Google sign-in goes into that browser: Google refuses to sign in there */
     cookies: authStore[GEMINI]?.cookies,
     onModel: (m) => { try { bridgeGeminiModels(m); } catch (e) { console.warn(`   ${GEMINI}: could not keep ${m.slug}: ${e.message}`); } },
-  }).then((names) => {
+  })).then((names) => {
     if (!names.length && names.problem) {
       console.warn(`   ${GEMINI}: learn models: ${names.problem}`);
       throw new UpstreamError(names.problem, 422);
@@ -764,7 +829,9 @@ export function bridgeGeminiModels({ slug, name, header, remove } = {}) {
   return geminiModelList().map((m) => ({ id: m.id, name: m.name }));
 }
 
-function geminiSlot(signal) {
+/* first: a chat reply someone is waiting on goes ahead of background requests
+   (memory, scene notes, the phone) */
+function geminiSlot(signal, first = false) {
   return new Promise((resolve, reject) => {
     let done = false;
     const release = () => {
@@ -787,14 +854,24 @@ function geminiSlot(signal) {
       if (i >= 0) geminiQueue.splice(i, 1);
       reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
     };
-    geminiQueue.push(waiter);
+    if (first) geminiQueue.unshift(waiter); else geminiQueue.push(waiter);
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
+/* a reply's chat taken out of the account's Gemini history */
+function dropGeminiChat(g, final) {
+  if (!geminiDelete() || !final?.cid) return;
+  g.deleteChat(final.cid).then((ok) => {
+    if (!ok && !geminiDeleteWarned) { geminiDeleteWarned = true; console.warn(`${GEMINI}: could not remove a chat from the Gemini app's history; it stays there until deleted by hand.`); }
+  }).catch(() => {});
+}
+
 async function chatGeminiWeb(payload, slug, ctx) {
   const wanted = String(slug || "").toLowerCase();
-  if (wanted && wanted !== "default") await geminiAppModels(ctx.signal).catch(() => null);
+  const status = ctx.status;
+  /* only a lost sign-in throws here: it must not turn into "no such model" */
+  if (wanted && wanted !== "default") await withGeminiSignIn(() => geminiAppModels(ctx.signal), status);
   const known = geminiKnown();
   let model;
   if (!wanted || wanted === "default") {
@@ -806,55 +883,60 @@ async function chatGeminiWeb(payload, slug, ctx) {
     if (model.stale) throw new UpstreamError(`The Gemini app stopped accepting ${model.slug}. Re-learn models in the Bridge window, or use gemini-web/default.`, 404);
   }
   const prompt = toGeminiWebPrompt(payload.messages);
-  const release = await geminiSlot(ctx.signal);
+  const into = estimateTokens(prompt);
+  if (geminiActive >= GEMINI_MAX) status?.("Waiting for a free Gemini slot");
+  const release = await geminiSlot(ctx.signal, payload.nova_priority === "reply");
   try {
-    const g = await readyGemini(ctx.signal);
-    /* open() waits for the first words, so a refusal Google puts inside a 200
-       answer is still a proper HTTP error for Nova */
-    let opened = false;
-    let sentText = "";
     let sentThoughts = "";
-    const show = (p) => {
+    const showThoughts = (p) => {
       if (p.thoughts.length > sentThoughts.length && p.thoughts.startsWith(sentThoughts)) {
-        if (!opened) { opened = true; ctx.open(); }
         ctx.emit({ reasoning: p.thoughts.slice(sentThoughts.length) });
         sentThoughts = p.thoughts;
       }
-      if (p.text.length > sentText.length && p.text.startsWith(sentText)) {
-        if (!opened) { opened = true; ctx.open(); }
-        ctx.emit({ content: p.text.slice(sentText.length) });
-        sentText = p.text;
-      }
     };
-    let final;
-    try {
-      final = await g.stream({ prompt, header: model.header, signal: ctx.signal, onSnapshot: show });
-    } catch (e) {
-      if (e.code === 1037) noteGeminiLimit();
-      if ((e.code === 1050 || e.code === 1052) && model.header && !model.app) {
-        const s = authStore[GEMINI];
-        if (s) { s.stale = [...new Set([...(s.stale || []), model.slug])]; saveStore(); modelCache.delete(GEMINI); }
+    const ask = () => withGeminiSignIn(async () => {
+      const g = await readyGemini(ctx.signal);
+      try {
+        return { g, final: await g.stream({ prompt, header: model.header, signal: ctx.signal, onSnapshot: showThoughts }) };
+      } catch (e) {
+        if (e.code === 1037) noteGeminiLimit();
+        if ((e.code === 1050 || e.code === 1052) && model.header && !model.app) {
+          const s = authStore[GEMINI];
+          if (s) { s.stale = [...new Set([...(s.stale || []), model.slug])]; saveStore(); modelCache.delete(GEMINI); }
+        }
+        throw geminiFail(e);
       }
-      throw geminiFail(e);
+    }, status);
+    /* Google sends the whole reply in one burst at the end (checked live, Dec
+       2026), so the text is held until then: holding costs nothing, and a
+       stock refusal can be asked again before Nova sees it */
+    status?.("Waiting for Gemini");
+    let { g, final } = await ask();
+    if (isGeminiRefusal(final.text)) {
+      /* refusals are partly chance: the same harmless prompt was refused once and answered the next time */
+      noteGeminiUse(model.slug, into, estimateTokens(final.text));
+      dropGeminiChat(g, final);
+      status?.("Gemini refused, asking again");
+      ({ g, final } = await ask());
+      if (isGeminiRefusal(final.text)) {
+        noteGeminiUse(model.slug, into, estimateTokens(final.text));
+        dropGeminiChat(g, final);
+        throw new UpstreamError(`The Gemini app refused this reply twice ("${final.text.trim()}"). Try again, change your last message, or pick another model.`, 422);
+      }
     }
-    show(final);
+    showThoughts(final);
+    if (final.text) ctx.emit({ content: final.text });
     /* the app names the model that answered: a header it no longer honours
        falls back to the account's default without any error (Auto picks one
        for itself) */
     if (model.header && !(model.app && model.slug === "auto") && !servedModelMatches(final.model, model.name || model.slug)) {
       console.warn(`   ${GEMINI}: asked for ${model.slug} but the Gemini app answered with "${final.model}".${model.app ? (model.locked ? " This plan does not include it." : "") : " Its model header may be stale: re-learn models in the Bridge window."}`);
     }
-    if (!opened) { opened = true; ctx.open(); }
     const out = estimateTokens(final.text) + estimateTokens(final.thoughts);
-    const into = estimateTokens(prompt);
     ctx.emit({ finishReason: "stop", usage: { prompt_tokens: into, completion_tokens: out, total_tokens: into + out } });
     geminiProblem(null);
     noteGeminiUse(model.slug, into, out);
-    if (geminiDelete() && final.cid) {
-      g.deleteChat(final.cid).then((ok) => {
-        if (!ok && !geminiDeleteWarned) { geminiDeleteWarned = true; console.warn(`${GEMINI}: could not remove a chat from the Gemini app's history; it stays there until deleted by hand.`); }
-      }).catch(() => {});
-    }
+    dropGeminiChat(g, final);
   } finally {
     release();
   }
@@ -1046,7 +1128,8 @@ const START = {
       if (r?.retryMessage) pendingFlows.set(GEMINI, { status: "pending", retry: true, message: r.retryMessage });
       else return geminiSignedIn(r?.cookies, r?.authuser || 0, "browser");
     };
-    Promise.resolve()
+    /* a background renewal has the same browser profile open: wait for it */
+    Promise.resolve(geminiRenewal)
       .then(() => fetchCookies(false))
       /* the browser's saved sign-in Google has since ended: open the window to sign in again */
       .then((r) => Promise.resolve(use(r)).catch((e) => {
@@ -1272,7 +1355,7 @@ async function handleChat(req, res) {
   const model = requestedModel;
   const id = `gen-${Date.now().toString(36)}${crypto.randomBytes(4).toString("hex")}`;
   const created = Math.floor(Date.now() / 1000);
-  const frame = (delta, finish = null, usage) => JSON.stringify({
+  const frame = (delta, finish = null, usage, status) => JSON.stringify({
     id,
     object: "chat.completion.chunk",
     created,
@@ -1280,6 +1363,7 @@ async function handleChat(req, res) {
     provider: route.provider,
     choices: [{ index: 0, delta, finish_reason: finish }],
     ...(usage ? { usage } : {}),
+    ...(status ? { nova_status: status } : {}),
   });
 
   /* stopped by Nova, or the upstream went quiet for too long */
@@ -1302,14 +1386,26 @@ async function handleChat(req, res) {
   const ctx = {
     signal: abort.signal,
     open() {
+      if (opened) return;
       opened = true;
       if (isStream) {
         res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache", Connection: "keep-alive", "X-Accel-Buffering": "no" });
         res.write(": NOVA BRIDGE PROCESSING\n\n");
       }
     },
+    /* What the request is waiting on, for Nova to show ("Waiting for a free
+       Gemini slot"). Opens the stream, so a later failure arrives as an error
+       frame with its status code instead of as the HTTP status. Older Novas
+       ignore the field: the frame's delta is empty. */
+    status(text) {
+      if (!isStream || res.destroyed) return;
+      touch();
+      ctx.open();
+      res.write(`data: ${frame({}, null, undefined, String(text))}\n\n`);
+    },
     emit(d) {
       touch();
+      ctx.open();
       if (d.usage) usage = d.usage;
       if (d.finishReason) finish = d.finishReason;
       if (d.reasoning) {
@@ -1654,7 +1750,7 @@ export function startBridge() {
       if (authStore.claude) checkClaude();
       if (isConnected(GEMINI)) {
         startGeminiRotation();
-        readyGemini().catch((e) => console.warn(`   ${GEMINI}: ${e.message}`));
+        withGeminiSignIn(() => readyGemini()).catch((e) => console.warn(`   ${GEMINI}: ${e.message}`));
       }
       resolve(bridgeInfo());
     });

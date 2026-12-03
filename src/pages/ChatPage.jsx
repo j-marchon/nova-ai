@@ -512,7 +512,9 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
     if (card) return card.avatar || null;
     if (isUni) return universe?.characters.find((c) => c.name?.trim().toLowerCase() === n)?.avatar || null;
     const side = sc.cast.find((c) => c.name?.trim().toLowerCase() === n);
-    return (side?.characterId ? data.characters.find((x) => x.id === side.characterId)?.avatar : null) || side?.avatar || null;
+    /* a cast member without a picture of their own borrows the library card of the same name */
+    const lib = data.characters.find((x) => x.avatar && x.name?.trim().toLowerCase() === n)?.avatar;
+    return (side?.characterId ? data.characters.find((x) => x.id === side.characterId)?.avatar : null) || side?.avatar || lib || null;
   };
   const avatarFor = (m) => {
     /* a reply with several voices: only theirs, one picture taking turns */

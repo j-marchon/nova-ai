@@ -12,7 +12,8 @@ process.env.NOVA_BRIDGE_AUTH_FILE = path.join(TMP, "auth.json");
 /* a test must never read or open a real browser */
 process.env.NOVA_BRIDGE_GEMINI_BROWSER = "none";
 fs.writeFileSync(process.env.NOVA_BRIDGE_AUTH_FILE, "{}");
-const { server, bridgeInfo, bridgeSetBrowserSignIn, bridgeSetGeminiTransport, bridgeSignOut } = await import("../bridge/bridge.mjs");
+const { server, bridgeInfo, bridgeSetBrowserSignIn, bridgeSetGeminiRenewal, bridgeSetGeminiTransport, bridgeSignOut } = await import("../bridge/bridge.mjs");
+const { isGeminiRefusal, parseGeminiWebStream } = await import("../src/lib/subBridge.js");
 
 /* ---------- a fake gemini.google.com ---------- */
 
@@ -127,6 +128,16 @@ describe("Gemini app client (gemini-web.mjs)", () => {
     expect(JSON.parse(rows.find((m) => m.slug === "4-hydrogen-medium").header).slice(14)).toEqual([1, 4]);
     expect(JSON.parse(rows.find((m) => m.slug === "auto").header).slice(14)).toEqual([6, null]);
     expect(parseGeminiModelList(")]}'\n\n12\n[[\"e\",4]]\n")).toBeNull();
+  });
+
+  it("leaves out the web app's placeholder links, and knows its stock refusals", () => {
+    const body = wire(snap("Rain fell.\n\nhttp://googleusercontent.com/lmdx_content/sFNWSVlpfLzYVKlci225013"));
+    expect(parseGeminiWebStream(body).text).toBe("Rain fell.");
+    expect(isGeminiRefusal("I'm just a language model, so I can't help you with that.")).toBe(true);
+    expect(isGeminiRefusal("I’m having a hard time fulfilling your request. Can I help you with something else instead?")).toBe(true);
+    expect(isGeminiRefusal("I'm a text-based AI, and that is outside of my capabilities.")).toBe(true);
+    expect(isGeminiRefusal("\"I'm just a language model,\" she mocked.\n\nThe rain went on.")).toBe(false);
+    expect(isGeminiRefusal("Rain on the glass.")).toBe(false);
   });
 
   it("needs the __Secure-1PSID cookie", () => {
@@ -388,11 +399,32 @@ describe("Gemini app in Nova Bridge", () => {
     }
   });
 
-  it("makes a refusal Google puts inside a 200 answer a real HTTP error", async () => {
+  it("makes a refusal Google puts inside a 200 answer a real error, with its status", async () => {
     g.stream = () => ({ status: 200, headers: {}, body: wire(errorFrame(1037)) });
-    const r = await chat({ model: "gemini-web/default", stream: true, messages });
+    let r = await chat({ model: "gemini-web/default", messages });
     expect(r.status).toBe(429);
     expect((await r.json()).error.message).toMatch(/usage limit/);
+    /* streamed, the status already opened the stream: the error is its last frame, code kept */
+    r = await chat({ model: "gemini-web/default", stream: true, messages });
+    const text = await r.text();
+    expect(text).toMatch(/"nova_status":"Waiting for Gemini"/);
+    expect(text).toMatch(/"error":\{"code":429,"message":"[^"]*usage limit/);
+  });
+
+  it("asks again after the app's stock refusal, and says so when it refuses twice", async () => {
+    const refusal = "I'm having a hard time fulfilling your request. Can I help you with something else instead?";
+    let n = 0;
+    g.stream = () => ({ status: 200, headers: {}, body: wire(snap(++n === 1 ? refusal : "Rain on the glass.")) });
+    let r = await chat({ model: "gemini-web/default", stream: true, messages });
+    let text = await r.text();
+    expect(text).toMatch(/"nova_status":"Gemini refused, asking again"/);
+    expect([...text.matchAll(/"content":"([^"]*)"/g)].map((m) => m[1]).join("")).toBe("Rain on the glass.");
+    expect(n).toBe(2);
+    g.stream = () => ({ status: 200, headers: {}, body: wire(snap(refusal)) });
+    r = await chat({ model: "gemini-web/default", messages });
+    expect(r.status).toBe(422);
+    expect((await r.json()).error.message).toMatch(/refused this reply twice/);
+    g.stream = () => ({ status: 200, headers: {}, body: wire(snap("Hello there")) });
   });
 
   describe("while the app's model list cannot be read", () => {
@@ -456,6 +488,51 @@ describe("Gemini app in Nova Bridge", () => {
     g.stream = () => ({ status: 200, headers: { "set-cookie": ["__Secure-1PSIDTS=fresh-from-stream; Path=/"] }, body: wire(snap("ok", "")) });
     await chat({ model: "gemini-web/default", messages });
     expect(fs.readFileSync(process.env.NOVA_BRIDGE_AUTH_FILE, "utf8")).toContain("fresh-from-stream");
+  });
+
+  it("takes an app that offers no models as a lost sign-in, not a missing model", async () => {
+    const empty = Array(25).fill(null);
+    empty[24] = ["guest_policy", []];
+    g.models = () => ({ status: 200, headers: {}, body: wire(JSON.stringify([["wrb.fr", "otAQ7b", JSON.stringify(empty), null, null, null, "generic"]])) });
+    bridgeSetGeminiTransport(g.request);
+    try {
+      const r = await chat({ model: "gemini-web/4-hydrogen-high", messages });
+      expect(r.status).toBe(401);
+      expect((await r.json()).error.message).toMatch(/expired/);
+      expect((await health()).providers["gemini-web"].problem).toMatch(/expired/);
+    } finally {
+      g.models = () => ({ status: 200, headers: {}, body: MODEL_LIST });
+      bridgeSetGeminiTransport(g.request);
+    }
+  });
+
+  it("renews a browser sign-in from the browser when the app stops knowing the account", async () => {
+    /* signed in through the browser; Google later treats those cookies as a guest's */
+    bridgeSetBrowserSignIn(() => ({ cookies: { "__Secure-1PSID": "from-browser" }, authuser: 0 }));
+    await post("/auth/gemini-web/start", {});
+    await vi.waitFor(() => expect(bridgeInfo().subscriptions.find((p) => p.id === "gemini-web").connected).toBe(true));
+    bridgeSetBrowserSignIn(null);
+    const empty = Array(25).fill(null);
+    empty[24] = ["signed_out_policy", []];
+    const guest = wire(JSON.stringify([["wrb.fr", "otAQ7b", JSON.stringify(empty), null, null, null, "generic"]]));
+    g.models = (o) => ({ status: 200, headers: {}, body: /renewed/.test(o.headers.Cookie) ? MODEL_LIST : guest });
+    bridgeSetGeminiTransport(g.request);
+    let renewals = 0;
+    bridgeSetGeminiRenewal(() => { renewals++; return { cookies: { "__Secure-1PSID": "renewed" }, authuser: 0 }; });
+    try {
+      g.stream = () => ({ status: 200, headers: {}, body: wire(snap("Back again")) });
+      const r = await chat({ model: "gemini-web/4-hydrogen-high", stream: true, messages });
+      const text = await r.text();
+      expect(text).toMatch(/"nova_status":"Renewing the Google sign-in"/);
+      expect(text).toContain('"content":"Back again"');
+      expect(renewals).toBe(1);
+      expect((await health()).providers["gemini-web"]).toMatchObject({ connected: true, problem: null });
+      expect(fs.readFileSync(process.env.NOVA_BRIDGE_AUTH_FILE, "utf8")).toContain("renewed");
+    } finally {
+      bridgeSetGeminiRenewal(null);
+      g.models = () => ({ status: 200, headers: {}, body: MODEL_LIST });
+      bridgeSetGeminiTransport(g.request);
+    }
   });
 
   it("says the sign-in expired, and shows it on /health", async () => {

@@ -9,6 +9,7 @@ import { showToast } from "../../lib/toast.js";
 import { phoneAfterReply, phoneInlineReply, phoneReplyStarting, requestPhone } from "./phoneJob.js";
 import { bannedHits, bannedList, buildApiMessages } from "../../lib/prompt.js";
 import { chatBooks } from "../../lib/lore.js";
+import { splitVoices } from "../../lib/storyVoice.js";
 import { NOT_A_PERSON, cardScanRequest, castMember, describeRequest, ensembleOf, ensembleTitle, newFromCard, parseCardCast, scopeCandidates, scopeNote, scopeOf, takeContinue } from "../../lib/scope.js";
 import { addSwipe, editMessage } from "../../lib/swipes.js";
 import { hideNotes, joinContinuation, stripTracker, trimToSentence } from "../../lib/text.js";
@@ -215,7 +216,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
     const leadName = lead?.name && lead.name !== character?.name ? lead.name : null;
 
     setError(null);
-    stream.set({ text: "", think: "", swipingId: null, continuingId: null, paused: false });
+    stream.set({ text: "", think: "", status: "", swipingId: null, continuingId: null, paused: false });
     setIsThinking(false);
     thinkAcc.current = "";
     setStreamSpeaker(leadName ? leadCard(leadName, lead.characterId) : null);
@@ -246,16 +247,32 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
     const trackerSent = ((scoping ? scopeSettings : mine).sceneEvery > 0 || isUni) && chat.scene?.text?.trim();
     const scrub = (s) => (trackerSent ? stripTracker(s, chat.scene.text) : s);
 
+    /* A reply that lands in one burst (the Gemini app sends its whole reply at
+       the end) is typed out over about a second instead of appearing at once;
+       a normal stream is never held back, since each frame shows at least 12
+       new characters and a burst's share shrinks as it catches up. */
     let raf = 0;
+    let shown = 0;
+    let caughtUp = null;
     const paint = () => {
       if (raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
-        const t = scrub(acc);
+        const left = acc.length - shown;
+        shown = left > 0 ? Math.min(acc.length, shown + Math.max(12, Math.ceil(left * 0.06))) : acc.length;
+        const t = scrub(acc.slice(0, shown));
         stream.set({ text: scoping ? takeContinue(t).text : t, think: thinkAcc.current });
+        if (shown < acc.length) paint();
+        else caughtUp?.();
       });
     };
     const stopPainting = () => { if (raf) { cancelAnimationFrame(raf); raf = 0; } };
+    /* the burst typed out before the reply is saved; a hidden window paints no
+       frames, so never more than 3 s */
+    const typedOut = () => (shown >= acc.length || document.hidden ? null : Promise.race([
+      new Promise((r) => { caughtUp = r; paint(); }),
+      new Promise((r) => setTimeout(r, 3000)),
+    ]).finally(() => { caughtUp = null; }));
 
     /* Thinking only needs to be announced once, so this is a single state
        change per request rather than anything paced. */
@@ -339,9 +356,10 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
         let turnExtra = extra;
         if (attempt) {
           acc = "";
+          shown = 0;
           thinkAcc.current = "";
           thinkFrom = thinkTo = 0;
-          stream.set({ text: "", think: "" });
+          stream.set({ text: "", think: "", status: "" });
           const note = `Do not use these phrases: ${best.hits.map((h) => `"${h}"`).join(", ")}`;
           turnExtra = extra ? extra.replace(/\)$/, ` ${note}.)`) : `(${note}.)`;
         }
@@ -378,7 +396,9 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
           sessionId: chatId,
           onToken: (t) => { if (thinkFrom && !thinkTo) thinkTo = Date.now(); acc += t; paint(); },
           onReasoning: announceThinking,
+          onStatus: (status) => stream.set({ status }),
         });
+        await typedOut();
         /* Log what that reply actually cost and how long it took to start.
            The charge is OpenRouter's own figure from the response, not an
            estimate from a price table, so it accounts for caching and
@@ -391,7 +411,10 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
         if (scoping) {
           const t = takeContinue(text);
           text = t.text;
-          cont = t.cont;
+          /* the model's own mark, or else decided here: the scene plays on
+             unless its last voice speaks to the persona or ends on a question */
+          const last = splitVoices(t.text).pop()?.text || "";
+          cont = t.cont || (!!last && !last.includes(userName) && !/\?["”*_\s]*$/.test(last));
         }
         /* a reply that is nothing but hidden notes shows as an empty bubble */
         if (!hideNotes(text)) {

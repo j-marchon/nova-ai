@@ -516,7 +516,9 @@ export function parseGeminiWebStream(raw) {
       try { inner = JSON.parse(entry[2]); } catch { continue; }
       const cand = inner?.[4]?.[0];
       const text = cand?.[1]?.[0];
-      if (typeof text === "string" && text) out.text = text;
+      /* longer replies end with a placeholder link to content the web app draws
+         itself ("http://googleusercontent.com/lmdx_content/<token>", Dec 2026) */
+      if (typeof text === "string" && text) out.text = text.replace(/\s*https?:\/\/googleusercontent\.com\/\w+_content\/\S*/g, "");
       const thoughts = cand?.[37]?.[0]?.[0];
       if (typeof thoughts === "string" && thoughts) out.thoughts = thoughts;
       if (typeof inner?.[42] === "string" && inner[42]) out.model = inner[42];
@@ -538,6 +540,13 @@ export function geminiWebError(code) {
   if (c === 1060) return { status: 429, message: "Google has temporarily blocked this connection. Wait a while and try again." };
   return { status: 502, message: c ? `The Gemini app returned error ${c}.` : "The Gemini app returned an error." };
 }
+
+/* The Gemini app's stock refusal as the whole reply ("I'm just a language
+   model, so I can't help you with that.", "I'm having a hard time fulfilling
+   your request. Can I help you with something else instead?"): one short
+   line, never a story that happens to contain the words. */
+const GEMINI_REFUSAL = /^(?:I'm (?:just )?a (?:large )?language model|I'm a text-based AI|I'm (?:having a hard time|not able to|unable to) (?:fulfill|help)|I can(?:'|no)t (?:help|assist) (?:you )?with that|As an? (?:AI|language model))[^\n]{0,240}$/i;
+export const isGeminiRefusal = (text) => GEMINI_REFUSAL.test(String(text || "").trim().replace(/’/g, "'"));
 
 /* Did the app answer with the model that was asked for? `served` is the name it
    gives ("4 Argon"), `wanted` ours ("gemini-4-argon" or "Gemini 4 Argon"): they

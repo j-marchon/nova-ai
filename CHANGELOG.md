@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.4.2] — 2026-12-03
+
+### Nova Scope and universes
+- **Every voice in its own bubble** — a reply with several people shows one bubble per speaker, each with their picture and name, so a scene reads as people talking to each other. This also works when a preset draws replies as HTML.
+- **Pictures for the whole cast** — a cast member without a picture of their own uses the library character with the same name.
+- **Scenes keep playing on their own** — a scene set to play on no longer depends on the model remembering to say so; it carries on until someone speaks to you or asks you something.
+
+### Presets
+- **Hover cards keep their stylesheet** — a preset's `<style>` stays whole, with no gaps around it.
+
+### Nova Bridge
+- **Gemini app sign-in renews itself** — the Bridge refreshes the sign-in from the browser (never while Sign in or Learn models has it open), asks again after a stock refusal and says what a reply is waiting on.
+- **A signed-out Gemini app** is reported as a lost sign-in, not as missing models.
+
 ## [1.4.1] — 2026-12-03
 
 ### Stories

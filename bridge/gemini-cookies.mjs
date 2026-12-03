@@ -18,8 +18,10 @@
    the Bridge's saved Google cookies into that browser and opens Gemini signed
    in, so the sign-in page is never shown.
 
-   Only Google's cookies are read, only on the user's request (Sign in, Learn
-   models, or the geminiProbe scripts). Zero dependencies: Node 22+ with its
+   Only Google's cookies are read: on the user's request (Sign in, Learn
+   models, or the geminiProbe scripts), and to renew a sign-in the user made
+   through the browser once Google stops accepting the Bridge's copy (the
+   saved profile opened unseen on Gemini, refreshedChromiumCookies). Zero dependencies: Node 22+ with its
    built-in WebSocket and, for Firefox, node:sqlite.
 
    Environment: NOVA_BRIDGE_GEMINI_BROWSER = auto (default) | firefox |
@@ -317,9 +319,39 @@ export async function chromiumCookies({ profileDir, exe, onStatus, signal, skipS
   throw new BrowserSignInError(`The ${found.name} window was closed before you signed in to Google there. If a window from an earlier try is still open, close it, then select Sign in again. Or paste your cookies.`);
 }
 
+/* The saved profile's sign-in, renewed. Google's short-lived sign-in cookies
+   can only be renewed by the browser holding the session (checked live, Dec
+   2026: a copy outside it went signed-out within hours while the profile stayed
+   signed in), so the profile opens Gemini unseen, Chrome renews them, and they
+   are read. Null when the profile has no sign-in; never opens a window. */
+export async function refreshedChromiumCookies({ profileDir, exe, signal, waitMs = 10000 } = {}) {
+  const found = exe || findChromium();
+  if (!found || !fs.existsSync(profileDir)) return null;
+  const b = await openBrowser({ profileDir, exe: found, url: "about:blank", signal, headless: true });
+  try {
+    const { targetId } = await b.cdp.send("Target.createTarget", { url: "about:blank" });
+    const { sessionId } = await b.cdp.send("Target.attachToTarget", { targetId, flatten: true });
+    const { userAgent = "" } = await b.cdp.send("Browser.getVersion");
+    /* Google serves a browser that says it is headless differently */
+    await b.cdp.send("Emulation.setUserAgentOverride", { userAgent: userAgent.replace("HeadlessChrome", "Chrome") }, sessionId);
+    await b.cdp.send("Page.enable", {}, sessionId);
+    const loaded = new Promise((r) => b.cdp.onEvent((m) => { if (m.method === "Page.loadEventFired" && m.sessionId === sessionId) r(); }));
+    await b.cdp.send("Page.navigate", { url: "https://gemini.google.com/app" }, sessionId);
+    await Promise.race([loaded, sleep(waitMs)]);
+    /* the page renews the cookies from its own scripts, after load */
+    await sleep(2000);
+    const cookies = await googleCookies(b.cdp).catch(() => ({}));
+    return cookies["__Secure-1PSID"] ? { cookies, authuser: 0, from: b.name } : null;
+  } finally {
+    await closeBrowser(b);
+  }
+}
+
 /* ---------- the two together ---------- */
 
-export async function getGeminiCookies({ profileDir, prefer = process.env.NOVA_BRIDGE_GEMINI_BROWSER || "auto", interactive = false, onStatus, signal, exe, roots, skipSaved } = {}) {
+/* refresh: renew a sign-in the user already made, without ever opening a
+   window (Firefox's cookies, or the saved profile's renewed) */
+export async function getGeminiCookies({ profileDir, prefer = process.env.NOVA_BRIDGE_GEMINI_BROWSER || "auto", interactive = false, onStatus, signal, exe, roots, skipSaved, refresh = false } = {}) {
   if (prefer === "none") throw new BrowserSignInError("Browser sign-in is switched off. Paste your gemini.google.com cookies instead.");
   if (prefer === "auto" || prefer === "firefox") {
     const ff = await firefoxCookies(roots ? { roots } : undefined).catch(() => null);
@@ -339,6 +371,7 @@ export async function getGeminiCookies({ profileDir, prefer = process.env.NOVA_B
     }
     if (prefer === "firefox") throw new BrowserSignInError("No Google sign-in found in Firefox. Sign in to Google in Firefox first.");
   }
+  if (refresh) return refreshedChromiumCookies({ profileDir, exe, signal });
   return chromiumCookies({ profileDir, exe, onStatus, signal, skipSaved });
 }
 

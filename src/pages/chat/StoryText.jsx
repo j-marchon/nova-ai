@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Minus, Plus, ShoppingBag, Smartphone, Sparkles, Timer, Zap } from "lucide-react";
 import { RP } from "../../components/RP.jsx";
-import { Button, Pic } from "../../components/ui.jsx";
+import { Avatar, Button } from "../../components/ui.jsx";
 import { phoneTags } from "../../lib/phone.js";
 import { hasStoryTags, storyParts } from "../../lib/play.js";
 import { splitVoices } from "../../lib/storyVoice.js";
@@ -27,11 +27,12 @@ export function StoryText({ m, look, depth, actions, live = false, streaming = f
   const display = look?.display;
   const tagged = hasStoryTags(text);
   const parts = tagged ? storyParts(text, { streaming }) : [{ type: "text", text }];
-  /* voices are drawn apart only when the reply has more than one block and
-     a preset is not drawing the text as HTML */
+  /* voices are drawn apart when the reply has more than one block; a preset
+     that draws the text as HTML still draws each block, so the scene stays
+     one conversation of separate speakers, not a wall of bold names */
   const plain = parts.filter((p) => p.type === "text").map((p) => p.text).join("\n");
   const blocks = splitVoices(plain);
-  const voiced = !display?.length && m.role === "assistant" && blocks.length > 1 && blocks.some((b) => b.name);
+  const voiced = m.role === "assistant" && blocks.length > 1 && blocks.some((b) => b.name);
   if (!tagged && !voiced) return <RP text={text} display={display} role={m.role} depth={depth} />;
 
   const out = [];
@@ -67,13 +68,14 @@ export function PlayPart({ m, part: p, actions, live = false, streaming = false 
   return null;
 }
 
-/* one speaker's block: their picture and name, then what they say and do */
+/* one speaker's block: its own bubble with their picture and name, so a
+   scene reads as people talking to each other, not one wall of text */
 function Voice({ name, src, children }) {
   if (!name) return <div className="nv-voice" data-voice="">{children}</div>;
   return (
-    <div className="nv-voice pt-2 first:pt-0 border-t first:border-t-0 border-[var(--nv-line)]" data-voice={name}>
-      <div className="flex items-center gap-1.5 mb-1">
-        <Pic src={src} name={name} size="w-5 h-5" />
+    <div className="nv-voice rounded-2xl px-3 py-2.5 border border-[var(--nv-line)]" style={{ background: "var(--nv-control)" }} data-voice={name}>
+      <div className="flex items-center gap-2 mb-1.5">
+        <Avatar src={src} name={name} size="w-7 h-7" />
         <span className="nv-label leading-none" data-voice-name="">{name}</span>
       </div>
       {children}

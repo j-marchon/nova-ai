@@ -52,6 +52,8 @@ function modelActivityRequest(opts, request, maxTokens, model = activeModel(opts
       onToken: (text) => { writing(text); opts.onToken?.(text); },
       onProgress: (value) => { writing(value); opts.onProgress?.(value); },
       onReasoning: (text) => { if (text) setPhase("Thinking"); opts.onReasoning?.(text); },
+      /* what Nova Bridge says it is waiting on ("Waiting for a free Gemini slot") */
+      onStatus: (text) => { if (text) setPhase(text); opts.onStatus?.(text); },
     });
   });
 }
@@ -493,7 +495,10 @@ export function providerError(res, payload, { name, model }) {
   const retryAfter = h.get?.("Retry-After");
   let msg = upstream ? `${name}: ${upstream}` : `${name} answered with error ${status}.`;
 
-  if (status === 401) {
+  /* the Bridge words its errors for Nova's user (a lost Gemini sign-in is a 401, not a bad key) */
+  if (name === "Nova Bridge" && upstream) {
+    msg = upstream;
+  } else if (status === 401) {
     msg = `${name} rejected the key. Check it in Settings → Model.`;
   } else if (status === 402) {
     msg = `${name} says the account is out of credit, or this model is not on your plan.`;
@@ -779,7 +784,7 @@ export function streamChat(opts) {
   return modelActivityRequest(opts, streamChatRequest, cap);
 }
 
-async function streamChatRequest({ settings, messages, onToken, onReasoning, signal, sessionId }) {
+async function streamChatRequest({ settings, messages, onToken, onReasoning, onStatus, signal, sessionId }) {
   const ep = endpointFor(settings);
   if (!activeModel(settings)) throw new Error(noModel(ep));
   if (ep.protocol === "anthropic") return streamAnthropic({ settings, ep, messages, onToken, onReasoning, signal });
@@ -893,6 +898,8 @@ async function streamChatRequest({ settings, messages, onToken, onReasoning, sig
   }
   /* the same token counts from the services known to accept the field */
   if (ep.preset.usage) body.stream_options = { include_usage: true };
+  /* a reply someone is waiting on goes ahead of background requests in the Bridge's queue */
+  if (ep.preset.id === "nova-bridge") body.nova_priority = "reply";
 
   const headers = { "Content-Type": "application/json" };
   if (key) headers.Authorization = `Bearer ${key}`;
@@ -981,6 +988,8 @@ async function streamChatRequest({ settings, messages, onToken, onReasoning, sig
       if (payload === "[DONE]") continue;
       try {
         const frame = JSON.parse(payload);
+        /* Nova Bridge saying what it waits on: not the reply starting */
+        if (typeof frame?.nova_status === "string") { onStatus?.(frame.nova_status); continue; }
         /* Any frame at all ends the waiting phase — a thinking token counts,
            since by then the provider has accepted the work and started. */
         if (ttfb === null) ttfb = Date.now() - t0;
