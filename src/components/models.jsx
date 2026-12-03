@@ -6,6 +6,7 @@ import { activeProvider, patchProvider } from "../lib/providers.js";
 import { forgetHealth, healthRev, loadHealth, peekHealth, retirement, subscribeHealth } from "../lib/modelHealth.js";
 
 import { modelLabel } from "../lib/models.js";
+import { SERVICES, serviceOf } from "./serviceMarks.jsx";
 export { modelLabel };
 
 /* What is actually answering right now. A local server with no model picked
@@ -97,7 +98,7 @@ function statusOf(m, health) {
 
 /* one model in the list; outside ModelList and memoised, so typing in the
    search or ticking a filter redraws only the rows that changed */
-const Item = memo(function Item({ m, on, fav, onPick, onToggleFav, priced, live }) {
+const Item = memo(function Item({ m, on, fav, onPick, onToggleFav, priced, live, bridge }) {
   const ref = useRef(null);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
@@ -113,13 +114,20 @@ const Item = memo(function Item({ m, on, fav, onPick, onToggleFav, priced, live 
   const status = statusOf(m, health);
   const price = priced ? (m.pricing ? priceLabel(m.pricing) : m.free ? "Free" : null) : null;
   const Icon = status?.tone === "down" ? Ban : status?.tone === "warn" ? CircleAlert : CircleCheck;
+  /* a Bridge model wears its service: its mark, and a tint of its colour */
+  const svc = bridge ? serviceOf(m.id) : null;
+  /* mixed in sRGB over transparent: OKLCH against the white-based control colour pulls every hue toward red */
+  const tint = svc && `color-mix(in srgb, ${svc.color} 12%, transparent)`;
+  const themed = svc && !on ? { background: `linear-gradient(${tint}, ${tint}), var(--nv-control)`, borderColor: `color-mix(in srgb, ${svc.color} 38%, transparent)` } : {};
   return (
     <div
       ref={ref}
-      style={on ? selStyle(true) : status?.tone === "down" ? { opacity: 0.6 } : {}}
+      style={on ? selStyle(true) : { ...themed, ...(status?.tone === "down" ? { opacity: 0.6 } : {}) }}
       className={`w-full flex items-center rounded-xl border ${on ? "" : "border-zinc-800 bg-[var(--nv-control)] hover:border-zinc-700"}`}
+      data-service={svc?.id}
     >
-      <button onClick={() => onPick(m.id)} className="min-w-0 flex-1 text-left pl-3.5 py-2.5" aria-label={`${m.name}${status ? `, ${status.label}` : ""}`}>
+      {svc && <span className="pl-3.5 flex items-center"><svc.Mark size={18} /></span>}
+      <button onClick={() => onPick(m.id)} className={`min-w-0 flex-1 text-left ${svc ? "pl-2.5" : "pl-3.5"} py-2.5`} aria-label={`${m.name}${svc ? `, ${svc.name}` : ""}${status ? `, ${status.label}` : ""}`}>
         <div className="flex items-center gap-1.5">
           <p className="text-sm text-zinc-100 truncate">{m.name}</p>
           {on && <Check size={14} style={{ color: "var(--acc)" }} className="shrink-0" />}
@@ -179,7 +187,10 @@ export function ModelList({ settings, onChange, onDone, onProviders, current, on
   const favKey = kind === "text" ? "favorites" : `favorites_${kind}`;
   const favs = provider?.[favKey] || [];
   const sort = provider?.sort || "default";
-  const freeOnly = !!provider?.freeOnly;
+  const bridge = provider?.preset === "nova-bridge";
+  /* the Bridge is subscriptions, not prices: its filter is the service */
+  const freeOnly = !bridge && !!provider?.freeOnly;
+  const service = bridge && SERVICES[provider?.service] ? provider.service : "all";
   const availOnly = !!provider?.availableOnly;
   const picked = current ?? (provider && kind === "text" ? activeModel(settings) : "");
 
@@ -229,8 +240,10 @@ export function ModelList({ settings, onChange, onDone, onProviders, current, on
   const rev = useSyncExternalStore(live && availOnly ? subscribeHealth : noop, () => (live && availOnly ? healthRev() : 0));
 
   const byId = useMemo(() => new Map((list || []).map((m) => [m.id, m])), [list]);
-  const hasPrices = useMemo(() => !!list?.some((m) => m.pricing), [list]);
-  const canFilterFree = hasPrices || !!list?.some((m) => m.free);
+  const hasPrices = useMemo(() => !bridge && !!list?.some((m) => m.pricing), [list, bridge]);
+  const canFilterFree = !bridge && (hasPrices || !!list?.some((m) => m.free));
+  /* the services the Bridge offers right now, in its own order */
+  const services = useMemo(() => (bridge ? [...new Set((list || []).map((m) => serviceOf(m.id)?.id).filter(Boolean))] : []), [list, bridge]);
   /* lower-cased once per list, not once per keystroke */
   const hay = useMemo(() => (list || []).map((m) => ({ m, h: `${m.name} ${m.id}`.toLowerCase() })), [list]);
 
@@ -240,6 +253,8 @@ export function ModelList({ settings, onChange, onDone, onProviders, current, on
     let r = tab === "favorites" ? favs.map(info) : hay.map((x) => x.m);
     if (freeOnly && canFilterFree) r = r.filter((m) => m.free);
     if (live && availOnly) r = r.filter((m) => statusOf(m, peekHealth(m.id))?.tone !== "down");
+    /* a saved service the list lacks right now filters nothing: it would empty the list and hide its own switch */
+    if (service !== "all" && services.includes(service)) r = r.filter((m) => serviceOf(m.id)?.id === service);
     const terms = dq.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (terms.length) {
       const text = new Map(hay.map((x) => [x.m.id, x.h]));
@@ -262,7 +277,7 @@ export function ModelList({ settings, onChange, onDone, onProviders, current, on
     }
     return r;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hay, byId, list, tab, favs, freeOnly, canFilterFree, availOnly, live, dq, sort, hasPrices, picked, rev]);
+  }, [hay, byId, list, tab, favs, freeOnly, canFilterFree, availOnly, live, dq, sort, hasPrices, picked, rev, service, services]);
 
   const shown = rows.slice(0, limit);
 
@@ -348,6 +363,15 @@ export function ModelList({ settings, onChange, onDone, onProviders, current, on
         )}
       </div>
 
+      {/* on a phone the marks alone: five names do not fit */}
+      {services.length > 1 && (
+        <Segmented
+          value={service}
+          onChange={(id) => { save({ service: id }); setLimit(PAGE); }}
+          options={[{ id: "all", label: "All" }, ...services.map((id) => ({ id, label: <span className="hidden sm:inline">{SERVICES[id].name}</span>, icon: SERVICES[id].Mark, aria: `${SERVICES[id].name} only` }))]}
+        />
+      )}
+
       {(canFilterFree || live) && (
         <div className="grid gap-2 sm:grid-cols-2">
           {canFilterFree && <ToggleRow on={freeOnly} onClick={() => { save({ freeOnly: !freeOnly }); setLimit(PAGE); }} title="Free only" />}
@@ -379,7 +403,7 @@ export function ModelList({ settings, onChange, onDone, onProviders, current, on
       )}
 
       <div className="space-y-1.5">
-        {shown.map((m) => <Item key={m.id} m={m} on={picked === m.id} fav={favs.includes(m.id)} onPick={pick} onToggleFav={toggleFav} priced={priced} live={live} />)}
+        {shown.map((m) => <Item key={m.id} m={m} on={picked === m.id} fav={favs.includes(m.id)} onPick={pick} onToggleFav={toggleFav} priced={priced} live={live} bridge={bridge} />)}
       </div>
       {rows.length > shown.length && (
         <Button onClick={() => setLimit((n) => n + 100)} className="w-full text-xs text-zinc-400">
@@ -388,7 +412,7 @@ export function ModelList({ settings, onChange, onDone, onProviders, current, on
       )}
       {rows.length === 0 && (tab === "models" ? list : favs.length > 0) && (
         <p className="text-xs text-zinc-600 py-3 text-center">
-          {availOnly || freeOnly ? "Nothing matched. A filter is on." : "Nothing matched."}
+          {availOnly || freeOnly || service !== "all" ? "Nothing matched. A filter is on." : "Nothing matched."}
         </p>
       )}
 

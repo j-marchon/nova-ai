@@ -375,16 +375,20 @@ export function SettingsPage({ data, update }) {
         )}
 
         {tab === "model" && (
-          <>
-            <ProvidersPanel settings={s} onChange={setS} bridgeCard={false} />
+          /* two columns, each stacked, so the roles sit under the providers
+             instead of below the tall model list */
+          <div className="nv-settings-stage space-y-3 xl:space-y-0">
+            <div className="space-y-3 min-w-0">
+              <ProvidersPanel settings={s} onChange={setS} bridgeCard={false} />
+              {(s.providers || []).length > 0 && <ModelRoles settings={s} onChange={setS} />}
+            </div>
             {(s.providers || []).length > 0 && (
-              <div className="space-y-3 p-4 sm:p-5 nv-block">
+              <div className="space-y-3 p-4 sm:p-5 nv-block min-w-0">
                 {!hasKey(s) && <p className="text-sm text-zinc-100">Add your {endpoint.provider} key first.</p>}
                 <ModelList settings={s} onChange={setS} />
               </div>
             )}
-            {(s.providers || []).length > 0 && <ModelRoles settings={s} onChange={setS} />}
-          </>
+          </div>
         )}
 
         {tab === "replies" && (

@@ -1879,7 +1879,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
             {[
               ["general", "Persona", User], ["look", "Look", Palette],
               ["memory", "Memory", Brain], ["note", "Quick tweaks", SlidersHorizontal],
-              ["bookmarks", "Bookmarks", BookMarked], ["art", "Scene art", ImageIcon],
+              ["bookmarks", "Bookmarks", BookMarked],
               ["tokens", "Tokens", Gauge], ["export", "Export", Download],
             ].map(([id, label, Icon]) => {
               const on = chatSettings === id;
@@ -1922,12 +1922,6 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
             <div className="p-4 rounded-3xl nv-glass space-y-3">
               <p className="text-sm text-zinc-400">Save checkpoints, jump back, or branch your story.</p>
               <AccBtn className="w-full px-4 py-3" onClick={() => { setChatSettings(null); setBookmarkTarget(null); setShowBookmarks(true); }}>Open bookmarks ({chat.bookmarks?.length || 0})</AccBtn>
-            </div>
-          )}
-          {chatSettings === "art" && (
-            <div className="p-4 rounded-3xl nv-glass space-y-3">
-              <p className="text-sm text-zinc-400">Generate a picture of the scene to send or use as a backdrop.</p>
-              <AccBtn className="w-full px-4 py-3" onClick={() => { setChatSettings(null); openImageGen(); }}>Picture the scene</AccBtn>
             </div>
           )}
           {chatSettings === "export" && (
@@ -2036,6 +2030,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
           actions={[
             { icon: ImageIcon, label: "Attach a picture", primary: true, run: () => composerRef.current?.pickImage() },
             { icon: Wand2, label: "Write my reply", primary: true, run: () => impersonateUser() },
+            { icon: ImageIcon, label: "Picture the scene", sub: "make an image to send or use as a backdrop", run: () => openImageGen() },
             {
               icon: User, label: "Send as…",
               sub: sendAs.type === "user" ? `you, as ${userName}` : `${sendAs.name}${sendAs.lock ? " (kept)" : ""}`,
@@ -2101,6 +2096,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
           onSendToChat={handleSendImageToChat}
           onSetBackdrop={handleSetBackdrop}
           onSaveSettings={handleSaveImageGenSettings}
+          onSettings={(patch) => update((d) => ({ ...d, settings: { ...d.settings, ...patch } }))}
         />
       )}
     </div>

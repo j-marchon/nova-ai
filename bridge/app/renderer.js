@@ -51,6 +51,16 @@ function render(i) {
   $("wifi-card").hidden = !addr;
   if ($("wifi-addr").textContent !== addr) $("wifi-addr").textContent = addr;
 
+  /* Tailscale: on, the address a phone follows here when away; off, how to get it */
+  let ts = "";
+  try { if (i.tailnet) ts = new URL(i.tailnet).hostname; } catch {}
+  $("ts-card").hidden = !i.running || !(i.lan || i.tailnet);
+  $("ts-addr").textContent = ts ? `Tailscale · ${ts}` : "";
+  $("ts-note").textContent = ts
+    ? "Phones with Tailscale on reach this computer from anywhere. Nothing else to set up."
+    : "Install Tailscale here and on your phone, signed in to the same account. No port forwarding.";
+  $("ts-get").hidden = !!ts;
+
   $("pending-card").hidden = !i.pending.length;
   paint("pending", i.pending.map((d) => `
     <div data-key="ask-${esc(d.id)}"><div class="row"><div class="grow">${esc(d.name)}<small>${esc(d.address)}</small></div></div>

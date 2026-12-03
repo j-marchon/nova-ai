@@ -317,7 +317,7 @@ else {
       height: 820,
       minWidth: 360,
       minHeight: 520,
-      backgroundColor: "#000000",
+      backgroundColor: "#131313",
       title: "Nova",
       icon: ICON,
       autoHideMenuBar: true,

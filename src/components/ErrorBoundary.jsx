@@ -21,7 +21,7 @@ export const lastKnownData = () => lastData;
 export const plainRootProps = {
   "data-theme": "dark",
   className: "nv-root min-h-screen text-zinc-100 antialiased flex items-center justify-center p-6",
-  style: { "--acc": "#fff", "--on-acc": "#000" },
+  style: { "--acc": "#e3e3e3", "--on-acc": "#131313" },
 };
 
 export class ErrorBoundary extends Component {

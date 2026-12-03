@@ -21,7 +21,7 @@
         <item name="android:background">@drawable/splash</item>
         <!-- Android 12+ draws its own launch screen from these: black, so
              there is no light flash before the black app. -->
-        <item name="windowSplashScreenBackground">#000000</item>
+        <item name="windowSplashScreenBackground">#131313</item>
         <item name="android:windowBackground">@android:color/black</item>
     </style>
 </resources>

@@ -153,7 +153,7 @@ describe("chat", () => {
     expect(byLabel("More")).toBeFalsy();
     expect(byLabel("Change persona")).toBeFalsy();
     await click(byLabel("Chat settings"));
-    for (const label of ["Persona", "Look", "Memory", "Quick tweaks", "Bookmarks", "Scene art", "Tokens", "Export"]) {
+    for (const label of ["Persona", "Look", "Memory", "Quick tweaks", "Bookmarks", "Tokens", "Export"]) {
       expect(row(label)).toBeTruthy();
     }
     expect(row("Author's note")).toBeFalsy();

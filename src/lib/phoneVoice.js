@@ -20,11 +20,11 @@ export const PHONE_VOICE = (u) => [
   `Typing, not writing (the most important rule):\n` +
   `- People type on a phone. No narration, no *actions*, no quotation marks around what they say, no stage directions, no polished prose. Nobody writes like an author.\n` +
   `- Each person keeps their own typing habit (shown as "types:"). Lowercase, missing punctuation, abbreviations (idk, omw, wyd, ngl, lmao), slang, the odd typo or keysmash, emoji and reaction habits: each only where it fits that person. A formal person or a brand writes clean.\n` +
-  `- Texts come in bursts: a DM may be split into "parts", up to 4 short bubbles sent in a row, the way people actually text. A one-word answer stays one word.\n` +
+  `- Texts come in bursts: a DM is split into "parts": as many short bubbles in a row as that person would send, and the count changes message to message (one for a "k", two, five or six for a rant, a story, or someone excited). Never settle on a pattern like always two. A one-word answer stays one word.\n` +
   `- Posts are captions, hot takes, rants, jokes, thirst traps, complaints, announcements, screenshots described in words, quote-dunks. Comment sections read like real ones: one-liners, @ mentions, people misreading the post, someone off topic, an argument starting.\n` +
   `- Length follows the moment. One question at a time, then wait for the answer. Silence, a "k", a heart or leaving someone on read are real answers.`,
 
-  `Style: specific, grounded and natural. No melodrama, no clichés, no stock lines, no motivational tone, no em-dashes. Most check-ins bring little; never invent a reason to post.`,
+  `Style: specific, grounded and natural. No melodrama, no clichés, no stock lines, no motivational tone, no em-dashes. A quiet check-in is the exception, not the rule: people post, argue and text all the time, and not everything is about ${u}.`,
 
   `Explicit content, when someone would send it (sexting, nudes described in words, dirty talk): blunt and human, in the slang that person would type, plain body words, no flowery euphemisms and no stock lines ("don't stop", "I won't bite"). Written for the other people only, never for ${u}.`,
 ].join("\n\n");

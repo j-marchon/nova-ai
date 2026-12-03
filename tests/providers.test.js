@@ -300,3 +300,21 @@ describe("Nova Bridge addresses", () => {
     expect(bridgeCandidates({ lan: "http://10.0.0.2:5005/v1" })).toEqual(["http://10.0.0.2:5005/v1", BRIDGE_LOCAL]);
   });
 });
+
+import { bridgeCandidates as candidates2, bridgeTrusted, learnBridge } from "../src/lib/providers.js";
+describe("Nova Bridge over Tailscale", () => {
+  const paired = { preset: "nova-bridge", base: "http://192.168.1.5:5005/v1", pairedBase: "http://192.168.1.5:5005/v1", key: "k" };
+  it("tries the Tailscale address after the home ones", () => {
+    expect(candidates2({ saved: paired.base, tailnet: "http://100.101.2.3:5005/v1" })).toEqual([paired.base, "http://100.101.2.3:5005/v1", "http://localhost:5005/v1"]);
+  });
+  it("trusts only the addresses the paired Bridge said it has", () => {
+    expect(bridgeTrusted(paired, "http://100.101.2.3:5005/v1")).toBe(false);
+    const learned = learnBridge(paired, paired.base, { lan: paired.base, tailnet: "http://100.101.2.3:5005/v1" });
+    expect(learned).toEqual({ pairedAlso: ["http://100.101.2.3:5005/v1"] });
+    expect(bridgeTrusted({ ...paired, ...learned }, "http://100.101.2.3:5005/v1")).toBe(true);
+    expect(learnBridge({ ...paired, ...learned }, paired.base, { tailnet: "http://100.101.2.3:5005/v1" })).toBeNull();
+    /* a stranger's health does not teach anything */
+    expect(learnBridge(paired, "http://192.168.1.99:5005/v1", { tailnet: "http://100.66.6.6:5005/v1" })).toBeNull();
+    expect(bridgeTrusted({ preset: "nova-bridge" }, "http://anything")).toBe(true);
+  });
+});

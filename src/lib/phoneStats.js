@@ -167,7 +167,11 @@ export function responseChance(persona, author, kind, { storyCharacter } = {}) {
   const A = tierOf(author);
   const reply = () => {
     if (storyCharacter) return 0.9;
-    return Math.min(0.95, [0.7, 0.45, 0.15, 0.04][A] + 0.2 * Math.max(0, P - A));
+    /* with both follower counts known, reach counts as well as the tier:
+       the smaller account answers the bigger one more */
+    const lf = (x) => (Number(x?.followers) > 0 ? Math.log10(Number(x.followers)) : null);
+    const reach = lf(persona) !== null && lf(author) !== null ? clamp(lf(persona) - lf(author), 0, 3) : 0;
+    return Math.min(0.95, [0.7, 0.45, 0.2, 0.12][A] + 0.2 * Math.max(0, P - A) + 0.1 * reach);
   };
   const noticed = P >= 2 && A <= 1;
   switch (kind) {

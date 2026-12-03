@@ -130,7 +130,7 @@ export function replaceLibrary(remote) {
 }
 
 /* settings that belong to this device, whatever the copy says */
-export const DEVICE_SETTINGS = ["syncRev", "syncAt", "bridgeLan", "bridgeCardOpen", "dailyBackup", "updateCheck", "defaultsGen"];
+export const DEVICE_SETTINGS = ["syncRev", "syncAt", "bridgeLan", "bridgeTailnet", "bridgeCardOpen", "dailyBackup", "updateCheck", "defaultsGen"];
 const isBridge = (p) => p?.preset === "nova-bridge";
 const filled = (v) => v != null && v !== "";
 

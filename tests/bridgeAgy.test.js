@@ -55,6 +55,24 @@ it("chats by running agy headless, read-only, and calls no Google endpoint", asy
   expect(run[0]).toContain("Be brief.");
 });
 
+it("keeps listing agy's models when a later read of them fails", async () => {
+  const listed = async () => (await (await realFetch(`${base}/v1/models`, { headers: { Authorization: "Bearer test-bridge-key" } })).json()).data.map((m) => m.id);
+  const reads = () => fs.readFileSync(process.env.FAKE_AGY_LOG, "utf8").trim().split("\n").filter((l) => l === '["models"]').length;
+  const ids = ["antigravity/gemini-4-hydrogen-high", "antigravity/gemini-4-hydrogen-low"];
+  expect(await listed()).toEqual(ids);
+  const before = reads();
+  /* past the Bridge's 30 s list cache and agy's 60 s status cache, with agy failing */
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61000);
+  process.env.FAKE_AGY_OUT = "1";
+  try {
+    expect(await listed()).toEqual(ids);
+    expect(reads()).toBe(before + 1);
+  } finally {
+    delete process.env.FAKE_AGY_OUT;
+    clock.mockRestore();
+  }
+});
+
 it("picks agy up again from Sign in, after a sign-out here", async () => {
   const { bridgeSignIn, bridgeSignOut } = await import("../bridge/bridge.mjs");
   bridgeSignOut("antigravity");

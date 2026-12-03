@@ -1425,6 +1425,28 @@ export function setMe(handset, { fame, followers, bio, traits, from = "manual" }
   return { ...h, me, bank };
 }
 
+/* The owner's own edit of another account: followers, fame (0..3), verified,
+   bio. What is set is marked "manual", so a profile or a seed never takes it
+   back. Returns the handset unchanged when the account is not there. */
+export function setAccount(handset, key, { followers, fame, verified, bio } = {}) {
+  const h = asHandset(handset);
+  const p = h.people?.[key];
+  if (!p) return h;
+  const next = { ...p };
+  if (followers !== undefined) { const f = parseCount(followers); if (f !== null && f >= 0) next.followers = f; }
+  if (verified !== undefined) next.verified = verified === true;
+  if (typeof bio === "string") next.bio = clean(bio, 160);
+  if (fame !== undefined) {
+    const f = fameOf(fame);
+    if (f !== null) {
+      next.fame = f;
+      next.traits = { ...traitsOf(p), fame: f };
+      next.traitsFrom = { ...(p.traitsFrom || {}), fame: "manual" };
+    }
+  }
+  return { ...h, people: { ...h.people, [key]: next } };
+}
+
 /* ---------- money (local, never a model call) ---------- */
 
 export const bankOf = (handset) => asHandset(handset).bank;

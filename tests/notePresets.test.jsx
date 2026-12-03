@@ -181,7 +181,7 @@ describe("Notes tab", () => {
     cur = withPresets([]);
     await openNote();
     const labels = [...host.querySelectorAll("[aria-label='Chat settings sections'] button")].map((b) => b.textContent.trim());
-    expect(labels).toEqual(["Persona", "Look", "Memory", "Quick tweaks", "Bookmarks", "Scene art", "Tokens", "Export"]);
+    expect(labels).toEqual(["Persona", "Look", "Memory", "Quick tweaks", "Bookmarks", "Tokens", "Export"]);
     const body = document.querySelector(".nv-sheet-body");
     expect(body.textContent).not.toContain("Sent as");
     expect(body.textContent).not.toContain("Placed");

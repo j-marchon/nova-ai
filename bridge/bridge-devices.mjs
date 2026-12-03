@@ -44,7 +44,9 @@ export function createDeviceAccess(file, now = Date.now) {
       const digest = hash(token);
       const d = approved.find(r => r.hash === digest && (!origin || origin === r.origin));
       if (!d || isBlocked(digest)) return undefined;
-      if (net && d.net !== net) {
+      /* the tailnet is the same person's own devices: an approved device may
+         come over it, or home from it, without being asked again */
+      if (net && d.net !== net && net !== "tailnet" && d.net !== "tailnet") {
         /* approved before networks were remembered: it belongs to the first one it uses */
         if (d.net !== undefined) return undefined;
         persist(approved.map(r => (r === d ? { ...r, net } : r)));

@@ -30,7 +30,7 @@ fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR);
 fs.writeFileSync(path.join(process.env.CLAUDE_CONFIG_DIR, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-oat-test", expiresAt: Date.now() + 3600000 } }));
 process.env.NOVA_BRIDGE_AUTH_FILE = path.join(TMP, "auth.json");
 fs.writeFileSync(process.env.NOVA_BRIDGE_AUTH_FILE, JSON.stringify({ claude: { source: "claude-code" } }));
-const { server, originAllowed, bridgeDevice, bridgeSignOut, networkOf } = await import("../bridge/bridge.mjs");
+const { server, originAllowed, bridgeDevice, bridgeSignOut, networkOf, tailnetIp, inTailnetRange } = await import("../bridge/bridge.mjs");
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -311,6 +311,30 @@ describe("Nova Bridge server", () => {
     expect((await pair("request", { token, name: "Stranger" })).status).toBe(200);
   });
 
+  it("finds this computer's Tailscale address, and only on a Tailscale adapter", () => {
+    expect(inTailnetRange("100.64.0.1") && inTailnetRange("100.127.9.9")).toBe(true);
+    expect(inTailnetRange("100.63.0.1") || inTailnetRange("100.128.0.1") || inTailnetRange("10.0.0.1")).toBe(false);
+    const v4 = (address) => ({ family: "IPv4", address, netmask: "255.255.255.255", internal: false });
+    expect(tailnetIp({ Ethernet: [v4("192.168.1.5")], Tailscale: [v4("100.101.2.3")] })).toBe("100.101.2.3");
+    expect(tailnetIp({ tailscale0: [v4("100.70.0.1")] })).toBe("100.70.0.1");
+    /* carrier-grade NAT on an ordinary adapter is not a tailnet */
+    expect(tailnetIp({ "Wi-Fi": [v4("100.80.0.4")] })).toBe("");
+  });
+
+  it("counts a 100.64/10 peer as the tailnet only when it came in on the Tailscale adapter", () => {
+    expect(networkOf("100.101.9.9", "100.101.2.3", "100.101.2.3")).toBe("tailnet");
+    /* a carrier-NAT neighbour arriving on the Wi-Fi */
+    expect(networkOf("100.101.9.9", "192.168.1.5", "100.101.2.3")).toBeNull();
+    expect(networkOf("100.101.9.9", "100.101.2.3", "")).toBeNull();
+  });
+
+  it("tells a web page nothing about this computer's addresses", async () => {
+    const h = await (await realFetch(`${base}/health`, { headers: { Origin: "https://evil.test" } })).json();
+    expect(h.lan).toBeNull();
+    expect(h.tailnet).toBeNull();
+    expect(Object.keys(await (await realFetch(`${base}/health`)).json())).toContain("tailnet");
+  });
+
   it("answers only its own local networks", () => {
     expect(networkOf("8.8.8.8")).toBeNull();
     expect(networkOf("100.64.1.2")).toBeNull();
@@ -406,4 +430,19 @@ describe("Bridge sync", () => {
     const meta = await (await realFetch(`${base}/v1/sync`, { headers: KEY })).json();
     expect(meta.rev).toBe(2);
   });
+});
+
+it("follows a paired Bridge to the Tailscale address it reported, key and all", async () => {
+  const home = "http://192.168.44.44:5005/v1";
+  const ts = "http://100.101.2.3:5005/v1";
+  const sent = [];
+  vi.stubGlobal("fetch", vi.fn(async (url, init = {}) => {
+    const u = String(url);
+    if (u === "http://100.101.2.3:5005/health") return new Response(JSON.stringify(HEALTH));
+    if (new Headers(init.headers || {}).has("Authorization")) { sent.push(u); if (u.startsWith(ts)) return new Response("{}"); }
+    throw new TypeError("Offline");
+  }));
+  const ep = { src: "nova-bridge", base: home, credentialBase: home, credentialAlso: [ts] };
+  await sendTo(ep, { bridgeTailnet: ts }, "/chat/completions", { headers: { Authorization: "Bearer k" } });
+  expect(sent).toEqual([`${home}/chat/completions`, `${ts}/chat/completions`]);
 });

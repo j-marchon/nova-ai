@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { BadgeCheck, ChevronRight, MessageCircle } from "lucide-react";
 import { Disclosure } from "../motion/Disclosure.jsx";
-import { Button } from "../ui.jsx";
+import { Button, Segmented, ToggleRow } from "../ui.jsx";
 import { MotionList } from "../motion/MotionList.jsx";
-import { WEALTH_MEANING, YOU, activityOf, compactCount, slug, traitsOf } from "../../lib/phone.js";
+import { WEALTH_MEANING, YOU, activityOf, compactCount, setAccount, slug, traitsOf } from "../../lib/phone.js";
+import { FollowersField } from "./PhoneSettings.jsx";
 import { FOLLOWER_BANDS } from "../../lib/phoneBatch.js";
 import { EmptyLine, PhoneAvatar, avatarLook, hashOf } from "./parts.jsx";
 import { PostCard } from "./PostCard.jsx";
@@ -127,6 +128,33 @@ function ProfileStats({ a }) {
   );
 }
 
+const FAME_CHOICES = [{ id: 0, label: "Private" }, { id: 1, label: "Local" }, { id: 2, label: "Public" }, { id: 3, label: "Star" }];
+
+/* Change this account's numbers yourself: followers, how known they are, the
+   check mark. What you set stays; the story does not overwrite it. */
+function EditAccount({ ctx, a, accountKey }) {
+  const [open, setOpen] = useState(false);
+  const set = (patch) => ctx.act((x) => setAccount(x, accountKey, patch));
+  return (
+    <div className="mx-4 mb-5 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)]" data-testid="edit-account">
+      <button type="button" onClick={() => setOpen((x) => !x)} aria-expanded={open} className="w-full flex items-center gap-2 px-3.5 min-h-[44px] text-left text-sm text-zinc-200">
+        <span className="flex-1 min-w-0 truncate">Edit stats</span>
+        <ChevronRight size={16} aria-hidden className="text-zinc-500 shrink-0 nv-chevron" data-angle="90" data-open={open ? "1" : "0"} />
+      </button>
+      {open && (
+        <div className="px-3.5 pb-3.5 space-y-3">
+          <FollowersField label="Followers" value={a.followers} onCommit={(followers) => set({ followers })} />
+          <div>
+            <p className="mb-1.5 px-1 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">How known</p>
+            <Segmented options={FAME_CHOICES} value={a.traits.fame ?? 0} onChange={(fame) => set({ fame })} />
+          </div>
+          <ToggleRow on={!!a.verified} title="Verified" onClick={() => set({ verified: !a.verified })} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ProfilePage({ ctx, accountKey }) {
   const a = accountView(ctx, accountKey);
   const [tab, setTab] = useState("posts");
@@ -209,6 +237,7 @@ export function ProfilePage({ ctx, accountKey }) {
       ) : (
         <div data-testid={`profile-${tab}`}><EmptyLine>{empty}</EmptyLine></div>
       )}
+      {!a.you && <EditAccount ctx={ctx} a={a} accountKey={accountKey} />}
       <ProfileStats a={a} />
     </div>
   );

@@ -65,4 +65,20 @@ describe("model picker", () => {
     await flush();
     expect(text()).toMatch(/No provider is serving it/);
   });
+
+  it("on Nova Bridge filters by service, with no price controls", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [
+      { id: "claude/opus", name: "Opus", pricing: { prompt: "0", completion: "0" } },
+      { id: "openai/gpt", name: "GPT", pricing: { prompt: "0", completion: "0" } },
+    ] })));
+    const provider = { ...newProvider("nova-bridge", { base: "http://localhost:5005/v1" }), id: "b1" };
+    const patches = [];
+    await act(async () => root.render(<ModelList settings={{ providers: [provider], activeProvider: "b1" }} onChange={(p) => patches.push(p)} />));
+    await flush();
+    expect(text()).not.toContain("Free only");
+    expect(text()).not.toContain("Price");
+    expect(host.querySelector('[data-service="claude"]')).toBeTruthy();
+    await act(async () => buttons("Claude only")[0].click());
+    expect(patches.at(-1).providers[0].service).toBe("claude");
+  });
 });

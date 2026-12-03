@@ -1,7 +1,7 @@
 import { providerFetch, checkProviderUrl, ProviderAddressError } from "./providerTransport.js";
 import { NON_CHAT } from "./models.js";
 import { ModelJsonError, parseModelJson, repairJsonRequest } from "./json.js";
-import { PROVIDERS, activeProvider, isLocalProvider, presetOf } from "./providers.js";
+import { PROVIDERS, activeProvider, bridgeTrusted, isLocalProvider, presetOf } from "./providers.js";
 import { findBridgeOnce, pageHost } from "./bridgeFind.js";
 import { genParams, thinkingOn } from "./styles.js";
 import { makeThinkFilter, thinkDirective } from "./thinking.js";
@@ -111,6 +111,7 @@ export function endpointFor(settings) {
   return {
     src: sourceOf(settings),
     credentialBase: p.pairedBase || "",
+    credentialAlso: p.pairedAlso || [],
     base: String(p.base || pre.base || "").trim().replace(/\/+$/, ""),
     key: (p.key || "").trim(),
     protocol: p.protocol || "openai",
@@ -280,14 +281,15 @@ export async function send(url, init = {}) {
    once and goes there instead. The app hears of the new address through a
    "nova-bridge-moved" event and saves it. */
 export async function sendTo(ep, settings, path, init = {}) {
-  if (ep.src === "nova-bridge" && ep.credentialBase && ep.credentialBase !== ep.base) throw new Error("Request device access again for the new Bridge address.");
+  const trusted = (b) => bridgeTrusted({ pairedBase: ep.credentialBase, pairedAlso: ep.credentialAlso }, b);
+  if (ep.src === "nova-bridge" && !trusted(ep.base)) throw new Error("Request device access again for the new Bridge address.");
   try {
     return await send(`${ep.base}${path}`, init);
   } catch (e) {
     if (e instanceof ProviderAddressError || e.name === "AbortError" || ep.src !== "nova-bridge") throw e;
-    const hit = await findBridgeOnce({ saved: ep.base, lan: settings?.bridgeLan, pageHost: pageHost(), signal: init.signal });
+    const hit = await findBridgeOnce({ saved: ep.base, lan: settings?.bridgeLan, tailnet: settings?.bridgeTailnet, pageHost: pageHost(), signal: init.signal });
     if (!hit || init.signal?.aborted) throw e;
-    if (new Headers(init.headers || {}).has("Authorization") && hit.base !== ep.base) throw new Error("Nova Bridge did not accept this device. It may have been removed in the Bridge window, or the Bridge is at a new address. Request access again in Settings → Nova Bridge.");
+    if (new Headers(init.headers || {}).has("Authorization") && hit.base !== ep.base && !(ep.credentialBase && trusted(hit.base))) throw new Error("Nova Bridge did not accept this device. It may have been removed in the Bridge window, or the Bridge is at a new address. Request access again in Settings → Nova Bridge.");
     globalThis.window?.dispatchEvent?.(new CustomEvent("nova-bridge-moved", { detail: hit }));
     ep.base = hit.base;
     return send(`${hit.base}${path}`, init);
@@ -1396,13 +1398,16 @@ const MODEL_LISTS = new Map();
    Custom providers add the ids typed in by hand, first, for servers whose
    own list is missing or incomplete. */
 export function fetchProviderModels(provider, { fresh = false, kind = "text" } = {}) {
-  if (provider.preset === "nova-bridge" && provider.pairedBase && provider.pairedBase !== provider.base) return Promise.reject(new Error("Request device access again for the new Bridge address."));
+  if (provider.preset === "nova-bridge" && !bridgeTrusted(provider, provider.base)) return Promise.reject(new Error("Request device access again for the new Bridge address."));
   const pre = presetOf(provider.preset);
   const base = String(provider.base || pre.base || "").trim().replace(/\/+$/, "");
   const key = (provider.key || "").trim();
   const cacheKey = `${provider.id}|${base}|${key}|${provider.protocol}|${kind}`;
   const hit = MODEL_LISTS.get(cacheKey);
-  if (!fresh && hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.promise;
+  /* the Bridge keeps its own list, so it is asked again soon: a service that was
+     slow to answer the first time must not stay missing for ten minutes */
+  const ttl = provider.preset === "nova-bridge" ? 60 * 1000 : 10 * 60 * 1000;
+  if (!fresh && hit && Date.now() - hit.at < ttl) return hit.promise;
 
   const name = provider.name || pre.name;
   const load = async () => {

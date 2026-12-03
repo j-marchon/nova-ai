@@ -26,6 +26,9 @@ export function removalPatch(data, type, id) {
     patch.chats = data.chats.map((c) =>
       c.lorebookIds?.includes(id) ? { ...c, lorebookIds: c.lorebookIds.filter((x) => x !== id) } : c
     );
+    patch.stories = (data.stories || []).map((s) =>
+      s.lorebookIds?.includes(id) ? { ...s, lorebookIds: s.lorebookIds.filter((x) => x !== id) } : s
+    );
   }
   return patch;
 }

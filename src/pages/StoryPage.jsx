@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, Redo2, RotateCcw, Settings as Gear, SlidersHorizontal, Sparkles, Square, Undo2, Wand2 } from "lucide-react";
-import { AccBtn, Button, Field, Modal, Segmented, Skeleton, Slider, TextArea, ToggleRow } from "../components/ui.jsx";
+import { BookMarked, BookOpen, Bold, Brain, ChevronLeft, Download, FileCode2, FileJson, FileText, Heading, Italic, PenLine, Redo2, RotateCcw, SeparatorHorizontal, Settings as Gear, SlidersHorizontal, Sparkles, Square, Undo2, Wand2 } from "lucide-react";
+import { AccBtn, ActionMenu, Button, Field, Modal, Segmented, Skeleton, Slider, TextArea, TextInput, ToggleRow } from "../components/ui.jsx";
+import { RP } from "../components/RP.jsx";
+import { saveFile } from "../lib/cards.js";
+import { entryLabel, newBook, newEntry } from "../lib/lore.js";
 import { ModelPicker, useEndpointLabel } from "../components/models.jsx";
 import { NotesTab } from "./chat/NotesTab.jsx";
 import { activeModel, completeText, hasKey } from "../lib/api.js";
@@ -8,7 +11,8 @@ import { activityModelLabel, runActivity, useActivity, useActivityFocus } from "
 import { estimateTokens } from "../lib/tokens.js";
 import { showToast } from "../lib/toast.js";
 import {
-  STORY_AUTO, STORY_CREATIVITY, STORY_LENGTHS, STORY_TEXT_SIZE, cleanChunk, joinChunk, normalizeStory, storyRequest, wordCount,
+  STORY_AUTO, STORY_CREATIVITY, STORY_EXPORTS, STORY_LENGTHS, STORY_TEXT_SIZE, STORY_WINDOW, cleanChunk, exportStory, insertBreak, joinChunk, normalizeStory,
+  storyBlocks, storyLore, storyMemoryRequest, storyMemoryStep, storyRequest, toggleHeading, wordCount, wrapSelection,
 } from "../lib/storyMode.js";
 
 const SAVE_MS = 400;
@@ -32,6 +36,39 @@ export function storyProgress({ round = 0, rounds = 1, written = 0, budget = 1, 
   const step = written > 0 ? 0.15 + 0.85 * Math.min(0.97, written / Math.max(1, budget)) : pre;
   return Math.min(1, (round + step) / Math.max(1, rounds));
 }
+
+/* The text for the layer under the field: the same characters, with what sits
+   between marks drawn bold or italic. The marks stay (dimmed) so every
+   character lines up with the field. A mark needs a letter against it, so a
+   scene break ("* * *") is left alone. */
+const MARKED = /(\*\*\*[^*\s](?:[^*\n]*[^*\s])?\*\*\*|\*\*[^*\s](?:[^*\n]*[^*\s])?\*\*|\*[^*\s](?:[^*\n]*[^*\s])?\*)/g;
+export function StoryMirror({ text }) {
+  const parts = text.split(MARKED).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const n = part.startsWith("***") ? 3 : part.startsWith("**") ? 2 : 1;
+    return (
+      <span key={i} className={`${n > 1 ? "nv-fmt-b " : ""}${n !== 2 ? "nv-fmt-i" : ""}`}>
+        <span className="nv-fmt-mark">{part.slice(0, n)}</span>{part.slice(n, -n)}<span className="nv-fmt-mark">{part.slice(-n)}</span>
+      </span>
+    );
+  });
+  /* a last empty line still takes its height */
+  return <>{parts}{"\n"}</>;
+}
+
+/* the document as a page: headings, quotes, scene breaks, bold and italic */
+function StoryRead({ text }) {
+  const blocks = storyBlocks(text);
+  if (!blocks.length) return <p className="text-[var(--nv-faint)]">Nothing written yet.</p>;
+  return blocks.map((b, i) =>
+    b.type === "break" ? <p key={i} className="nv-story-break" aria-label="Scene break">* * *</p>
+      : b.type === "quote" ? <blockquote key={i} className="nv-story-quote"><RP text={b.text} /></blockquote>
+        : b.type === "p" ? <p key={i} className="whitespace-pre-wrap"><RP text={b.text} /></p>
+          : <p key={i} role="heading" aria-level={Number(b.type[1])} className={`nv-story-${b.type}`}><RP text={b.text} /></p>);
+}
+
+const EXPORT_ICON = { txt: FileText, md: FileText, html: FileCode2, nova: FileJson, kobold: FileJson };
+const EXPORT_SUB = { txt: "the text only", md: "with its title", html: "to read in a browser", nova: "everything, lorebooks too", kobold: "memory, author's note, world info" };
 
 /* a ring that fills as the story is written */
 function Ring({ value, size = 22 }) {
@@ -64,11 +101,16 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
   storyRef.current = story;
   const settings = data.settings;
   const endpoint = useEndpointLabel(settings);
+  /* the lorebooks attached to this story, as they are now */
+  const books = story.lorebookIds.map((id) => (data.lorebooks || []).find((b) => b.id === id)).filter(Boolean);
+  const booksRef = useRef(books);
+  booksRef.current = books;
 
   const [doc, setDocState] = useState(story.text);
   const docRef = useRef(doc);
   const setDoc = (v) => { docRef.current = v; setDocState(v); };
   const field = useRef(null);
+  const mirror = useRef(null);
 
   const patch = (fn) => update((d) => ({ ...d, stories: (d.stories || []).map((s) => (s.id === storyId ? { ...fn(normalizeStory(s)), updatedAt: Date.now() } : s)) }));
   const setSettings = (p) => patch((s) => ({ ...s, settings: { ...s.settings, ...p } }));
@@ -131,7 +173,7 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
       for (let round = 0; round <= storyRef.current.settings.autoContinue; round++) {
         const start = cur;
         let raw = "";
-        const req = storyRequest(storyRef.current, { text: start });
+        const req = storyRequest(storyRef.current, { text: start, books: booksRef.current, lore: settings });
         let thought = 0;
         setGen((g) => ({ ...g, phase: "waiting", round, written: 0, budget: req.maxTokens, thought: 0, startedAt: Date.now() }));
         await runActivity({ kind: "story", label: "Story", quiet: false, model: activityModelLabel(settings), owner: { storyId }, dedupeKey: `story:${storyId}` }, async (h) => {
@@ -162,9 +204,52 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
       last.current = { before: base, after: docRef.current };
       setBusy(false);
       setGen(null);
+      if (storyRef.current.settings.autoMemory) summarize();
     }
   };
   const stop = () => job.current?.cancel?.();
+
+  /* ---- memory: the text that left the window, folded into a short summary
+     the model reads ahead of it (storyMode.js storyMemoryStep) ---- */
+  const [summing, setSumming] = useState(false);
+  const summing_ = useRef(false);
+  const summarize = async (force = false) => {
+    if (summing_.current || !ready) return;
+    const st = storyRef.current;
+    const step = storyMemoryStep(st, docRef.current, force ? 1 : undefined);
+    if (!step) { if (force) showToast("Nothing has left the model's window yet."); return; }
+    summing_.current = true;
+    setSumming(true);
+    try {
+      let out = "";
+      await runActivity({ kind: "story", label: "Story memory", quiet: true, model: activityModelLabel(settings), owner: { storyId } }, async (h) => {
+        const res = await completeText({ settings, activity: h, signal: h.signal, ...storyMemoryRequest(st.summary, step.chunk) });
+        out = String(res?.text || "").trim();
+      });
+      if (out) patch((s) => ({ ...s, summary: out, summarizedTo: step.upTo }));
+    } catch (e) {
+      if (force) showToast(e?.message || "The memory could not be updated.", { tone: "warn" });
+    } finally {
+      summing_.current = false;
+      setSumming(false);
+    }
+  };
+
+  /* an entry of your own: into the first attached lorebook, or a new one for this story */
+  const addEntry = (keys, content) => {
+    const entry = newEntry({ keys: keys.split(",").map((k) => k.trim()).filter(Boolean), content: content.trim(), comment: keys.split(",")[0].trim() });
+    const target = storyRef.current.lorebookIds.find((id) => (data.lorebooks || []).some((b) => b.id === id));
+    if (target) {
+      update((d) => ({ ...d, lorebooks: (d.lorebooks || []).map((b) => (b.id === target ? { ...b, entries: [...b.entries, entry] } : b)) }));
+    } else {
+      const book = newBook({ name: `${storyRef.current.name.trim() || "Story"} notes`, entries: [entry] });
+      update((d) => ({
+        ...d,
+        lorebooks: [...(d.lorebooks || []), book],
+        stories: (d.stories || []).map((s) => (s.id === storyId ? { ...normalizeStory(s), lorebookIds: [...normalizeStory(s).lorebookIds, book.id], updatedAt: Date.now() } : s)),
+      }));
+    }
+  };
 
   /* ---- suggest as I type ---- */
   const [suggestion, setSuggestion] = useState("");
@@ -177,7 +262,7 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
     const ctl = new AbortController();
     asking.current = ctl;
     const text = docRef.current;
-    completeText({ settings, signal: ctl.signal, ...storyRequest(storyRef.current, { text, suggest: true }) })
+    completeText({ settings, signal: ctl.signal, ...storyRequest(storyRef.current, { text, suggest: true, books: booksRef.current, lore: settings }) })
       .then((res) => {
         if (ctl.signal.aborted || docRef.current !== text) return;
         const line = cleanChunk(String(res?.text || "").split("\n").find((l) => l.trim()) || "");
@@ -205,6 +290,10 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
   const onKeyDown = (e) => {
     if (e.key === "Tab" && suggestion) { e.preventDefault(); takeSuggestion(); }
     else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); generate(); }
+    else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+      const f = FORMATS.find((x) => x.keys === e.key.toLowerCase());
+      if (f) { e.preventDefault(); format(f.run); }
+    }
   };
 
   /* the newest words stay in view while they arrive */
@@ -216,7 +305,33 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
     wasBusy.current = busy;
   }, [busy]);
 
-  const [sheet, setSheet] = useState(null); // "settings" | "tweaks" | "model" | "thinking"
+  /* ---- formatting: Markdown marks around the selection ---- */
+  const [reading, setReading] = useState(false);
+  const format = (fn) => {
+    const el = field.current;
+    if (!el || busy || reading) return;
+    const next = fn(docRef.current, el.selectionStart, el.selectionEnd);
+    remember(docRef.current);
+    setDoc(next.text);
+    dropSuggestion();
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(next.from, next.to); });
+  };
+  const FORMATS = [
+    { icon: Bold, label: "Bold", keys: "b", run: (t, a, b) => wrapSelection(t, a, b, "**") },
+    { icon: Italic, label: "Italic", keys: "i", run: (t, a, b) => wrapSelection(t, a, b, "*") },
+    { icon: Heading, label: "Heading", run: (t, a) => toggleHeading(t, a) },
+    { icon: SeparatorHorizontal, label: "Scene break", run: (t, a) => insertBreak(t, a) },
+  ];
+
+  /* ---- export ---- */
+  const exportAs = async (kind) => {
+    flush();
+    const f = exportStory({ ...storyRef.current, text: docRef.current }, kind, booksRef.current);
+    try { showToast(`Saved to ${await saveFile(f.name, f.data, f.mime)}`); }
+    catch (e) { showToast(e?.message || "Could not save the file.", { tone: "warn" }); }
+  };
+
+  const [sheet, setSheet] = useState(null); // "settings" | "tweaks" | "model" | "thinking" | "export"
   const canRetry = !busy && !!last.current && doc === last.current.after;
   const s = story.settings;
 
@@ -229,9 +344,27 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
         <Button size="sm" icon={Sparkles} onClick={() => setSheet("model")} title={endpoint.full} aria-label="Model" className="max-w-[40%] min-w-0">
           <span className="truncate">{endpoint.label}</span>
         </Button>
-        <Button variant="icon" icon={SlidersHorizontal} selected={!!story.authorsNote.trim()} onClick={() => setSheet("tweaks")} aria-label="Quick tweaks" title="Quick tweaks" />
+        <Button variant="icon" icon={Brain} selected={!!(story.premise.trim() || story.summary.trim() || books.length)} onClick={() => setSheet("memory")} aria-label="Memory" title="Memory, summary and lorebooks" />
+        <Button variant="icon" icon={SlidersHorizontal} selected={!!story.authorsNote.trim()} onClick={() => setSheet("tweaks")} aria-label="Quick tweaks" title="Author's note and quick tweaks" />
+        <Button variant="icon" icon={Download} onClick={() => { flush(); setSheet("export"); }} aria-label="Export" title="Export" />
         <Button variant="icon" icon={Gear} onClick={() => setSheet("settings")} aria-label="Story settings" title="Story settings" />
       </header>
+
+      {/* formatting: marks around the selection; Read shows them as a page */}
+      <div className="shrink-0 flex items-center gap-0.5 px-2 sm:px-8 py-1 border-b border-[var(--nv-line)] overflow-x-auto nv-no-scrollbar" role="toolbar" aria-label="Formatting" data-testid="story-format">
+        {FORMATS.map((f) => (
+          <Button key={f.label} variant="icon" icon={f.icon} onClick={() => format(f.run)} disabled={busy || reading} aria-label={f.label} title={f.keys ? `${f.label} (Ctrl+${f.keys.toUpperCase()})` : f.label} />
+        ))}
+        {books.length > 0 && (
+          <span className="ml-2 min-w-0 truncate text-[11px] text-[var(--nv-faint)]" title={books.map((b) => b.name).join(", ")}>
+            <BookMarked size={12} className="inline -mt-0.5 mr-1" aria-hidden />{books.length === 1 ? books[0].name : `${books.length} lorebooks`}
+          </span>
+        )}
+        <span className="flex-1" />
+        <Button size="sm" icon={reading ? PenLine : BookOpen} onClick={() => setReading((v) => !v)} disabled={busy} aria-pressed={reading} data-testid="story-read">
+          {reading ? "Write" : "Read"}
+        </Button>
+      </div>
 
       <div className="flex-1 min-h-0 flex flex-col w-full">
         {busy ? (
@@ -253,19 +386,36 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
               </div>
             )}
           </div>
-        ) : (
-          <textarea
-            ref={field}
-            value={doc}
-            onChange={onChange}
-            onKeyDown={onKeyDown}
-            aria-label="Story"
-            placeholder="Start writing, or press Generate and let the model begin."
-            spellCheck
-            className="nv-story-text flex-1 min-h-0 w-full resize-none px-5 sm:px-10 py-5 leading-[1.7] text-zinc-100 placeholder-zinc-600 outline-none"
+        ) : reading ? (
+          <div
+            className="nv-story-text nv-story-read flex-1 min-h-0 w-full overflow-y-auto break-words px-5 sm:px-10 py-5 leading-[1.7] text-zinc-100"
             style={{ fontSize: s.textSize }}
             data-testid="story-text"
-          />
+          >
+            <div className="max-w-[44rem] mx-auto space-y-[0.9em]"><StoryRead text={doc} /></div>
+          </div>
+        ) : (
+          /* the text is drawn twice: the field on top writes it (its own
+             letters hidden), the layer under it shows the **bold** and *italic*
+             as they would read. Both wrap alike, so the caret lands true. */
+          <div className="relative flex-1 min-h-0 w-full">
+            <div ref={mirror} aria-hidden className="nv-story-text nv-story-mirror absolute inset-0 px-5 sm:px-10 py-5 leading-[1.7] text-zinc-100" style={{ fontSize: s.textSize }} data-testid="story-mirror">
+              <StoryMirror text={doc} />
+            </div>
+            <textarea
+              ref={field}
+              value={doc}
+              onChange={onChange}
+              onKeyDown={onKeyDown}
+              onScroll={(e) => { if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop; }}
+              aria-label="Story"
+              placeholder="Start writing, or press Generate and let the model begin."
+              spellCheck
+              className="nv-story-text nv-story-field absolute inset-0 h-full w-full resize-none px-5 sm:px-10 py-5 leading-[1.7] placeholder-zinc-600 outline-none"
+              style={{ fontSize: s.textSize }}
+              data-testid="story-text"
+            />
+          </div>
         )}
         {suggestion && !busy && (
           <button type="button" onClick={takeSuggestion} className="nv-fade shrink-0 text-left px-5 sm:px-10 py-2 text-[15px] leading-snug text-[var(--nv-faint)] border-t border-[var(--nv-line)]" data-testid="story-suggestion">
@@ -318,6 +468,14 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
         />
       )}
 
+      {sheet === "export" && (
+        <ActionMenu
+          title="Export story"
+          onClose={() => setSheet(null)}
+          actions={STORY_EXPORTS.map((f) => ({ icon: EXPORT_ICON[f.id], label: f.label, sub: `.${f.ext} · ${EXPORT_SUB[f.id]}`, run: () => exportAs(f.id) }))}
+        />
+      )}
+
       {sheet === "thinking" && (
         <Modal title="Thinking" onClose={() => setSheet(null)}>
           <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-[var(--nv-muted)] max-h-[60vh] overflow-y-auto" data-testid="story-thinking">
@@ -337,6 +495,36 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
         </Modal>
       )}
 
+      {sheet === "memory" && (
+        <Modal title="Memory" onClose={() => setSheet(null)} wide>
+          <div className="space-y-4" data-testid="story-memory">
+            <Field label="Memory (always sent)">
+              <TextArea rows={4} value={story.premise} onChange={(e) => { const premise = e.target.value; patch((x) => ({ ...x, premise })); }} placeholder="What the model always knows about this story: who is who, the setting, the style" />
+            </Field>
+            <div className="space-y-2">
+              <Field label="Story so far (summary of older text)">
+                <TextArea rows={6} value={story.summary} onChange={(e) => { const summary = e.target.value; patch((x) => ({ ...x, summary })); }} placeholder="Once the story is longer than the model reads at once, the older part is written down here, and you can edit it." />
+              </Field>
+              <p className="text-[11px] text-[var(--nv-faint)] leading-relaxed" data-testid="story-memory-state">
+                {story.summarizedTo > 0 ? `${story.summarizedTo.toLocaleString()} of ${doc.length.toLocaleString()} characters are summarised. ` : ""}The model reads the last {STORY_WINDOW.toLocaleString()} characters as they are.
+              </p>
+              <ToggleRow on={s.autoMemory} title="Keep it up to date" sub="after a generation, when older text has gone past what the model reads" onClick={() => setSettings({ autoMemory: !s.autoMemory })} />
+              <Button icon={Brain} onClick={() => summarize(true)} disabled={summing || busy || !ready} className="w-full">
+                {summing ? "Summarising…" : "Summarise now"}
+              </Button>
+            </div>
+            <StoryBooks
+              books={data.lorebooks || []}
+              ids={story.lorebookIds}
+              lore={settings}
+              text={doc}
+              onToggle={(id) => patch((x) => ({ ...x, lorebookIds: x.lorebookIds.includes(id) ? x.lorebookIds.filter((b) => b !== id) : [...x.lorebookIds, id] }))}
+            />
+            <NewEntry onAdd={addEntry} />
+          </div>
+        </Modal>
+      )}
+
       {sheet === "settings" && (
         <Modal title="Story settings" onClose={() => setSheet(null)} wide>
           <div className="space-y-4" data-testid="story-settings">
@@ -351,9 +539,6 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
             </Choice>
             <Slider label="Text size" min={STORY_TEXT_SIZE.min} max={STORY_TEXT_SIZE.max} step={1} value={s.textSize} fmt={(v) => `${v}px`} onChange={(textSize) => setSettings({ textSize })} />
             <ToggleRow on={s.suggest} title="Suggest as I type" onClick={() => setSettings({ suggest: !s.suggest })} />
-            <Field label="Premise">
-              <TextArea rows={4} value={story.premise} onChange={(e) => { const premise = e.target.value; patch((x) => ({ ...x, premise })); }} placeholder="What the model always knows about this story" />
-            </Field>
             {story.opening.trim() && (
               <Button
                 icon={RotateCcw}
@@ -367,5 +552,46 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
         </Modal>
       )}
     </div>
+  );
+}
+
+/* One entry of your own: sent when one of its words shows up in the text. */
+function NewEntry({ onAdd }) {
+  const [keys, setKeys] = useState("");
+  const [content, setContent] = useState("");
+  const ok = keys.trim() && content.trim();
+  return (
+    <Choice label="Add an entry">
+      <div className="space-y-2" data-testid="story-new-entry">
+        <TextInput value={keys} onChange={(e) => setKeys(e.target.value)} placeholder="Words that bring it up, separated by commas" aria-label="Entry keys" />
+        <TextArea rows={3} value={content} onChange={(e) => setContent(e.target.value)} placeholder="What the model should know when they appear" aria-label="Entry text" />
+        <Button disabled={!ok} onClick={() => { onAdd(keys, content); setKeys(""); setContent(""); showToast("Entry added."); }} className="w-full">Add entry</Button>
+      </div>
+    </Choice>
+  );
+}
+
+/* Which lorebooks this story uses, and what they would send right now. */
+function StoryBooks({ books, ids, lore, text, onToggle }) {
+  const on = books.filter((b) => ids.includes(b.id));
+  const found = storyLore(on, text, lore);
+  const active = [...found.constant, ...found.triggered];
+  return (
+    <Choice label="Lorebooks">
+      {books.length ? (
+        <div className="space-y-2" data-testid="story-books">
+          {books.map((b) => (
+            <ToggleRow key={b.id} on={ids.includes(b.id)} title={b.name || "Untitled lorebook"} sub={`${b.entries.length} ${b.entries.length === 1 ? "entry" : "entries"}`} onClick={() => onToggle(b.id)} />
+          ))}
+          {lore.loreOn === false ? (
+            <p className="text-[11px] text-[var(--nv-faint)]">Lorebooks are off in Settings.</p>
+          ) : active.length > 0 && (
+            <p className="text-[11px] text-[var(--nv-faint)] leading-relaxed">Active now: {active.map(entryLabel).join(" · ")}</p>
+          )}
+        </div>
+      ) : (
+        <p className="text-[11px] text-[var(--nv-faint)]">No lorebooks yet. Make or import one under Create → Lorebooks.</p>
+      )}
+    </Choice>
   );
 }

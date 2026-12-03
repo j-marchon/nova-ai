@@ -99,13 +99,13 @@ describe("phoneStats", () => {
     expect(responseChance({ fame: 1 }, { fame: 1 }, "like", {})).toBe(0);
     expect(responseChance({ fame: 3 }, { fame: 0 }, "repost", {})).toBe(1);
     expect(responseChance({ fame: 0 }, { fame: 0 }, "reply", {})).toBeCloseTo(0.7);
-    expect(responseChance({ fame: 0 }, { fame: 3 }, "reply", {})).toBeCloseTo(0.04);
+    expect(responseChance({ fame: 0 }, { fame: 3 }, "reply", {})).toBeCloseTo(0.12);
     expect(responseChance({ fame: 2 }, { fame: 0 }, "reply", {})).toBe(0.95);
     expect(responseChance({ fame: 2 }, { fame: 1 }, "reply", {})).toBeCloseTo(0.65);
     expect(responseChance({ fame: 0 }, { fame: 3 }, "reply", { storyCharacter: true })).toBe(0.9);
     expect(responseChance({ fame: 0 }, { fame: 0 }, "quote", {})).toBeCloseTo(0.42);
     expect(responseChance({ fame: 0 }, { fame: 3 }, "dm", { storyCharacter: true })).toBe(1);
-    expect(responseChance({ fame: 0 }, { fame: 2 }, "dm", {})).toBeCloseTo(0.15);
+    expect(responseChance({ fame: 0 }, { fame: 2 }, "dm", {})).toBeCloseTo(0.2);
   });
   it("own post pot and followers", () => {
     for (let t = 0; t < 4; t++) {

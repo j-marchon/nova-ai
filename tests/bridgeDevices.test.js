@@ -48,3 +48,15 @@ it('does not authorize or revoke if persistence fails', () => {
   expect(() => access.decide(request.id, 'approve')).toThrow();
   expect(access.authorize(token)).toBeUndefined();
 });
+
+it('lets an approved device come over the tailnet and home again, and nowhere else', () => {
+  const { access } = setup();
+  const request = access.request({ token, name: 'Phone' }, '192.168.1.9', '', { net: '192.168.1.0/24' });
+  access.decide(request.id, 'approve');
+  expect(access.authorize(token, '', '192.168.1.0/24')).toBe(request.id);
+  expect(access.authorize(token, '', 'tailnet')).toBe(request.id);
+  expect(access.authorize(token, '', '10.0.0.0/24')).toBeUndefined();
+  const away = access.request({ token: 'c'.repeat(64), name: 'Laptop' }, '100.101.1.2', '', { net: 'tailnet' });
+  access.decide(away.id, 'approve');
+  expect(access.authorize('c'.repeat(64), '', '192.168.1.0/24')).toBe(away.id);
+});

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { AlertCircle, Download, Image as ImageIcon, MessageSquare, RefreshCw, Sparkles, Wallpaper } from "lucide-react";
+import { AlertCircle, ChevronRight, Download, Image as ImageIcon, MessageSquare, RefreshCw, Sparkles, Wallpaper } from "lucide-react";
 import { AccBtn, Button, Field, Modal, Skeleton, TextArea, TextInput, inputCls } from "./ui.jsx";
+import { ModelPicker } from "./models.jsx";
 import {
   ASPECT_RATIOS,
   DEFAULT_NEGATIVE_PROMPT,
@@ -27,6 +28,7 @@ export function ImageGenModal({
   onSendToChat,
   onSetBackdrop,
   onSaveSettings,
+  onSettings,
 }) {
   const savedConfig = settings?.imageGen || {};
 
@@ -47,6 +49,8 @@ export function ImageGenModal({
   const [error, setError] = useState(null);
   const [generatedImage, setGeneratedImage] = useState(null);
   const [activityId, setActivityId] = useState(null);
+  const [picking, setPicking] = useState(false);
+  const savedProvider = provider.startsWith("saved:") ? (settings?.providers || []).find((p) => p.id === provider.slice(6)) : null;
   useActivityFocus(activityId, open);
 
   useEffect(() => {
@@ -128,7 +132,7 @@ export function ImageGenModal({
         <Field label="Provider">
           <select
             value={provider}
-            onChange={(e) => { setProvider(e.target.value); setError(null); }}
+            onChange={(e) => { setProvider(e.target.value); setModel(""); setError(null); onSaveSettings?.({ provider: e.target.value, model: "" }); }}
             className={inputCls + " cursor-pointer"}
           >
             {provider === "openai" && <option value="openai">OpenAI (key below)</option>}
@@ -152,7 +156,22 @@ export function ImageGenModal({
           </select>
         </Field>
 
-        <Field label="Model (optional)"><TextInput value={model} onChange={(e) => setModel(e.target.value)} placeholder={provider.startsWith("saved:") ? "Leave empty for the default" : "Backend model or ComfyUI checkpoint filename"} /></Field>
+        {savedProvider ? (
+          /* picture models only, from the provider's own list; the pick is kept as the new default */
+          <Field label="Model">
+            <button type="button" onClick={() => setPicking(true)} className={inputCls + " cursor-pointer flex items-center justify-between gap-2 text-left"}>
+              <span className="truncate">{model || (savedProvider?.preset === "nova-bridge" ? "Auto (the Bridge picks)" : "Provider's default")}</span>
+              <ChevronRight size={15} className="text-zinc-600 shrink-0" />
+            </button>
+            {model && (
+              <button type="button" className="mt-1.5 text-[11px] text-zinc-400 underline underline-offset-2" onClick={() => { setModel(""); onSaveSettings?.({ provider, model: "" }); }}>
+                Pick automatically
+              </button>
+            )}
+          </Field>
+        ) : (
+          <Field label="Model (optional)"><TextInput value={model} onChange={(e) => setModel(e.target.value)} onBlur={() => onSaveSettings?.({ provider, model: model.trim() })} placeholder="Backend model or ComfyUI checkpoint filename" /></Field>
+        )}
         {/* Prompt Field */}
         <Field label="Scene Visual Prompt">
           <TextArea
@@ -290,6 +309,17 @@ export function ImageGenModal({
           </div>
         )}
       </div>
+      {picking && savedProvider && (
+        <ModelPicker
+          settings={settings}
+          onChange={(patch) => onSettings?.(patch)}
+          onClose={() => setPicking(false)}
+          kind="image"
+          providerId={savedProvider.id}
+          current={model}
+          onPick={(id) => { setModel(id); onSaveSettings?.({ provider, model: id }); }}
+        />
+      )}
     </Modal>
   );
 }

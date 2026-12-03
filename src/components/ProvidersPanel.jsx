@@ -7,7 +7,7 @@ import { fetchProviderModels } from "../lib/api.js";
 import { findBridgeOnce, healthOf, pageHost, probe } from "../lib/bridgeFind.js";
 import { SUBSCRIPTION_PROVIDERS } from "../lib/subBridge.js";
 import {
-  CUSTOM, LOCAL_PRESETS, PROVIDERS, TAG_ORDER, activeProvider, bridgeUrl, isLoopbackBase, isPrivateBase,
+  CUSTOM, LOCAL_PRESETS, PROVIDERS, TAG_ORDER, activeProvider, bridgeTrusted, bridgeUrl, isLoopbackBase, isPrivateBase, learnBridge,
   newProvider, patchProvider, presetForKey, presetForUrl, presetOf,
 } from "../lib/providers.js";
 
@@ -400,7 +400,7 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
   const open = alwaysOpen || !!settings.bridgeCardOpen;
   /* a heading on its own tab, a fold button in a list */
   const Head = alwaysOpen ? "div" : "button";
-  const key = entry?.pairedBase && entry.pairedBase !== entry.base ? "" : entry?.key || "";
+  const key = entry && !bridgeTrusted(entry, entry.base) ? "" : entry?.key || "";
   /* { status: "looking" | "found" | "missing", base?, health? } */
   const [found, setFound] = useState({ status: "looking" });
   const [manual, setManual] = useState(false);
@@ -423,18 +423,26 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
   const settle = (hit) => {
     const now = latest.current.settings;
     const mine = (now.providers || []).find((p) => p.preset === "nova-bridge");
-    if (mine?.key && mine.base !== hit.base) return;
+    if (mine?.key && mine.base !== hit.base && !bridgeTrusted(mine, hit.base)) return;
     setFound({ status: "found", ...hit });
     const patch = {};
     if (hit.health?.lan && hit.health.lan !== now.bridgeLan) patch.bridgeLan = hit.health.lan;
-    if (mine && mine.base !== hit.base) Object.assign(patch, patchProvider(now, mine.id, { base: hit.base }));
+    if (hit.health?.tailnet && hit.health.tailnet !== now.bridgeTailnet) patch.bridgeTailnet = hit.health.tailnet;
+    const learned = learnBridge(mine, hit.base, hit.health);
+    if (mine && (mine.base !== hit.base || learned)) Object.assign(patch, patchProvider(now, mine.id, { base: hit.base, ...learned }));
     if (Object.keys(patch).length) latest.current.onChange(patch);
   };
   const search = (opts) => {
     const s = latest.current.settings;
     const saved = (s.providers || []).find((p) => p.preset === "nova-bridge");
-    if (saved?.key) return probe(saved.base).then((health) => health ? { base: saved.base, health } : null);
-    return findBridgeOnce({ saved: saved?.base, lan: s.bridgeLan, pageHost: pageHost(), ...opts });
+    /* paired: only the addresses this Bridge said it has (home, Tailscale) */
+    if (saved?.key) {
+      const bases = [...new Set([saved.base, saved.pairedBase, ...(saved.pairedAlso || [])].filter(Boolean))];
+      const ts = bridgeUrl(s.bridgeTailnet || "");
+      return Promise.all(bases.map((b) => (b === ts ? probe(b, 4000) : probe(b)).then((health) => (health ? { base: b, health } : null))))
+        .then((hits) => hits.find(Boolean) || null);
+    }
+    return findBridgeOnce({ saved: saved?.base, lan: s.bridgeLan, tailnet: s.bridgeTailnet, pageHost: pageHost(), ...opts });
   };
 
   /* the full search, again whenever "Search again" is tapped */
@@ -465,7 +473,7 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
   }, [found.status, visible]);
 
   /* while found, keep the status honest (and sign-ins moving) */
-  const bridgeKey = entry?.pairedBase && entry.pairedBase !== found.base ? "" : key;
+  const bridgeKey = entry && !bridgeTrusted(entry, found.base) ? "" : key;
   const refresh = () => found.base && bridgeCall(found.base, bridgeKey, "/health")
     .then((health) => setFound((f) => (f.base !== found.base ? f : { ...f, health })))
     .catch(() => probe(found.base).then((h) => { if (!h) setFound((f) => (f.base !== found.base ? f : { status: "missing" })); }));
@@ -509,7 +517,7 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
       const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
       const now = latest.current.settings;
       const saved = (now.providers || []).find((p) => p.preset === "nova-bridge");
-      const fresh = saved ? { ...saved, base, pairedBase: base, key: token } : newProvider("nova-bridge", { base, pairedBase: base, key: token }, now.providers || []);
+      const fresh = saved ? { ...saved, base, pairedBase: base, pairedAlso: [], key: token } : newProvider("nova-bridge", { base, pairedBase: base, key: token }, now.providers || []);
       setPairing({ status: "requesting" });
       const keepActive = auto && now.activeProvider && (now.providers || []).some((p) => p.id === now.activeProvider);
       latest.current.onChange({ providers: saved ? now.providers.map((p) => p.id === saved.id ? fresh : p) : [...(now.providers || []), fresh], ...(keepActive ? {} : { activeProvider: fresh.id }) });
@@ -521,13 +529,13 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
   /* this computer's own session asks once by itself; no code to compare */
   useEffect(() => {
     if (!desktop || autoPaired.current || status !== "found" || !onThisComputer || !locked) return;
-    if (/^[a-f0-9]{64}$/.test(key) && entry?.pairedBase === base) return;
+    if (/^[a-f0-9]{64}$/.test(key) && entry?.pairedBase && bridgeTrusted(entry, base)) return;
     autoPaired.current = true;
     requestAccess(true);
   }, [desktop, status, onThisComputer, locked, base]);
 
   useEffect(() => {
-    if (entry?.pairedBase !== base) { setPairing(null); return; }
+    if (!entry?.pairedBase || !bridgeTrusted(entry, base)) { setPairing(null); return; }
     if (!locked || !base || entry?.base !== base || !/^[a-f0-9]{64}$/.test(key) || (!open && !(desktop && onThisComputer)) || !visible) return;
     let cancelled = false, timer;
     const check = async (request) => {
@@ -743,7 +751,13 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
                   </Button>
                 )}
               </div>
-              {entry?.key && <p className="text-[11px] text-zinc-400">Only the saved address is checked. Computer moved? Enter its new address.</p>}
+              {entry?.key && <p className="text-[11px] text-zinc-400">Only this Bridge's own addresses are checked. Computer moved? Enter its new address.</p>}
+              {/* away from home: Tailscale reaches it with nothing to forward */}
+              <p className="text-[11px] text-zinc-400 leading-relaxed" data-testid="bridge-tailscale">
+                {settings.bridgeTailnet
+                  ? "Away from home? Turn Tailscale on here; Nova finds the computer through it."
+                  : <>Away from home? Install <a href="https://tailscale.com/download" target="_blank" rel="noreferrer" className="underline">Tailscale</a> on this device and the computer, same account.</>}
+              </p>
               {manual && (
                 <ManualAddress onFound={(hit) => {
                   setManual(false);

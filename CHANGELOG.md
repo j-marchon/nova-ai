@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.4.1] — 2026-12-03
+
+### Stories
+- **Bold and italic show as you type** — text between `**` or `*` marks is drawn bold or italic right in the editor, with the marks dimmed beside it.
+- **Memory** — a new Memory button holds what the model always knows, a summary of the story so far, your lorebooks and a form to add entries of your own. Once the story outgrows what the model reads at once, older text is summarised for you (edit it, turn it off, or press Summarise now).
+- **Lorebooks** — attach any of your lorebooks in Story settings. Always-on entries are always sent; keyword entries go along when the end of the text names them. The settings list shows what is active now.
+- **Formatting** — bold, italic, headings and scene breaks from a bar over the text (Ctrl+B, Ctrl+I), and a Read view that shows them as a page.
+- **Export and import** — export as text, Markdown, a web page, a Nova story file (with its lorebooks) or a KoboldAI save. Import Nova and KoboldAI files (memory, author's note and world info come along) or any text or Markdown file from the Stories tab.
+
+### Look
+- **Dark mode is dark grey** — the page is a very dark grey instead of pure black, with lighter greys for cards and sheets, off-white text and a soft shadow under pop-ups. Easier on the eyes; no smearing on OLED screens.
+- **New group chat is a pop-up**, like the other menus, with Start pinned at the bottom. So is "Who are you here?".
+
+### Pictures
+- **Picture the scene is in the + menu**, beside the send button; the Scene art tab in chat settings is gone. Pick the picture model right there; it is kept as the new default.
+
+### Settings
+- **Model tab** — no more gap between the providers and Models used on wide windows.
+
+### Phone
+- **More goes on by itself** — established characters post, reply to each other and text each other without waiting for you (at least one new post per catch-up), and Light and Lively bring more posts, stories and DMs. Light now moves on every second reply.
+- **Texts are not always two bubbles** — the number of bubbles in a row now follows the person and the moment (one, two, five).
+- **Follower counts** — a star's count is no longer pushed to 300K, and guesses spread across the whole range. Set your own followers in Phone settings, and any account's followers, how known they are and its check mark from its profile (Edit stats). Famous accounts answer a bigger account less, a smaller one more, by their real reach.
+
+### Nova Bridge
+- **Gemini models stay listed** — one slow or failed check no longer empties Antigravity or Gemini; the last good list is kept and a saved service filter can no longer hide every model.
+- **Pictures pick the model for you** — the Bridge makes pictures with your ChatGPT subscription and ignores a Gemini or Claude model name left over from chat. Gemini and Claude have no picture service on the Bridge.
+- **Tailscale, from anywhere** — with Tailscale on the computer and the phone (same account), Nova reaches the Bridge away from home by itself: no port forwarding, no address to type. A phone paired at home follows the computer there and back, and chats, pictures and sync all work through it. The Bridge window shows its Tailscale address, or a link to get Tailscale.
+- **Model picker by subscription** — Bridge models show their service's mark and colour instead of "(Claude)", with a filter per subscription; the free filter and price sort, which meant nothing there, are gone.
+
 ## [1.4.0] — 2026-12-01
 
 ### Menus and model picker

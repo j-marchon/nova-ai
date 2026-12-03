@@ -28,7 +28,7 @@ function Item({ id, src, name, sub, on, onChoose }) {
 export function PersonaPicker({ personas, username = "You", current, onPick, onClose, title = "Who are you here?" }) {
   const choose = (id) => { onPick(id); onClose(); };
   return (
-    <Modal title={title} onClose={onClose}>
+    <Modal title={title} onClose={onClose} popup>
       <div className="space-y-2">
         <Item id="" name={username} sub="No persona — just you" on={current === ""} onChoose={choose} />
         {personas.map((p) => (

@@ -53,6 +53,10 @@ const capLines = (lines, max) => {
 export const FAME_MEANING = ["private person", "locally known", "public figure", "star"];
 /* Plausible follower counts by tier, for a number the model writes. */
 export const FOLLOWER_BANDS = [[0, 1500], [300, 30000], [10000, 3000000], [300000, 300000000]];
+/* What a number the model (or an event) states may be: wide on purpose, so a
+   star with 120K or 80M keeps it instead of being pushed to its band's edge
+   (that pushed every star to 300K). The bands above only guess a missing one. */
+export const FOLLOWER_LIMITS = [[0, 100000], [0, 3000000], [100, 100000000], [5000, 2000000000]];
 
 /* ---------- budgets (output tokens; counts are targets) ---------- */
 
@@ -65,8 +69,8 @@ export const SKIP_SPANS = ["day", "week", "month"];
    `top` first ones); `replies`: how many a "replies" request asks for */
 export const BUDGETS = Object.freeze({
   off: { seed: { maxTokens: 700, posts: 5, stories: 2, dms: 0, thread: { per: 2, top: 2 } }, refresh: null, more: { maxTokens: 600, posts: 4, stories: 0, dms: 0 }, respond: { maxTokens: 300, slots: 3 }, replies: { maxTokens: 400, replies: 3 } },
-  light: { seed: { maxTokens: 900, posts: 6, stories: 3, dms: 0, thread: { per: 3, top: 2 } }, refresh: { maxTokens: 500, posts: 3, stories: 0, dms: 1, thread: { per: 3, top: 2 } }, more: { maxTokens: 700, posts: 5, stories: 0, dms: 0 }, respond: { maxTokens: 400, slots: 4 }, replies: { maxTokens: 400, replies: 3 } },
-  lively: { seed: { maxTokens: 1600, posts: 10, stories: 5, dms: 0, thread: { per: 5, top: 3 } }, refresh: { maxTokens: 800, posts: 3, stories: 1, dms: 1, thread: { per: 4, top: 2 } }, more: { maxTokens: 1200, posts: 8, stories: 0, dms: 0 }, respond: { maxTokens: 600, slots: 6 }, replies: { maxTokens: 600, replies: 5 } },
+  light: { seed: { maxTokens: 900, posts: 6, stories: 3, dms: 0, thread: { per: 3, top: 2 } }, refresh: { maxTokens: 800, posts: 5, stories: 1, dms: 1, thread: { per: 3, top: 2 } }, more: { maxTokens: 700, posts: 5, stories: 0, dms: 0 }, respond: { maxTokens: 500, slots: 5 }, replies: { maxTokens: 400, replies: 3 } },
+  lively: { seed: { maxTokens: 1600, posts: 10, stories: 5, dms: 0, thread: { per: 5, top: 3 } }, refresh: { maxTokens: 1300, posts: 7, stories: 2, dms: 2, thread: { per: 4, top: 3 } }, more: { maxTokens: 1200, posts: 8, stories: 0, dms: 0 }, respond: { maxTokens: 800, slots: 8 }, replies: { maxTokens: 600, replies: 5 } },
 });
 /* a Sync to chat: at most this many of the story's messages, newest kept,
    and room for that many more output tokens when it carries over 6 */
@@ -326,7 +330,7 @@ export function parseBatch(text) {
   const dms = [...listOf(value.dms), ...listOf(value.messages)].map((x) => ({
     from: str(pickFirst(x, ["from", "by", "author", "user", "handle"])).trim(),
     text: str(pickFirst(x, ["text", "content", "message"])) || (Array.isArray(x.parts) ? str(x.parts[0]) : ""),
-    ...(Array.isArray(x.parts) && x.parts.length ? { parts: x.parts.map(str).filter((t) => t.trim()).slice(0, 4) } : {}),
+    ...(Array.isArray(x.parts) && x.parts.length ? { parts: x.parts.map(str).filter((t) => t.trim()).slice(0, 6) } : {}),
     slot: str(x.slot).trim(),
     ...(x.end === true || x.end === "true" ? { end: true } : {}),
     ...(x.ago !== undefined ? { ago: x.ago } : {}),
@@ -556,7 +560,7 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
       if (info.role) person.role = info.role;
       if (info.typing) { person.traits = { ...(person.traits || {}), typing: info.typing }; person.traitsFrom = { ...(person.traitsFrom || {}), typing: "inferred" }; }
       if (info.followers !== undefined) {
-        const f = clampModelNumber(info.followers, FOLLOWER_BANDS[fame]);
+        const f = clampModelNumber(info.followers, FOLLOWER_LIMITS[fame]);
         if (f !== null) person.followers = f;
       }
       if (person.followers === undefined) person.followers = followersFor(r.key, fame);
@@ -737,7 +741,7 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
   /* a new phone starts clean: no messages at seed or setup */
   for (const d of onlyReplies || mode === "seed" || mode === "setup" ? [] : p.dms) {
     const slot = d.slot && slots.get(d.slot);
-    /* a burst: up to 4 bubbles in a row, checked as one message */
+    /* a burst: up to 6 bubbles in a row, checked as one message */
     const pieces = (d.parts?.length ? d.parts : [d.text]).map((t) => clean(typed(t), TEXT_LIMITS.dm)).filter(Boolean);
     const text = pieces[0] || "";
     if (!text) {
@@ -804,7 +808,7 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
         const v = parseCount(e.followers);
         if (v === null) continue;
         const rel = /^\s*[+-]/.test(str(e.followers));
-        const band = FOLLOWER_BANDS[fameOfKey(r.key)];
+        const band = FOLLOWER_LIMITS[fameOfKey(r.key)];
         const f = clampModelNumber((rel ? people[r.key].followers || 0 : 0) + v, band);
         if (f !== null) people[r.key] = { ...people[r.key], followers: f };
       }
@@ -816,7 +820,9 @@ export function mergeBatch(handset, parsed, { mode = "refresh", anchor, accounts
   if ((mode === "seed" || mode === "setup") && p.me) {
     const fromFame = h.me.traitsFrom?.fame;
     const fame = p.me.fame !== null && p.me.fame !== undefined && !fromFame ? p.me.fame : traitsOf(h.me).fame;
-    const followers = !h.me.followers && p.me.followers !== undefined ? clampModelNumber(p.me.followers, FOLLOWER_BANDS[fame]) : null;
+    const stated = !h.me.followers && p.me.followers !== undefined ? clampModelNumber(p.me.followers, FOLLOWER_LIMITS[fame]) : null;
+    /* a number far below what the tier means (a star at 9) is the model guessing: use an estimate inside the band */
+    const followers = stated === null ? null : stated >= FOLLOWER_BANDS[fame][0] / 3 ? stated : followersFor(YOU, fame);
     if (fame !== traitsOf(h.me).fame || followers !== null) {
       me = setMe(h, { ...(fame !== traitsOf(h.me).fame ? { fame } : {}), ...(followers !== null ? { followers } : {}), from: "inferred" }).me;
     }
@@ -1194,11 +1200,11 @@ export function storyAuthors(handset, characters = []) {
 }
 
 /* A follower count for an account the model gave none, inside its fame
-   band, seeded by its key (log-uniform, so most sit low in the band). */
+   band, seeded by its key (log-uniform). */
 export function followersFor(key, fame = 0) {
   const [lo, hi] = FOLLOWER_BANDS[Math.max(0, Math.min(3, fame | 0))];
   const r = rng(`${key}:followers`)();
-  return Math.round(Math.exp(Math.log(Math.max(1, lo)) + (Math.log(hi) - Math.log(Math.max(1, lo))) * r * r));
+  return Math.round(Math.exp(Math.log(Math.max(1, lo)) + (Math.log(hi) - Math.log(Math.max(1, lo))) * r));
 }
 
 /* ---------- the batch request ---------- */
@@ -1216,6 +1222,7 @@ const worldGoesOn = (u) =>
   `For a star: everything ${u} does online is an event. Fan accounts, stans, haters, gossip and meme pages, outlets: they screenshot ${u}'s likes, quote ${u}'s posts, argue in the replies, make memes about them. ` +
   `For a public figure: press, colleagues, fans, critics, and people dunking or defending in the quotes. For a locally known person: their scene, regulars, local accounts. ` +
   `For a private person: the people around them and the wider internet posting about its own things. ` +
+  `The story's established characters have their own lives online: they post, reply to each other, quote and tag each other and text each other without waiting for or involving ${u}. Something should always be happening. ` +
   "Accounts reply to, quote and repost each other all the time; reposts and quote posts are as common as new posts. Running bits and storylines in the feed move on.";
 
 /* what keeps a feed fun instead of bland */
@@ -1232,7 +1239,7 @@ const FORMAT =
   ' "accounts":[{"handle":"","name":"","bio":"one line","fame":0,"verified":false,"role":"one word, e.g. outlet, fan, friend","typing":"how they type, a few words"}],\n' +
   ' "posts":[{"id":"a","by":"handle","text":"","photo":"what a picture shows, if any","media":{"kind":"gif|video|poll|link","text":"what it shows, the poll question or the link title","dur":"0:14","options":["poll option","another"]},"replyTo":"id","quote":"id","repost":"id","heat":1,"ago":"15m","slot":"r1","replies":[{"by":"handle","text":""}]}],\n' +
   ' "stories":[{"id":"s1","by":"handle","text":"","photo":"","media":{"kind":"video","text":""},"replies":[{"by":"handle","text":"a comment"}]}],\n' +
-  ' "dms":[{"from":"handle","parts":["first bubble","second"],"slot":"r2","end":false}],\n' +
+  ' "dms":[{"from":"handle","parts":["k"],"slot":"r2","end":false}],\n' +
   ' "events":[{"post":"id","what":"viral|ratio|fades"},{"account":"handle","followers":"+12k"}],\n' +
   ' "topics":["running storyline in the feed, one line"],\n' +
   ' "payments":[{"from":"handle or payer","to":"handle or payee","amount":120,"note":"wages"}],\n' +
@@ -1242,7 +1249,7 @@ const FORMAT =
   "A comment on a story is a post with replyTo the story id; a post about a story sets \"story\" to its id. Famous accounts talk about famous people's stories; most stories are not discussed. " +
   "DMs are conversations that end: a goodnight, an \"ok, see you\", a reaction, or no answer at all closes one. " +
   "Nobody messages again while the owner has not answered their last message, and nobody writes into a closed conversation unless something new in the story or the world gives them a real reason. " +
-  "Mark a DM that closes the conversation with \"end\":true. An owed DM may be nothing: give its slot with \"text\":\"\". " +
+  "Bubbles in \"parts\" vary with the person and the moment: [\"k\"] for a one-word answer, [\"wait\",\"what\",\"you did WHAT\",\"call me\"] for someone excited. Mark a DM that closes the conversation with \"end\":true. An owed DM may be nothing: give its slot with \"text\":\"\". " +
   "heat 0.5-3 says how much attention a post gets; ago is how long ago it went up. Never write counts of likes. " +
   "\"payments\" records money to or from the phone's owner (@you) only when the story or the feed gives a reason (wages, a bill, a refund, a wire), in whole units. " +
   "A photo is described, not shown. Use the story's language, names, places and era; hashtags and emoji only where that person would. Never use em-dashes. " +
@@ -1272,18 +1279,18 @@ function closing(mode, u, b, level, owed, post, span, minutes, sync) {
   }
   if (mode === "more") return `Write older posts further down the feed, from before everything in [On the phone]: ${want}. Give each an "ago" older than the posts shown.`;
   if (mode === "respond") {
-    const only = level === "lively" ? "Then you may add one or two other items if they fit." : "Write only the owed items, nothing else.";
+    const only = level === "lively" ? "Then add two to four other items from the world: posts and quotes from established characters and accounts, a reply between two of them, a DM to someone." : "Then you may add one or two other items, such as a post from an established character.";
     return `Write the owed items in [Owed], each with its "slot" id: replies as posts with replyTo, DM answers as dms. ${owed.length ? "" : "Nothing is owed: return {}. "}${only}`;
   }
   if (sync) {
-    return `Write what appeared on ${u}'s phone while this part of the story played out: up to ${want}, fewer if it was quiet, and the owed items. When [On the phone] has posts, at least one new item is a quote or a repost of one of them. ` +
+    return `Write what appeared on ${u}'s phone while this part of the story played out: about ${want}, and the owed items. Established characters post and talk to each other on their own: at least one new post comes from one of them (not someone in the scene with ${u} right now), even if it is not about ${u}. When [On the phone] has posts, at least one new item is a quote or a repost of one of them. ` +
       `Posts and stories react to what happened only as far as people could know it; DMs come from people who would really text about it. Most of the feed goes on with people's own lives.${thread} ` +
       `Return "scene": when and where the story is now, in 2-6 words. Advance the running topics.`;
   }
   const passed = Number.isFinite(minutes) && minutes >= 1
     ? ` About ${spanLabel(minutes)} passed since the phone was last checked; give each post an "ago" inside that time; stories already up may get a few comments (posts with replyTo the story id).`
     : "";
-  return `Write what appeared since the phone was last checked: up to ${want}, fewer if this stretch was quiet, and any owed items. When [On the phone] has posts, at least one new item is a quote or a repost of one of them. New DMs start new conversations; a closed one is reopened only for a real new reason, at most one.${thread}${passed} Advance the running topics.`;
+  return `Write what appeared since the phone was last checked: about ${want}, and any owed items. Established characters who are not in the scene with ${u} post, reply to each other and text each other on their own, whether or not it is about ${u}: at least one new post comes from one of them. When [On the phone] has posts, at least one new item is a quote or a repost of one of them. New DMs start new conversations; a closed one is reopened only for a real new reason, at most one.${thread}${passed} Advance the running topics.`;
 }
 
 /* a thread's state for the prompt (phone.js threadState) */
@@ -1464,7 +1471,7 @@ export function phoneBatch({ mode = "refresh", handset, chat, persona, userName,
       }
       return `${s.id}: ${who(s)} replies to #${s.to}`;
     });
-    const dmNote = written.some((s) => s.kind === "dm") ? "\nEach owed DM is one answer (one or more \"parts\"); add \"end\":true when it closes the conversation." : "";
+    const dmNote = written.some((s) => s.kind === "dm") ? "\nEach owed DM is one answer (\"parts\": as many bubbles as that person would send: one, two, five; never settle on a number); add \"end\":true when it closes the conversation." : "";
     S.push(`[Owed]\n${lines.join("\n")}${dmNote}`);
   }
 

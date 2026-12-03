@@ -511,14 +511,14 @@ describe("review fixes", () => {
 
   it("on Light, story DMs past the slot cap stay pending for the next batch", async () => {
     let x = base("light");
-    for (const k of ["a", "b", "c", "d", "e"]) x = dmTo(x, `cast:${k}`, `Hi ${k}`);
+    for (const k of ["a", "b", "c", "d", "e", "f", "g"]) x = dmTo(x, `cast:${k}`, `Hi ${k}`);
     setHandset(x);
     requestPhone("a", { mode: "respond" }, deps()); await flush();
-    expect(batches()[0].user).toContain("r4:");
-    expect(batches()[0].user).not.toContain("r5:");
-    batches()[0].finish(JSON.stringify({ dms: ["a", "b", "c", "d"].map((k, i) => ({ from: k, text: `yo ${k}`, slot: `r${i + 1}` })) })); await flush();
+    expect(batches()[0].user).toContain("r5:");
+    expect(batches()[0].user).not.toContain("r6:");
+    batches()[0].finish(JSON.stringify({ dms: ["a", "b", "c", "d", "e"].map((k, i) => ({ from: k, text: `yo ${k}`, slot: `r${i + 1}` })) })); await flush();
     expect(h().tick.pending).toBe(true);
-    expect(owedSlots({ handset: h(), messages: chat().messages }).map((o) => o.by)).toContain("cast:e");
+    expect(owedSlots({ handset: h(), messages: chat().messages }).map((o) => o.by)).toContain("cast:f");
   });
 });
 

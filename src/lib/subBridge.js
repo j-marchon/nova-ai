@@ -81,14 +81,14 @@ export const SUBSCRIPTION_MODELS = {
   "gemini-web": [],
 };
 
-const PROVIDER_NAME = { antigravity: "Antigravity", claude: "Claude", openai: "ChatGPT", "gemini-web": "Gemini app" };
-
-/* One picker row, OpenRouter-shaped: "<provider>/<model>", price 0. */
+/* One picker row, OpenRouter-shaped: "<provider>/<model>", price 0. The
+   service is the id's prefix (owned_by too); Nova shows its mark, so the
+   name carries no "(Claude)". */
 export function modelEntry(provider, upstreamId, { name, ctx } = {}) {
   return {
     id: `${provider}/${upstreamId}`,
     object: "model",
-    name: `${name || upstreamId} (${PROVIDER_NAME[provider] || provider})`,
+    name: name || upstreamId,
     owned_by: provider,
     context_length: ctx || null,
     pricing: { prompt: "0", completion: "0" },

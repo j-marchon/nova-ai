@@ -63,7 +63,7 @@ it("a saved reply moves a Lively phone on by itself, as one quiet job labelled P
   expect(phoneSides()[0].system).toContain("You run the social media on Ana's phone");
   expect(phoneSides()[0].system).toContain("Typing, not writing");
   expect(phoneSides()[0].user).toContain("[The story since Ana's phone was last checked]");
-  expect(phoneSides()[0].maxTokens).toBe(800);
+  expect(phoneSides()[0].maxTokens).toBe(1300);
 
   await act(async () => phoneSides()[0].finish(TICK)); await flush();
   const h = chat().handset;
@@ -84,12 +84,11 @@ it("a phone that is on but not set up sets itself up after a story reply (profil
   expect(phoneJobs()[0]).toMatchObject({ label: "Phone setup" });
 });
 
-it("Light moves on every third story reply, or at once when the reply touches phones or money", async () => {
+it("Light moves on every second story reply, or at once when the reply touches phones or money", async () => {
   const { phoneBeatDue } = await import("../src/pages/chat/phoneJob.js");
   const withReplies = (n, last = "She nods.") => ({ handset: seeded("light"), messages: [{ id: "u0", role: "user", content: "Hi" }, ...Array.from({ length: n }, (_, i) => ({ id: `r${i}`, role: "assistant", content: i === n - 1 ? last : "She nods." }))] });
   expect(phoneBeatDue(withReplies(1))).toBe(false);
-  expect(phoneBeatDue(withReplies(2))).toBe(false);
-  expect(phoneBeatDue(withReplies(3))).toBe(true);
+  expect(phoneBeatDue(withReplies(2))).toBe(true);
   expect(phoneBeatDue(withReplies(1, "Her phone buzzes on the table."))).toBe(true);
   expect(phoneBeatDue(withReplies(1, 'She smirks. <phone from="Jo">u up</phone>'))).toBe(true);
   expect(phoneBeatDue({ ...withReplies(1), handset: seeded("lively") })).toBe(true);

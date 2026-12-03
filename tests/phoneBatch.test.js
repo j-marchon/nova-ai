@@ -130,7 +130,7 @@ describe("mergeBatch", () => {
     expect(h.posts[0].ago).toBe(120);
     expect(h.tick.seeded).toBe(true);
     expect(h.me.fame).toBe(3);
-    expect(h.me.followers).toBe(300000);
+    expect(h.me.followers).toBeGreaterThanOrEqual(300000);
     expect(h.people["npc:news"]).toMatchObject({ verified: true, role: "outlet", fame: 3 });
     expect(h.posts[0].pot.likes).toBeLessThanOrEqual(800000);
   });
@@ -146,7 +146,7 @@ describe("mergeBatch", () => {
     const before = h.posts[0].pot.likes;
     h = mergeBatch(h, { events: [{ post: id, what: "viral" }, { account: "bob", followers: "+999M" }] }, { ...opts, anchor: A });
     expect(h.posts[0].pot.likes).toBeGreaterThan(before);
-    expect(h.people["npc:bob"].followers).toBe(30000);
+    expect(h.people["npc:bob"].followers).toBe(3000000);
   });
   it("clears tick.error on a merge", () => {
     const h = normalizeHandset({ ...h0(), tick: { n: 0, pending: false, seeded: false, error: { message: "x" } } });
@@ -214,8 +214,8 @@ describe("the request", () => {
   it("budgets per level and mode", () => {
     const max = (level, mode) => phoneBatch({ mode, handset: h0(level), persona: { name: "Ana" } }).maxTokens;
     expect([max("off", "seed"), max("off", "more"), max("off", "respond")]).toEqual([700, 600, 300]);
-    expect([max("light", "seed"), max("light", "refresh"), max("light", "more"), max("light", "respond")]).toEqual([900, 500, 700, 400]);
-    expect([max("lively", "seed"), max("lively", "refresh"), max("lively", "more"), max("lively", "respond")]).toEqual([1600, 800, 1200, 600]);
+    expect([max("light", "seed"), max("light", "refresh"), max("light", "more"), max("light", "respond")]).toEqual([900, 800, 700, 500]);
+    expect([max("lively", "seed"), max("lively", "refresh"), max("lively", "more"), max("lively", "respond")]).toEqual([1600, 1300, 1200, 800]);
     expect(BUDGETS.off.refresh).toBeNull();
     expect(budgetOf("light", "seed")).toMatchObject({ posts: 6, stories: 3, dms: 0 });
   });
@@ -229,7 +229,7 @@ describe("the request", () => {
     expect(slots[0]).toMatchObject({ id: "r1", kind: "dm", by: "char:mira", story: true, what: "answer", lines: ["See you tonight?"] });
     const req = phoneBatch({ mode: "respond", handset: h, messages, characters, persona: { name: "Ana" }, seed: "fixed" });
     expect(req.user).toContain("[Owed]\nr1: @mira_sol answers Ana's message: \"See you tonight?\" (dm)");
-    expect(req.user).toContain("Each owed DM is one answer (one or more \"parts\"); add \"end\":true when it closes the conversation.");
+    expect(req.user).toContain("Each owed DM is one answer (\"parts\": as many bubbles as that person would send: one, two, five; never settle on a number); add \"end\":true when it closes the conversation.");
     expect(req.user).toContain("- messaged @mira_sol: See you tonight?");
     expect(req.user).toContain("[Ana did]");
     expect(req.user).toContain(`replied to #${target}`);
@@ -239,7 +239,7 @@ describe("the request", () => {
     for (let i = 0; i < 12; i++) h = addMessage(h, "char:mira", `line ${i}`, A);
     h = instant(h, "char:mira");
     const req = phoneBatch({ mode: "respond", handset: h, messages, characters, persona: { name: "Ana" }, chat: { scene: { text: "Mira is at work." } } });
-    expect(req.maxTokens).toBe(400);
+    expect(req.maxTokens).toBe(500);
     const part = req.user.split("[Texting Mira Sol (@mira_sol)]\n")[1];
     expect(part).toContain("paints at night");
     expect(part).toContain("line 11");
@@ -249,7 +249,7 @@ describe("the request", () => {
     expect(part).toContain("Thread state: Ana wrote last; answers come only through [Owed].");
     expect(part).toContain("They may end the conversation (mark \"end\":true) or send nothing.");
     expect(req.user).toContain("Mira is at work.");
-    expect(req.user).toContain("Write only the owed items");
+    expect(req.user).toContain("Then you may add one or two other items");
   });
   it("a DM slot answer is filled; a story character's missed answer is offered once more, then none comes", () => {
     const h = instant(addMessage(h0("light"), "char:mira", "hey", A), "char:mira");
@@ -327,7 +327,7 @@ describe("wealth, first counts, replies mode, payments", () => {
     expect(phoneBatch({ mode: "seed", handset: h0("lively"), ...opts }).user).toMatch(/top 3 posts write up to 5 replies/);
     expect(phoneBatch({ mode: "seed", handset: h0("light"), ...opts }).user).toMatch(/top 2 posts write up to 3 replies/);
     /* a refresh runs after every story reply on Lively: a smaller thread */
-    expect(phoneBatch({ mode: "refresh", handset: h0("lively"), ...opts }).user).toMatch(/top 2 posts write up to 4 replies/);
+    expect(phoneBatch({ mode: "refresh", handset: h0("lively"), ...opts }).user).toMatch(/top 3 posts write up to 4 replies/);
   });
   const withPost = (level) => mergeBatch(h0(level), { posts: [{ by: "bob", text: "root post" }] }, { ...opts, mode: "seed" });
   it("replies mode: budget, one post only, merged with its ref under the cap", () => {

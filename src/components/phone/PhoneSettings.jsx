@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useState } from "react";
 import { Segmented, TextInput, ToggleRow } from "../ui.jsx";
 import { formatTokens } from "../../lib/tokens.js";
-import { setLevel, setMe, traitsOf, usageOf } from "../../lib/phone.js";
+import { compactCount, parseCount, setLevel, setMe, traitsOf, usageOf } from "../../lib/phone.js";
 
 /* ---------- the phone's settings page (Settings on the home screen) ----------
 
@@ -69,6 +69,7 @@ export function PhoneSettings({ ctx }) {
           <Segmented options={FAME_OPTIONS} value={me.fame ?? 0} onChange={(fame) => ctx.act((x) => setMe(x, { fame }))} />
         </div>
       </div>
+      <FollowersField label="Your followers" value={me.followers} onCommit={(followers) => ctx.act((x) => setMe(x, { followers }))} />
       <div>
         <p id="phone-wealth" className="mb-1.5 px-1 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">How much money you have</p>
         <div aria-labelledby="phone-wealth" role="group" data-testid="phone-wealth">
@@ -170,5 +171,29 @@ function Usage({ ctx }) {
         )}
       </div>
     </section>
+  );
+}
+
+/* A count you type ("250000", "1.2M"); empty or not a number leaves it as it was. */
+export function FollowersField({ label, value, onCommit }) {
+  const [draft, setDraft] = useState(null);
+  const commit = () => {
+    const n = draft == null ? null : parseCount(draft);
+    if (n !== null && n >= 0 && n !== value) onCommit(n);
+    setDraft(null);
+  };
+  return (
+    <label className="block min-w-0" data-testid="followers-field">
+      <span className="mb-1 block px-1 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">{label}</span>
+      <TextInput
+        value={draft ?? (Number.isFinite(value) ? compactCount(value) : "")}
+        placeholder="e.g. 250K or 1.2M"
+        onFocus={() => setDraft(Number.isFinite(value) ? String(value) : "")}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+        aria-label={label}
+      />
+    </label>
   );
 }

@@ -20,7 +20,7 @@ import { bootUpdateCheck, installUpdate, shortVersion } from "./lib/updates.js";
 import { edgeBack, isIOS } from "./lib/platform.js";
 import { ChatSkeleton, NovaMark, useNeedsSetup, PageSkeleton, ScreenSkeleton, topModal } from "./components/ui.jsx";
 import { findBridgeOnce, pageHost } from "./lib/bridgeFind.js";
-import { activeProvider, patchProvider } from "./lib/providers.js";
+import { activeProvider, bridgeTrusted, learnBridge, patchProvider } from "./lib/providers.js";
 import { saveFile, fillNames } from "./lib/cards.js";
 import { DEFAULT_AUTHORS_NOTE, greetingsOf, userNameOf } from "./lib/data.js";
 import { castMember } from "./lib/scope.js";
@@ -262,15 +262,19 @@ function Nova({ data, setData }) {
     if (!loaded) return;
     const moveTo = ({ base, health }) => update((d) => {
       const entry = (d.settings.providers || []).find((p) => p.preset === "nova-bridge");
+      /* a paired device moves only between the addresses its Bridge said it has (home, Tailscale) */
+      if (!entry || (entry.key && !bridgeTrusted(entry, base))) return d;
       const lan = health?.lan || d.settings.bridgeLan || "";
-      if (!entry || (entry.key && entry.base !== base) || (entry.base === base && lan === d.settings.bridgeLan)) return d;
-      return { ...d, settings: { ...d.settings, ...patchProvider(d.settings, entry.id, { base }), bridgeLan: lan } };
+      const tailnet = health?.tailnet || d.settings.bridgeTailnet || "";
+      const learned = learnBridge(entry, base, health);
+      if (entry.base === base && lan === d.settings.bridgeLan && tailnet === (d.settings.bridgeTailnet || "") && !learned) return d;
+      return { ...d, settings: { ...d.settings, ...patchProvider(d.settings, entry.id, { base, ...learned }), bridgeLan: lan, bridgeTailnet: tailnet } };
     });
     const check = () => {
       const s = dataRef.current?.settings;
       const p = s && activeProvider(s);
       if (p?.preset !== "nova-bridge") return;
-      findBridgeOnce({ saved: p.base, lan: s.bridgeLan, pageHost: pageHost() })
+      findBridgeOnce({ saved: p.base, lan: s.bridgeLan, tailnet: s.bridgeTailnet, pageHost: pageHost() })
         .then((hit) => { if (hit) moveTo(hit); })
         .catch((e) => console.error("Nova Bridge lookup failed", e));
     };
@@ -727,8 +731,8 @@ function Nova({ data, setData }) {
       data-drawer={drawer ? (listOpen ? "open" : "closed") : undefined}
       data-scene={sceneSet ? "1" : undefined}
       style={{
-        "--acc": light ? "#000" : "#fff",
-        "--on-acc": light ? "#fff" : "#000",
+        "--acc": light ? "#000" : "#e3e3e3",
+        "--on-acc": light ? "#fff" : "#131313",
         "--nv-bubble-scale": normalizeBubbleScale(ap.bubbleScale),
       }}
     >

@@ -515,7 +515,7 @@ function labelled(handset, c, parsed) {
 /* What the story mentions that the phone should hear about soon. */
 const PHONE_WORDS = /<phone\b|\b(phone|texts?|texted|texting|messag\w*|dms?|posts?|posted|feed|stor(y|ies)|followers?|online|money|paid|pays?|transfer\w*|wire[ds]?|venmo|bank)\b/i;
 /* Light runs every PHONE_LIGHT_EVERY story replies, or sooner on PHONE_WORDS */
-export const PHONE_LIGHT_EVERY = 3;
+export const PHONE_LIGHT_EVERY = 2;
 
 /* Whether a story reply should move the phone on (pure, for tests): never
    when it is off; Lively after every reply; Light every third, or sooner

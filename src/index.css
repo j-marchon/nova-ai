@@ -76,18 +76,19 @@ html, body { overscroll-behavior: none; overflow-x: clip; }
 :root, [data-theme="dark"] {
   color-scheme: dark;
   /* In OKLCH, so lightness steps read as even steps. The page stays true
-     black; what sits on it gets lighter the higher it is (cards and blocks,
-     then controls, then sheets and menus), which is how depth reads in the
-     dark without shadows. */
-  --nv-bg: oklch(0 0 0); --nv-surface: oklch(0 0 0); --nv-ink: oklch(1 0 0); --nv-user: oklch(0 0 0); --nv-control-ink: oklch(0.77 0 0);
-  --nv-muted: oklch(1 0 0 / .56); --nv-faint: oklch(1 0 0 / .47); /* 4.7:1 on black (WCAG AA text) */ --nv-control-base: oklch(1 0 0 / .06); --nv-control-edge-base: oklch(1 0 0 / .12);
-  --nv-hairline: oklch(1 0 0 / .1); --nv-hairline-strong: oklch(1 0 0 / .22); --nv-grid: oklch(1 0 0 / .045);
-  --nv-raised-base: oklch(0.145 0 0); --nv-pane-base: oklch(0.185 0 0); --nv-scrim: oklch(0 0 0 / .72); --nv-grain-o: .09;
+     a very dark grey, never pure black (Material's dark surface, #131313);
+     what sits on it gets lighter the higher it is (cards and blocks #1f1f1f,
+     then controls, then sheets and menus #2a2a2a), which is how depth reads
+     in the dark. Text is off-white, not pure white, so it does not glare. */
+  --nv-bg: oklch(0.187 0 0); --nv-surface: oklch(0.187 0 0); --nv-ink: oklch(0.92 0 0); --nv-user: oklch(0.187 0 0); --nv-control-ink: oklch(0.77 0 0);
+  --nv-muted: oklch(1 0 0 / .6); --nv-faint: oklch(1 0 0 / .5); /* 4.7:1 on the sheets, 5.3:1 on the page (WCAG AA text) */ --nv-control-base: oklch(1 0 0 / .06); --nv-control-edge-base: oklch(1 0 0 / .12);
+  --nv-hairline: oklch(1 0 0 / .1); --nv-hairline-strong: oklch(1 0 0 / .22); --nv-grid: oklch(1 0 0 / .04);
+  --nv-raised-base: oklch(0.239 0 0); --nv-pane-base: oklch(0.285 0 0); --nv-scrim: oklch(0 0 0 / .6); --nv-grain-o: .07;
   /* chat bubbles: greys that stand off the page (lighter on dark), never
      plain white or black; the user's a step stronger than the character's */
-  --nv-bubble-ai: oklch(0.26 0 0); --nv-bubble-user: oklch(0.36 0 0);
-  --acc: oklch(1 0 0); --acc-2: oklch(1 0 0); --acc-3: oklch(1 0 0); --on-acc: oklch(0 0 0);
-  --color-white: oklch(1 0 0); --color-black: oklch(0 0 0);
+  --nv-bubble-ai: oklch(0.293 0 0); --nv-bubble-user: oklch(0.348 0 0);
+  --acc: oklch(0.92 0 0); --acc-2: oklch(0.92 0 0); --acc-3: oklch(0.92 0 0); --on-acc: oklch(0.187 0 0);
+  --color-white: oklch(0.92 0 0); --color-black: oklch(0.187 0 0);
   /* the one colour outside the greys: deleting, and nothing else */
   --nv-danger: oklch(0.6 0.21 25); --nv-on-danger: oklch(1 0 0);
 }
@@ -201,7 +202,7 @@ video[aria-hidden] { pointer-events: none; }
 .nv-root .nv-spin:not(svg)[class*="border"] { border-color: transparent; border-top-color: currentColor; }
 .nv-root .nv-composer:focus-within { outline: none; }
 
-/* Faint hairlines separate controls without lifting the AMOLED background. */
+/* Faint hairlines separate controls without lifting the dark background. */
 .nv-root :where(.nv-btn--secondary:not([data-inverted="1"]),.nv-btn--danger,button[class*="border"]:not([data-on="1"]):not([aria-pressed="true"]):not([aria-checked="true"]):not([data-highlight="1"]),input:not([type="range"]):not([type="file"]),textarea,select,.nv-group[role="radiogroup"],.nv-nav-dock,.nv-composer) {
   border: 1px solid var(--nv-control-edge);
   border-color: var(--nv-control-edge) !important;
@@ -499,6 +500,8 @@ html[data-skin="minimal"] .nv-root { --nv-shadow: none; --nv-lamp-line: transpar
 .nv-root .nv-sheet { border: 1px solid var(--nv-line) !important; border-bottom: 0 !important; border-radius: var(--nv-r-sheet) var(--nv-r-sheet) 0 0; }
 @media(min-width:640px) { .nv-root .nv-sheet:not([data-full="1"]) { border-bottom: 1px solid var(--nv-line) !important; border-radius: var(--nv-r-sheet); } }
 .nv-root .nv-sheet[data-popup] { border: 1px solid var(--nv-line) !important; border-radius: var(--nv-r-sheet); max-height: calc(84dvh / var(--nv-ui-scale)); }
+/* a floating layer on dark grey: one soft black shadow under it (lighter surface does the rest) */
+html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet[data-popup], html[data-skin="minimal"] .nv-root[data-theme="dark"] .nv-sheet[data-popup] { box-shadow: 0 16px 40px oklch(0 0 0 / .45); }
 .nv-sheet-handle { width: 36px; height: 4px; border-radius: 99px; background: var(--nv-line-strong); }
 
 /* blocks: numbered settings sections */
@@ -570,7 +573,7 @@ html[data-skin="minimal"] .nv-root { --nv-shadow: none; --nv-lamp-line: transpar
    Only the background: the chat is a solid black or white page (a chat's own
    background picture still shows). Its header, messages, buttons and message
    box keep the skin; so do the rail, the chat list, the sheets and the phone. */
-:root .nv-root .nv-chat-root.nv-chat-root[data-plain="dark"] { background: oklch(0 0 0) !important; }
+:root .nv-root .nv-chat-root.nv-chat-root[data-plain="dark"] { background: oklch(0.187 0 0) !important; }
 :root .nv-root .nv-chat-root.nv-chat-root[data-plain="light"] { background: oklch(1 0 0) !important; }
 /* the effects over the layers */
 .nv-scene-glint {
@@ -682,6 +685,24 @@ html[data-skin="minimal"] .nv-root { --nv-shadow: none; --nv-lamp-line: transpar
 .nv-edit-box { width: 100%; border: 1px solid var(--nv-edge-ink) !important; border-radius: var(--nv-r-card); background: var(--nv-pane-base); }
 /* the story editor is the whole page, not a field in a box */
 .nv-root .nv-story-text { border: 0 !important; border-radius: 0; background: transparent !important; }
+/* the story editor (StoryPage): the field's own letters are hidden and the layer
+   under it draws them with their bold and italic. Bold is a thickened stroke,
+   not a heavier face, so no letter changes width and the caret stays true. */
+.nv-root .nv-story-mirror, .nv-root .nv-story-field { font: inherit; letter-spacing: normal; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; overflow-y: scroll; box-sizing: border-box; margin: 0; }
+.nv-root .nv-story-mirror { pointer-events: none; scrollbar-color: transparent transparent; }
+.nv-root .nv-story-mirror::-webkit-scrollbar-thumb { background: transparent; }
+.nv-root .nv-story-field { color: transparent; -webkit-text-fill-color: transparent; caret-color: var(--nv-ink); }
+.nv-root .nv-story-field::placeholder { -webkit-text-fill-color: var(--nv-faint); color: var(--nv-faint); }
+.nv-root .nv-story-field::selection { background: color-mix(in srgb, var(--acc) 35%, transparent); }
+.nv-story-mirror .nv-fmt-b { -webkit-text-stroke: .035em currentColor; }
+.nv-story-mirror .nv-fmt-i { font-style: italic; }
+.nv-story-mirror .nv-fmt-mark { color: var(--nv-faint); -webkit-text-stroke: 0; font-style: normal; }
+/* the story's read view (StoryPage): the marks drawn, at the text's own size */
+.nv-story-read .nv-story-h1 { font-size: 1.6em; font-weight: 650; letter-spacing: -.02em; line-height: 1.25; }
+.nv-story-read .nv-story-h2 { font-size: 1.3em; font-weight: 600; line-height: 1.3; }
+.nv-story-read .nv-story-h3 { font-size: 1.1em; font-weight: 600; }
+.nv-story-read .nv-story-quote { padding-left: 1em; border-left: 2px solid var(--nv-line-strong); color: var(--nv-muted); white-space: pre-wrap; }
+.nv-story-read .nv-story-break { text-align: center; letter-spacing: .6em; color: var(--nv-faint); }
 .nv-edit-box textarea { display: block; width: 100%; border: 0 !important; background: transparent !important; resize: none; outline: none; padding: 12px 14px; font-size: 15px; line-height: 1.6; min-height: 72px; border-radius: var(--nv-r-card); }
 .nv-edit-bar { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; min-height: 44px; border-top: 1px solid var(--nv-line) !important; }
 .nv-edit-tip { font-size: 11.5px; line-height: 1.3; color: var(--nv-faint); }
@@ -809,7 +830,7 @@ html[data-skin="minimal"] .nv-root { --nv-shadow: none; --nv-lamp-line: transpar
    and none of the app's border and motion rules reach it. */
 .nv-splash {
   position: fixed; inset: 0; z-index: 100000; display: grid; place-items: center;
-  background: oklch(0 0 0); color: oklch(1 0 0); font-family: var(--nv-font);
+  background: oklch(0.187 0 0); color: oklch(0.92 0 0); font-family: var(--nv-font);
   -webkit-font-smoothing: antialiased; overflow: hidden;
 }
 .nv-splash-stage { display: flex; flex-direction: column; align-items: center; will-change: transform, filter; }

@@ -572,10 +572,8 @@ describe("ChatPage Image Generation Integration", () => {
     const chatImg = host.querySelector('img[src="data:image/png;base64,mockLibraryScene"]');
     expect(chatImg).toBeDefined();
 
-    // the chat's ⋮ menu, then Picture the scene
-    await act(async () => host.querySelector('button[aria-label="Chat settings"]').click());
-    await flush();
-    await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === "Scene art").click());
+    // the composer's + menu, then Picture the scene
+    await act(async () => host.querySelector('button[aria-label="More options"]').click());
     await flush();
     const vizRow = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Picture the scene"));
     expect(vizRow).toBeDefined();

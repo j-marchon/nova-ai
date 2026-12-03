@@ -282,39 +282,37 @@ async function ensureOpenAIAuth(force = false) {
 const modelCache = new Map();
 const MODEL_TTL = 30000;
 const modelLoads = new Map();
-const cachedModels = (provider) => {
-  const hit = modelCache.get(provider);
-  return hit && Date.now() - hit.at < MODEL_TTL ? hit.list : [];
-};
+/* the last list read, however old: only a sign-out or a new sign-in clears it */
+const cachedModels = (provider) => modelCache.get(provider)?.list || [];
 
+/* A failed, empty or slow read keeps the last list instead of dropping the
+   service from Nova's picker; a slow read goes on and fills the cache when it
+   ends, so the next ask has it. */
 async function upstreamModels(provider) {
   const hit = modelCache.get(provider);
   if (hit && Date.now() - hit.at < MODEL_TTL) return hit.list;
-  if (modelLoads.has(provider)) return modelLoads.get(provider);
-  const pending = (async () => {
-    try {
-      const rows = await withTimeout(LISTERS[provider](), 8000);
+  let pending = modelLoads.get(provider);
+  if (!pending) {
+    pending = LISTERS[provider]().then((rows) => {
       const list = [...new Map(rows.filter((m) => m.id).map((m) => [m.id, m])).values()]
         .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      if (!list.length) throw new Error("no models listed");
       modelCache.set(provider, { at: Date.now(), list });
       return list;
-    } catch {
-      modelCache.delete(provider);
-      return [];
-    } finally {
-      modelLoads.delete(provider);
-    }
-  })();
-  modelLoads.set(provider, pending);
-  return pending;
+    }).finally(() => modelLoads.delete(provider));
+    pending.catch(() => {});
+    modelLoads.set(provider, pending);
+  }
+  return withTimeout(pending, 8000).catch(() => cachedModels(provider));
 }
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms).unref?.())]);
 const knownName = (provider, id) => SUBSCRIPTION_MODELS[provider].find((m) => m.id === `${provider}/${id}`) || {};
 
 const LISTERS = {
+  /* one `agy models` run: agyStatus would run it a second time and, on a slow
+     computer, push the read past the 8 s the list waits */
   async antigravity() {
-    if (!(await agyStatus()).loggedIn) throw notConnected("Antigravity");
     return (await agyModels()).map((m) => modelEntry("antigravity", m.id, { name: m.name, ctx: knownName("antigravity", m.id).ctx }));
   },
   async claude() {
@@ -489,8 +487,10 @@ async function handleImages(req, res) {
   if (!prompt) throw new UpstreamError("prompt is required.", 400);
   if (!connectedProviders().includes("openai")) throw new UpstreamError("Pictures need ChatGPT. Connect a ChatGPT subscription in the Bridge window.", 501);
   let model = String(payload.model || "").replace(/^openai\//, "").trim();
+  const list = (await upstreamModels("openai").catch(() => [])).map((m) => m.id.replace(/^openai\//, "")).filter((id) => !/review/i.test(id));
+  /* a name that is not one of ChatGPT's (a Gemini or Claude model left over from the chat) is ignored: the Bridge picks */
+  if (model && list.length && !list.includes(model)) model = "";
   if (!model) {
-    const list = (await upstreamModels("openai").catch(() => [])).map((m) => m.id.replace(/^openai\//, "")).filter((id) => !/review/i.test(id));
     /* the light model is plenty to call the picture tool */
     model = list.find((id) => /luna|mini/i.test(id)) || list[0] || "";
   }
@@ -1090,7 +1090,31 @@ const peerAddress = (req) => String(req.socket.remoteAddress || "").replace(/^::
    dropped before it is read. Each approved device is tied to the network
    it was approved on. */
 const ipNum = (ip) => ip.split(".").reduce((n, b) => (n * 256) + Number(b), 0);
-export function networkOf(address) {
+
+/* ---------- Tailscale ----------
+
+   With Tailscale on this computer and on a phone (same account), the phone
+   reaches the Bridge at this computer's Tailscale address from anywhere:
+   no port forwarding, nothing exposed to the internet. Tailscale's own
+   sign-in is what admits a device to the tailnet; the Bridge still asks
+   for its approval code. 100.64.0.0/10 is also carrier-grade NAT, so a
+   peer there counts only while this computer has a Tailscale adapter. */
+export const TAILNET = "tailnet";
+export const inTailnetRange = (ip) => isIP(ip) === 4 && /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip);
+export function tailnetIp(interfaces = os.networkInterfaces()) {
+  for (const [name, list] of Object.entries(interfaces)) {
+    if (!/tailscale|utun/i.test(name)) continue;
+    const n = (list || []).find((a) => a.family === "IPv4" && inTailnetRange(a.address));
+    if (n) return n.address;
+  }
+  return "";
+}
+
+/* `local`: the address on this computer the connection came in on. Only a
+   connection that arrived on the Tailscale adapter is the tailnet; a
+   100.64/10 neighbour on a carrier-NAT Wi-Fi arrives on the Wi-Fi. */
+export function networkOf(address, local = "", ts = tailnetIp()) {
+  if (inTailnetRange(address) && ts && local === ts) return TAILNET;
   if (isIP(address) !== 4 || !PRIVATE_HOST(address)) return null;
   for (const list of Object.values(os.networkInterfaces())) {
     for (const n of list || []) {
@@ -1110,7 +1134,7 @@ export function networkOf(address) {
 /* this computer, or a device on its own network; `net` for the latter */
 function peerOf(req) {
   if (isLoopback(req)) return { ok: true, net: null };
-  const net = networkOf(peerAddress(req));
+  const net = networkOf(peerAddress(req), String(req.socket.localAddress || "").replace(/^::ffff:/, ""));
   return { ok: !!net, net };
 }
 
@@ -1152,7 +1176,7 @@ function lanAddresses() {
   const out = [];
   for (const [name, list] of Object.entries(os.networkInterfaces())) {
     for (const n of list || []) {
-      if (n.family !== "IPv4" || n.internal || n.address.startsWith("169.254.")) continue;
+      if (n.family !== "IPv4" || n.internal || n.address.startsWith("169.254.") || inTailnetRange(n.address)) continue;
       /* virtual adapters (WSL, Hyper-V, VirtualBox, Docker) are not reachable from a phone */
       const virtual = /vethernet|virtual|vmware|vbox|docker|wsl|hyper-v|loopback/i.test(name);
       out.push({ address: n.address, virtual });
@@ -1166,10 +1190,19 @@ function getLocalIp() {
   return all.find((a) => a.startsWith("192.168.")) || all.find((a) => /^(10|172)\./.test(a)) || all[0] || "";
 }
 
-function statusPayload(full, admin = true) {
+/* this computer's own addresses, told to anyone who may reach it: a paired
+   device keeps them, so it can follow the Bridge home and away */
+function addresses() {
+  const ip = getLocalIp();
+  const ts = tailnetIp();
+  return { lan: LAN && ip ? `http://${ip}:${PORT}/v1` : null, tailnet: LAN && ts ? `http://${ts}:${PORT}/v1` : null };
+}
+
+/* `reveal`: the caller may learn this computer's addresses (no web page
+   but Nova's own; a native app sends no Origin) */
+function statusPayload(full, admin = true, reveal = full) {
   if (full) autoDiscoverCliCredentials();
-  const ip = full ? getLocalIp() : null;
-  const base = { ok: true, name: full ? os.hostname() : "Nova Bridge", port: PORT, lan: LAN && ip ? `http://${ip}:${PORT}/v1` : null, locked: true };
+  const base = { ok: true, name: full ? os.hostname() : "Nova Bridge", port: PORT, ...(reveal ? addresses() : { lan: null, tailnet: null }), locked: true };
   if (!full) return { ...base, providers: {}, models: [] };
   const providers = {};
   for (const p of SUBSCRIPTION_PROVIDERS) {
@@ -1512,7 +1545,7 @@ export const server = http.createServer(async (req, res) => {
   try {
     /* health answers everyone allowed, but tells a device without the key only that it is locked */
     if (req.method === "GET" && (pathname === "" || pathname === "/health" || pathname === "/v1/health")) {
-      return json(res, 200, { ...statusPayload(key !== false && trustedOrigin, !!req.isAdmin || isLoopback(req)), management: !!req.isAdmin && trustedOrigin });
+      return json(res, 200, { ...statusPayload(key !== false && trustedOrigin, !!req.isAdmin || isLoopback(req), trustedOrigin), management: !!req.isAdmin && trustedOrigin });
     }
     if (req.method === "POST" && ["/pair/request", "/pair/status"].includes(pathname)) {
       const deadline = setTimeout(() => req.destroy(), 5000);
@@ -1650,7 +1683,6 @@ const bridgeFlow = (id) => {
 export function bridgeInfo() {
   const now = Date.now();
   if (authStore.claude) checkClaude();
-  const ip = getLocalIp();
   const connected = connectedProviders();
   const models = connected.flatMap((p) => cachedModels(p));
   /* every approved device, with what it did lately; the live entries of
@@ -1664,7 +1696,7 @@ export function bridgeInfo() {
     running: server.listening,
     port: PORT,
     local: `http://localhost:${PORT}/v1`,
-    lan: LAN && ip ? `http://${ip}:${PORT}/v1` : null,
+    ...addresses(),
     startedAt: stats.startedAt,
     active: stats.active,
     requests: stats.requests,
@@ -1728,6 +1760,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
 ⚡ Nova Bridge is running
    This computer:   http://localhost:${PORT}/v1
    Other devices:   ${LAN && ip ? `${ip} (same network, approved in the Bridge window)` : "disabled (this computer only)"}
+   Tailscale:       ${!LAN ? "disabled" : tailnetIp() ? `${tailnetIp()} (your devices, from anywhere)` : "not found (install it to reach this computer away from home)"}
    Connected:       ${active.length ? active.join(", ") : "nothing yet — Nova → Settings → Nova Bridge"}
 `);
     if (process.platform === "win32") console.log("   If Windows asks whether Node.js may use the network, allow Private networks so your phone can reach it.\n");

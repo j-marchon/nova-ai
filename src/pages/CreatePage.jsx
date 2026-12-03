@@ -12,6 +12,7 @@ import { importCardFile } from "../lib/cards.js";
 import { clip } from "../lib/util.js";
 import { greetingsOf } from "../lib/data.js";
 import { parseLorebook } from "../lib/lore.js";
+import { importStory } from "../lib/storyMode.js";
 import { dropCharacter } from "../lib/scope.js";
 import { removeWithUndo } from "../lib/removal.js";
 
@@ -50,6 +51,27 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
   const [importNote, setImportNote] = useState(null);
   const fileRef = useRef(null);
   const loreRef = useRef(null);
+  const storyFileRef = useRef(null);
+
+  /* Story files: Nova's own, a KoboldAI save, or text and Markdown. A
+     story's lorebooks come along, attached to it. */
+  const importStories = async (files) => {
+    const stories = [];
+    const books = [];
+    const bad = [];
+    for (const f of files) {
+      try { const r = importStory(await f.text(), f.name); stories.push(r.story); books.push(...r.books); }
+      catch (e) { bad.push(`${f.name}: ${e.message}`); }
+    }
+    if (stories.length) update((d) => ({ ...d, stories: [...stories, ...(d.stories || [])], lorebooks: [...books, ...(d.lorebooks || [])] }));
+    setImportNote({
+      text: [
+        stories.length ? `Imported ${stories.length === 1 ? stories[0].name || "a story" : `${stories.length} stories`}${books.length ? ` · ${books.length} lorebook${books.length === 1 ? "" : "s"} attached` : ""}.` : "",
+        ...bad,
+      ].filter(Boolean).join(" "),
+      bad: bad.length > 0,
+    });
+  };
 
   /* Lorebook files: SillyTavern World Info, a card's character_book, or a
      whole card with one inside. Each file on its own, like card imports. */
@@ -315,12 +337,22 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
                     onChange={(e) => { const f = [...(e.target.files || [])]; e.target.value = ""; if (f.length) importBooks(f); }}
                   />
                 )}
-                {(tab === "characters" || tab === "lorebooks") && (
+                {tab === "stories" && (
+                  <input
+                    ref={storyFileRef}
+                    type="file"
+                    accept=".json,.txt,.md,.markdown,application/json,text/plain,text/markdown"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => { const f = [...(e.target.files || [])]; e.target.value = ""; if (f.length) importStories(f); }}
+                  />
+                )}
+                {(tab === "characters" || tab === "lorebooks" || tab === "stories") && (
                   <Button
                     icon={Upload}
-                    onClick={() => (tab === "lorebooks" ? loreRef : fileRef).current?.click()}
-                    aria-label={tab === "lorebooks" ? "Import lorebook" : "Import character card"}
-                    title={tab === "lorebooks" ? "Import a lorebook (World Info or card JSON)" : "Import a character card (PNG or JSON)"}
+                    onClick={() => (tab === "lorebooks" ? loreRef : tab === "stories" ? storyFileRef : fileRef).current?.click()}
+                    aria-label={tab === "lorebooks" ? "Import lorebook" : tab === "stories" ? "Import story" : "Import character card"}
+                    title={tab === "lorebooks" ? "Import a lorebook (World Info or card JSON)" : tab === "stories" ? "Import a story (Nova, KoboldAI, text or Markdown)" : "Import a character card (PNG or JSON)"}
                     className="shrink-0 nv-import"
                   >
                     <span className="nv-import-label">Import</span>
@@ -333,7 +365,7 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
           </div>
         </div>
         )}
-        {importNote && (tab === "characters" || tab === "lorebooks") && (
+        {importNote && (tab === "characters" || tab === "lorebooks" || tab === "stories") && (
           <p className={`text-[11px] leading-snug ${importNote.bad ? "text-zinc-100" : "text-zinc-400"}`}>{importNote.text}</p>
         )}
       </div>
@@ -519,7 +551,25 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
       )}
 
       {grouping && (
-        <Modal title="New group chat" onClose={() => setGrouping(null)}>
+        <Modal
+          title="New group chat"
+          onClose={() => setGrouping(null)}
+          popup
+          footer={
+            <AccBtn
+              disabled={grouping.memberIds.length < 2}
+              onClick={() => {
+                const g = grouping;
+                setGrouping(null);
+                if (data.personas.length > 0) setPicking({ kind: "group", item: g });
+                else begin("group", g, "");
+              }}
+              className="w-full"
+            >
+              Start group chat
+            </AccBtn>
+          }
+        >
           <div className="space-y-4">
             <Field label="Name (optional)">
               <TextInput
@@ -529,7 +579,7 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
               />
             </Field>
             <p className="text-[11px] text-zinc-500 leading-snug px-1">The first pick hosts.</p>
-            <div className="space-y-1.5 max-h-[45vh] overflow-y-auto">
+            <div className="space-y-1.5">
               {data.characters.map((c) => {
                 const on = grouping.memberIds.includes(c.id);
                 return (
@@ -555,18 +605,6 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
                 );
               })}
             </div>
-            <AccBtn
-              disabled={grouping.memberIds.length < 2}
-              onClick={() => {
-                const g = grouping;
-                setGrouping(null);
-                if (data.personas.length > 0) setPicking({ kind: "group", item: g });
-                else begin("group", g, "");
-              }}
-              className="w-full"
-            >
-              Start group chat
-            </AccBtn>
           </div>
         </Modal>
       )}

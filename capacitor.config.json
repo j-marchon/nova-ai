@@ -4,12 +4,12 @@
   "webDir": "dist",
   "android": {
     "path": "mobile/android",
-    "backgroundColor": "#000000",
+    "backgroundColor": "#131313",
     "allowMixedContent": true
   },
   "ios": {
     "path": "mobile/ios",
-    "backgroundColor": "#000000",
+    "backgroundColor": "#131313",
     "contentInset": "never"
   },
   "plugins": {

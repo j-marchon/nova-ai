@@ -6,7 +6,7 @@ import { BRIDGE_LOCAL, bridgeCandidates, bridgeUrl } from "./providers.js";
    Nobody should have to type the computer's address. In order, fastest
    first:
      1. the addresses it is likely at (saved, the page's host, last seen LAN
-        address, localhost), all at once;
+        address, its Tailscale address, localhost), all at once;
      2. in the Android app, a UDP broadcast the bridge answers (NovaLan, a
         small native plugin, since a web page cannot send UDP);
      3. a sweep of this phone's own network, then of the usual home ones,
@@ -77,16 +77,29 @@ async function sweep(nets, { port = 5005, signal, onProgress } = {}) {
   }
 }
 
-/* First answer among several addresses, in their given order of preference. */
-async function firstOf(bases, ms, signal) {
+/* First answer among several addresses, in their given order of preference.
+   `slow`: an address given longer (Tailscale, which may go through a relay). */
+const TAILNET_MS = 4000;
+async function firstOf(bases, ms, signal, slow = "") {
   if (!bases.length) return null;
-  const replies = await Promise.all(bases.map((b) => probe(b, ms, signal)));
-  const at = replies.findIndex(Boolean);
-  return at >= 0 ? { base: bases[at], health: replies[at] } : null;
+  /* settled as soon as the best answer is known: one that answered with
+     every address ranked above it already failed (so a slow Tailscale
+     probe never holds up a Bridge found at home) */
+  return new Promise((resolve) => {
+    const replies = bases.map(() => undefined);
+    const settle = () => {
+      for (let i = 0; i < bases.length; i++) {
+        if (replies[i] === undefined) return;
+        if (replies[i]) return resolve({ base: bases[i], health: replies[i] });
+      }
+      resolve(null);
+    };
+    bases.forEach((b, i) => probe(b, b === slow ? TAILNET_MS : ms, signal).then((h) => { replies[i] = h || null; settle(); }));
+  });
 }
 
-export async function findBridge({ saved, lan, pageHost, deep = true, sweep: sweeping = true, signal, onProgress } = {}) {
-  const near = await firstOf(bridgeCandidates({ saved, lan, pageHost }), 1800, signal);
+export async function findBridge({ saved, lan, tailnet, pageHost, deep = true, sweep: sweeping = true, signal, onProgress } = {}) {
+  const near = await firstOf(bridgeCandidates({ saved, lan, tailnet, pageHost }), 1800, signal, tailnet && bridgeUrl(tailnet));
   if (near || !deep || signal?.aborted) return near;
 
   /* In a browser the bridge is at localhost or the page's own host, both

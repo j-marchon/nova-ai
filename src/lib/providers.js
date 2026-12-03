@@ -371,8 +371,26 @@ export function isLoopbackBase(base) {
 
 /* Where the bridge might be, most likely first: the saved address, then the
    computer that served this page (a phone opening the dev server at the
-   computer's address), then the LAN address last seen, then localhost. */
-export function bridgeCandidates({ saved, lan, pageHost } = {}) {
+   computer's address), then the LAN address last seen, then its Tailscale
+   address (away from home), then localhost. */
+export function bridgeCandidates({ saved, lan, tailnet, pageHost } = {}) {
   const page = pageHost && !isLoopbackBase(`http://${pageHost}`) ? bridgeUrl(pageHost) : "";
-  return [...new Set([saved, page, lan && bridgeUrl(lan), BRIDGE_LOCAL].filter(Boolean))];
+  return [...new Set([saved, page, lan && bridgeUrl(lan), tailnet && bridgeUrl(tailnet), BRIDGE_LOCAL].filter(Boolean))];
+}
+
+/* The addresses a paired Bridge goes by, and so the only ones its device key
+   is sent to: where it was paired, and the ones it reported about itself
+   from there (its LAN and Tailscale addresses). Whoever answers at the
+   paired address gets the key anyway, so trusting what it says adds no
+   exposure; it lets a phone follow the computer home and away. An
+   unpaired entry has no limit. */
+export const bridgeTrusted = (p, base) => !p?.pairedBase || base === p.pairedBase || (p.pairedAlso || []).includes(base);
+
+/* The provider patch that remembers what a trusted Bridge said about
+   itself in its /health, or null when nothing is new. */
+export function learnBridge(p, base, health) {
+  if (!p?.pairedBase || !p.key || !bridgeTrusted(p, base)) return null;
+  const said = [health?.lan, health?.tailnet].map((x) => x && bridgeUrl(x)).filter((x) => x && x !== p.pairedBase);
+  const next = [...new Set([...(p.pairedAlso || []), ...said])];
+  return next.length === (p.pairedAlso || []).length ? null : { pairedAlso: next };
 }

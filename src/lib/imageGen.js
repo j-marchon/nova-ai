@@ -1,5 +1,6 @@
 import { version } from "../../package.json";
 import { providerFetch } from "./providerTransport.js";
+import { bridgeTrusted } from "./providers.js";
 /* ============================================================
    Image Generation Subsystem
    Multi-backend client: AI Horde, OpenAI, SD WebUI, ComfyUI
@@ -74,7 +75,7 @@ export function resolveImageBackend(settings, cfg = settings?.imageGen || {}) {
     if (!p || !SAVED_IMAGE_PRESETS.includes(p.preset)) return null;
     if (p.preset === "openrouter") return p.key ? { provider: "openrouter", apiKey: p.key, model } : null;
     const bridge = p.preset === "nova-bridge";
-    if (bridge && p.pairedBase && p.base !== p.pairedBase) return null;
+    if (bridge && !bridgeTrusted(p, p.base)) return null;
     if (!bridge && !p.key) return null;
     return { provider: "openai", apiKey: p.key || "", endpoint: p.base, model, bridge };
   }
