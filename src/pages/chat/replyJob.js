@@ -1,16 +1,15 @@
 import { activeModel, completeText, hasKey, servedElsewhere, sourceOf, streamChat } from "../../lib/api.js";
 import { DEFAULT_HISTORY_TOKENS, userNameOf } from "../../lib/data.js";
-import { addHappening, cleanNote, withChatMemory, memoryCovered, memoryDue, parseWorldNote, sceneDue, sceneRequest, sceneWindow, summaryRequest, visibleLog, worldSceneRequest } from "../../lib/memory.js";
+import { addHappening, cleanNote, transcript, withChatMemory, memoryCovered, memoryDue, parseWorldNote, sceneDue, sceneRequest, sceneWindow, summaryRequest, visibleLog, worldSceneRequest } from "../../lib/memory.js";
 import { anchorOf } from "../../lib/anchor.js";
 import { phoneAccounts, phoneNote } from "../../lib/phone.js";
 import { messageStamp } from "../../lib/phoneClock.js";
-import { hasStoryTags, playNote, playOf, storyParts } from "../../lib/play.js";
+import { canCustom, designRequest, fallbackSpec, hasStoryTags, parsePlaySetup, playNote, playOf, playSetupRequest, readSpec, repairSpecRequest, storyParts } from "../../lib/play.js";
 import { showToast } from "../../lib/toast.js";
 import { phoneAfterReply, phoneInlineReply, phoneReplyStarting, requestPhone } from "./phoneJob.js";
 import { bannedHits, bannedList, buildApiMessages } from "../../lib/prompt.js";
 import { chatBooks } from "../../lib/lore.js";
-import { splitVoices } from "../../lib/storyVoice.js";
-import { NOT_A_PERSON, cardScanRequest, castMember, describeRequest, ensembleOf, ensembleTitle, newFromCard, parseCardCast, scopeCandidates, scopeNote, scopeOf, takeContinue } from "../../lib/scope.js";
+import { NOT_A_PERSON, cardCastText, cardScanRequest, castMember, describeRequest, ensembleOf, ensembleTitle, newFromCard, parseCardCast, scopeCandidates, scopeNote, scopeOf } from "../../lib/scope.js";
 import { addSwipe, editMessage } from "../../lib/swipes.js";
 import { hideNotes, joinContinuation, stripTracker, trimToSentence } from "../../lib/text.js";
 import { uid } from "../../lib/util.js";
@@ -23,7 +22,9 @@ const replies = new Map();
 export const waitForReply = chatId => replies.get(chatId) || Promise.resolve();
 
 const running = (key) => activity.get().find(j => j.status === "running" && j.dedupeKey === key);
-const sideLabels = { memory: "Memory Summary", scene: "Scene Notes", describe: "Scope · Describe", scan: "Scope · Card Scan", phone: "Phone" };
+/* the in-chat phone, unless switched off for every chat in Settings */
+const phoneAllowed = (data) => data?.settings?.phoneOn !== false;
+const sideLabels = { memory: "Memory Summary", scene: "Scene Notes", describe: "Scope · Describe", scan: "Scope · Card Scan", play: "Play · Read the Card", game: "Play · Game Designer", phone: "Phone" };
 
 /* the island's words for the chat's pre-flight error codes */
 const FAIL_TEXT = { "no-key": "Add a provider key in Settings", "no-model": "Choose a model in Settings" };
@@ -62,10 +63,10 @@ export function startReply({ getData, update, chatId, kind = "generate", history
   for (const j of activity.get()) if (j.kind === "reply" && j.status === "error" && j.owner?.chatId === chatId) dismissActivity(j.id);
   /* the phone never holds a reply up: on a local endpoint its batch steps
      aside and runs again after (phoneJob.js) */
-  phoneReplyStarting(chatId, getData().settings);
+  if (phoneAllowed(getData())) phoneReplyStarting(chatId, getData().settings);
   const lastBefore = chat.messages.at(-1)?.id;
   const stream = createStreamStore();
-  stream.set({ kind, opts, history, chainOn: false });
+  stream.set({ kind, opts, history });
   const label = kind === "continue" ? "Continue" : kind === "impersonate" ? "Impersonate" : chat.kind === "universe" ? "Universe Reply" : "Character Reply";
   const promise = runActivity({ kind: "reply", label, owner: { chatId }, dedupeKey: `reply:${chatId}`, stream, model: activityModelLabel(getData().settings) }, async handle => {
     const job = chatWork({ getData, update, chatId, stream, handle });
@@ -82,7 +83,7 @@ export function startReply({ getData, update, chatId, kind = "generate", history
     replies.delete(chatId);
     /* a new story reply moves the phone on by itself (a swipe does not) */
     const after = getData().chats.find(c => c.id === chatId)?.messages.at(-1);
-    if (kind === "generate" && !opts.swipeOf && after?.role === "assistant" && after.id !== lastBefore) phoneAfterReply(chatId, { getData, update });
+    if (kind === "generate" && !opts.swipeOf && after?.role === "assistant" && after.id !== lastBefore && phoneAllowed(getData())) phoneAfterReply(chatId, { getData, update });
   });
   replies.set(chatId, promise);
   return promise;
@@ -92,10 +93,13 @@ export function startChatSide({ getData, update, chatId, kind, messages, opts = 
   if (!getData().chats.some(c => c.id === chatId)) return Promise.resolve();
   const work = chatWork({ getData, update, chatId });
   if (kind === "scan") return work.scanCard();
+  if (kind === "play") return work.setupPlay();
+  if (kind === "game") return work.designGame(opts);
   if (kind === "describe") return work.describeMember(member, messages);
   /* the phone on demand (phoneJob.js queue): an answer to the persona's
      pending actions, else a refresh */
   if (kind === "phone") {
+    if (!phoneAllowed(getData())) return Promise.resolve();
     const h = getData().chats.find(c => c.id === chatId)?.handset;
     requestPhone(chatId, { mode: h?.tick?.pending ? "respond" : "refresh" }, { getData, update });
     return Promise.resolve();
@@ -109,8 +113,8 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
   const isUni = chat.kind === "universe";
   const universe = isUni ? data.universes.find(c => c.id === chat.universeId) : null;
   const character = !isUni ? data.characters.find(c => c.id === chat.characterId) : null;
-  /* your other characters in this chat's Scope cast, sent as whole cards */
-  const ensemble = character ? ensembleOf(chat, data.characters) : [];
+  /* your characters in the Scope cast, sent whole: a card chat's or a universe's */
+  const ensemble = ensembleOf(chat, data.characters);
   const persona = data.personas.find(p => p.id === chat.personaId);
   const userName = userNameOf(data, chat, persona);
   const charLabel = isUni ? universe?.name : ensemble.length ? ensembleTitle([character, ...ensemble]) : character?.name;
@@ -197,26 +201,24 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
     });
   };
 
-  const generate = async (history, { instruction, continueScene, swipeOf, scopeStep = 0 } = {}) => {
+  const generate = async (history, { instruction, continueScene, swipeOf } = {}) => {
     if (!hasKey(data.settings)) { setError("no-key"); return; }
     if (!activeModel(data.settings)) { setError("no-model"); return; }
     /* Scope, as of this request: who is in the scene and how it plays */
     const live = scopeOf(chatRef.current);
     const scoping = live.mode !== "off";
-    let cont = false;
 
     /* Who leads: a new version keeps whoever the reply it replaces was
        written under; otherwise your pick from the cast strip, for this one
-       reply (a scene playing on by itself leads itself). Nobody picked is
-       the model's own choice. */
+       reply. Nobody picked is the model's own choice. */
     const lead = swipeOf?.speaker && swipeOf.speaker !== character?.name
       ? { name: swipeOf.speaker, ...(swipeOf.speakerId ? { characterId: swipeOf.speakerId } : {}) }
-      : !swipeOf && !scopeStep ? pickedLead : null;
+      : !swipeOf ? pickedLead : null;
     /* the reply is saved, and streams, under the name of whoever led it */
     const leadName = lead?.name && lead.name !== character?.name ? lead.name : null;
 
     setError(null);
-    stream.set({ text: "", think: "", status: "", swipingId: null, continuingId: null, paused: false });
+    stream.set({ text: "", think: "", status: "", swipingId: null, continuingId: null });
     setIsThinking(false);
     thinkAcc.current = "";
     setStreamSpeaker(leadName ? leadCard(leadName, lead.characterId) : null);
@@ -261,7 +263,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
         const left = acc.length - shown;
         shown = left > 0 ? Math.min(acc.length, shown + Math.max(12, Math.ceil(left * 0.06))) : acc.length;
         const t = scrub(acc.slice(0, shown));
-        stream.set({ text: scoping ? takeContinue(t).text : t, think: thinkAcc.current });
+        stream.set({ text: t, think: thinkAcc.current });
         if (shown < acc.length) paint();
         else caughtUp?.();
       });
@@ -286,6 +288,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
       if (announced) return;
       announced = true;
       setIsThinking(true);
+      stream.set({ status: "Thinking" });
     };
     /* the thinking as it stands, to keep with the reply (never sent back) */
     const thought = () => {
@@ -309,8 +312,6 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
       const reply = { id: uid(), role: "assistant", content: text, at: Date.now(),
         ...(leadName ? { speaker: leadName, ...(lead.characterId ? { speakerId: lead.characterId } : {}) } : {}),
         ...(via ? { via } : {}),
-        /* a turn the scene played on its own (Nova Scope carry): which one */
-        ...(scopeStep > 0 ? { auto: scopeStep + 1 } : {}),
         ...(kept.reasoning ? kept : {}) };
       const anchor = history.at(-1)?.id;
       await saveReply(c => {
@@ -324,7 +325,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
         return { ...c, updatedAt: Date.now(), messages: [...c.messages.slice(0, at + 1), saved, ...c.messages.slice(at + 1)] };
       }, controller.signal);
       /* its <phone> tags go on the phone (a swipe replaces the old one's) */
-      if (/<phone\b/i.test(text) || swipeOf) phoneInlineReply(chatId, swipeOf ? swipeOf.id : reply.id, { getData, update });
+      if ((/<phone\b/i.test(text) || swipeOf) && phoneAllowed(getData())) phoneInlineReply(chatId, swipeOf ? swipeOf.id : reply.id, { getData, update });
       /* a played universe: what the reply gave, took or marked, as a notice */
       if (isUni && playOf(universe).on && hasStoryTags(text)) {
         const parts = storyParts(text);
@@ -344,8 +345,8 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
     /* The chat's SillyTavern variables (macros.js), which an imported
        preset's dice and trackers set as the prompt is built. A ban-list
        retry starts from the same ones, so a turn is never counted twice.
-       The ref carries the newest set into the next turn of a play-on run,
-       which starts before the saved chat reaches this closure. */
+       The ref carries the newest set into the next reply, which can start
+       before the saved chat reaches this closure. */
     const varsBase = varsRef.current?.id === chatId ? varsRef.current.vars : chat.vars || {};
     const timedBase = loreRef.current?.id === chatId ? loreRef.current.timed : chat.loreTimed;
     let timedNext = timedBase;
@@ -371,7 +372,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
           authorsNote: chat.authorsNote,
           username: userName, history, settings: scoping ? scopeSettings : mine, extra: turnExtra,
           scope: scoping
-            ? scopeNote({ scope: live, character, universe, ensemble, userName, step: scopeStep, lead })
+            ? scopeNote({ scope: live, character, universe, ensemble, userName, lead })
             : null,
           vars,
           seed: chatId,
@@ -394,6 +395,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
           signal: controller.signal,
           /* The pin is per conversation, so it is the chat's own id. */
           sessionId: chatId,
+          names: { user: userName, char: leadName || character?.name || universe?.name || "" },
           onToken: (t) => { if (thinkFrom && !thinkTo) thinkTo = Date.now(); acc += t; paint(); },
           onReasoning: announceThinking,
           onStatus: (status) => stream.set({ status }),
@@ -406,16 +408,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
         if (res && (res.cost != null || res.ttft != null || res.ttfb != null)) recordSpend(res);
 
         /* a model that echoed the scene tracker has it cut back out */
-        let text = scrub(acc);
-        /* the scene's own signal to keep playing, taken out of the reply */
-        if (scoping) {
-          const t = takeContinue(text);
-          text = t.text;
-          /* the model's own mark, or else decided here: the scene plays on
-             unless its last voice speaks to the persona or ends on a question */
-          const last = splitVoices(t.text).pop()?.text || "";
-          cont = t.cont || (!!last && !last.includes(userName) && !/\?["”*_\s]*$/.test(last));
-        }
+        const text = scrub(acc);
         /* a reply that is nothing but hidden notes shows as an empty bubble */
         if (!hideNotes(text)) {
           /* a failed retry still leaves the first version to keep */
@@ -449,11 +442,9 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
            the second */
         if (best) await save(best.text, best.via, best.thought);
         else {
-          const t = takeContinue(scrub(acc)).text;
+          const t = scrub(acc);
           if (t) await save(t, undefined, thought());
         }
-        /* stopping ends a scene that was playing by itself */
-        cont = false;
       } else if (best) {
         await save(best.text, best.via, best.thought);
       } else if (e.message === "Failed to fetch") {
@@ -464,13 +455,6 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
     } finally {
       stopPainting();
       setIsThinking(false);
-    }
-    if (scoping && live.carry && cont && !swipeOf && scopeStep + 1 < live.turns && !handle.signal.aborted && !stream.get().stopChain) {
-      /* which turn plays next ("2/3"), for the strip */
-      stream.set({ chainOn: `${scopeStep + 2}/${live.turns}`, paused: true, text: "", think: "" });
-      await new Promise(resolve => setTimeout(resolve, 900));
-      if (!handle.signal.aborted && !stream.get().stopChain) await generate(chatRef.current.messages, { continueScene: true, scopeStep: scopeStep + 1 });
-      stream.set({ chainOn: false });
     }
   };
   const noteNames = { userName, charName: charLabel || "the character" };
@@ -684,6 +668,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
         activity: handle,
         messages: msgs,
         signal: controller.signal,
+        names: { user: userName, char: character?.name || universe?.name || "", next: userName },
         onToken: (tok) => {
           acc += tok;
           if (!raf) raf = requestAnimationFrame(() => { raf = 0; stream.set({ draft: acc }); });
@@ -760,6 +745,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
         messages,
         signal: controller.signal,
         sessionId: chatId,
+        names: { user: userName, char: character?.name || universe?.name || "" },
         onToken: (t) => { acc += t; paint(); },
         onReasoning: (t) => { if (typeof t === "string") thinkAcc.current += t; setIsThinking(true); },
       });
@@ -791,10 +777,82 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
     const c = { ...chatRef.current, messages: Array.isArray(history) ? history : chatRef.current.messages };
     return {
       world: isUni ? visibleLog(c) : undefined,
-      phone: phoneNote(c, { userName, nameOf: accountsOf(c).nameOf }) || undefined,
-      play: isUni ? playNote(universe, c.messages, userName) || undefined : undefined,
+      phone: phoneAllowed(getData()) ? phoneNote(c, { userName, nameOf: accountsOf(c).nameOf }) || undefined : undefined,
+      play: isUni ? playNote(universe, c.messages, userName, c.playEdits) || undefined : undefined,
     };
   };
 
-  return { generate, continueMessage, impersonateUser, runNotes, describeMember, scanCard };
+  /* ---------- Play: the universe's numbers, read from its card once ----------
+
+     With play on and nothing set yet (play.js playSetupRequest): its money,
+     stats, starting things and every character's values, saved on the
+     universe for all its chats. A failed read is tried again next time. */
+  const setupPlay = () => sideCall("play", async (activity) => {
+    if (!universe || !playOf(universe).on || playOf(universe).made || !hasKey(data.settings)) return;
+    try {
+      const res = await completeText({ settings: data.settings, activity, signal: activity.signal, ...playSetupRequest(universe), maxTokens: 900 });
+      if (activity.signal.aborted) return;
+      if (res.cost != null || res.tokensIn != null) recordSpend(res, { side: true });
+      const made = parsePlaySetup(res.text, universe);
+      if (!made) return;
+      /* never over numbers set meanwhile */
+      update((d) => ({ ...d, universes: d.universes.map((u) => (u.id === universe.id && !playOf(u).made ? { ...u, play: { ...(u.play || {}), ...made } } : u)) }));
+    } catch (e) {
+      activity.fail(e);
+    }
+  });
+
+  /* ---------- Play: a game designed for an attempt ----------
+
+     The reply marked an attempt (<game verb …/>); the designer writes its
+     spec from the scene (play.js designRequest), checked by readSpec with
+     one repair round. When it cannot, the attempt's engine plays plain
+     (fallbackSpec, marked so the card offers to try again). Kept on the
+     message: m.games[key]. The world's theme is kept on the universe once
+     chosen, so its games look alike. */
+  const designGame = ({ mid, key, again = false }) => sideCall("game", async (activity) => {
+    const msgs = chatRef.current.messages;
+    const m = msgs.find((x) => x.id === mid);
+    const part = m && storyParts(m.content).find((p) => p.type === "game" && p.key === key);
+    /* again: the plain game is being replaced, which the chat may not show yet */
+    if (!part || (m.games?.[key] && !again)) return;
+    const cast = [...new Set([...(universe?.characters || []).map((c) => c?.name), ...scopeOf(chatRef.current).cast.map((c) => c.name)].filter(Boolean))];
+    const theme = playOf(universe).theme || "";
+    const save = (spec) => patchChatWith((c) => ({ ...c, messages: c.messages.map((x) => (x.id === mid && (again || !x.games?.[key]) ? { ...x, games: { ...(x.games || {}), [key]: spec } } : x)) }));
+    const plain = () => save(fallbackSpec(part, { cast, theme: theme || "nova" }));
+    if (!hasKey(data.settings)) return plain();
+    const custom = canCustom(activeModel(data.settings));
+    const upto = msgs.slice(0, msgs.indexOf(m) + 1).slice(-14);
+    const story = transcript(upto, { userName, charName: charLabel || "Narrator" }).slice(-9000);
+    const req = designRequest({
+      part, userName, cast, theme, custom, story,
+      world: universe ? `${universe.name}\n${cardCastText(universe, { limit: 1500 })}` : charLabel || "",
+      stats: isUni ? playNote(universe, upto, userName, chatRef.current.playEdits).replace(/\n?\[Play:[^\]]*\]/, "") : "",
+      scene: String(chatRef.current.scene?.text || "").slice(0, 1500),
+    });
+    const ask = async (r) => {
+      const res = await completeText({ settings: data.settings, activity, signal: activity.signal, ...r, maxTokens: custom ? 6000 : 3000, temperature: 0.8 });
+      if (res.cost != null || res.tokensIn != null) recordSpend(res, { side: true });
+      return res.text;
+    };
+    try {
+      const first = await ask(req);
+      if (activity.signal.aborted) return;
+      let got = readSpec(first, { custom });
+      if (!got.spec) {
+        const again = await ask(repairSpecRequest(req, first, got.errors));
+        if (activity.signal.aborted) return;
+        got = readSpec(again, { custom });
+      }
+      if (!got.spec) return plain();
+      save(got.spec);
+      if (universe && !theme && got.spec.theme !== "nova") update((d) => ({ ...d, universes: d.universes.map((u) => (u.id === universe.id && !playOf(u).theme ? { ...u, play: { ...(u.play || {}), theme: got.spec.theme } } : u)) }));
+    } catch (e) {
+      if (activity.signal.aborted) return;
+      plain();
+      activity.fail(e);
+    }
+  });
+
+  return { generate, continueMessage, impersonateUser, runNotes, describeMember, scanCard, setupPlay, designGame };
 }

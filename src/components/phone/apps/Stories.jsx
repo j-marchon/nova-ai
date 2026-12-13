@@ -300,7 +300,7 @@ function StoryComments({ ctx, story, comments, count, focus, onSend, onClose }) 
   const box = useRef(null);
   const list = useRef(null);
   useBackLayer(() => onClose(), () => box.current);
-  useLayoutEffect(() => { enter(box.current, { y: 40, duration: MOTION.feedback }); }, []);
+  useLayoutEffect(() => { enter(box.current, { scale: .92, duration: MOTION.feedback }); }, []);
   const last = comments.at(-1);
   const fresh = !!last && last.by === YOU && (last.tick || 0) > (ctx.h.tick?.n || 0);
   const ex = ctx.tick?.expect;
@@ -310,13 +310,14 @@ function StoryComments({ ctx, story, comments, count, focus, onSend, onClose }) 
   const newest = last?.id || "";
   useLayoutEffect(() => { if (list.current) list.current.scrollTop = list.current.scrollHeight; }, [newest, comments.length, show, streamed.length]);
   return (
+    <div className="absolute inset-0 z-30 flex items-center justify-center p-3" style={{ background: "var(--nv-scrim)" }} onClick={(e) => e.target === e.currentTarget && onClose()}>
     <div
       ref={box}
       role="dialog"
       aria-label="Story comments"
       data-testid="story-comments"
-      className="absolute inset-x-0 bottom-0 z-30 h-[65%] flex flex-col rounded-t-3xl border-t border-[var(--nv-line)] shadow-lg"
-      style={{ background: "var(--nv-bg)", paddingBottom: "var(--sa-b)" }}
+      className="w-full h-[65%] max-h-full flex flex-col rounded-3xl border border-[var(--nv-line)] shadow-lg overflow-hidden"
+      style={{ background: "var(--nv-bg)" }}
     >
       <div className="shrink-0 flex items-center gap-2 pl-5 pr-2 h-12">
         <p className="flex-1 min-w-0 text-sm font-semibold text-zinc-100 truncate">Comments <span className="font-normal text-zinc-500 tabular-nums">{compactCount(count)}</span></p>
@@ -338,6 +339,7 @@ function StoryComments({ ctx, story, comments, count, focus, onSend, onClose }) 
       <div className="shrink-0 px-4 py-2.5 border-t border-[var(--nv-line)]">
         <PhoneInput placeholder="Add a comment…" label="Comment on story" sendLabel="Send comment" autoFocus={focus} onSend={onSend} />
       </div>
+    </div>
     </div>
   );
 }

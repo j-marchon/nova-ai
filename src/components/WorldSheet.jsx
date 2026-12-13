@@ -1,14 +1,15 @@
 import { useMemo } from "react";
-import { BookOpen, Check, CloudSun, MapPin } from "lucide-react";
-import { Button, Modal, Pic, ToggleRow, selStyle } from "./ui.jsx";
+import { BookOpen, Check, CloudSun, Flag, MapPin, Minus, Plus } from "lucide-react";
+import { Button, Pic, ToggleRow, selStyle } from "./ui.jsx";
 import { parseWorldNote, visibleLog } from "../lib/memory.js";
 
 /* ============================================================
-   The World sheet of a universe chat: where the scene is, the
-   card's places (with "Go here"), where everyone is, and what
-   has been happening off-screen. Everything here is read from the
-   world tracker's note (chat.scene) and the world log; the sheet
-   itself writes nothing.
+   The World tab of a universe chat's menu (UniverseMenu.jsx): where
+   the scene is and what is happening, the card's places (with "Go
+   here"), where everyone is, and lately: what the story gave, took and
+   marked (`news`, play.js playNews) and what happened off-screen.
+   Read from the world tracker's note (chat.scene) and the world log;
+   it writes nothing itself.
    ============================================================ */
 
 /* lower case letters and digits only, without a leading "the" */
@@ -41,7 +42,7 @@ const Head = ({ children }) => (
 );
 const row = "flex items-center gap-3 p-3 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)]";
 
-export function WorldSheet({ universe, chat, lead, busy, onLead, onNarrate, onGo, onClose }) {
+export function WorldPanel({ universe, chat, lead, busy, news = [], onLead, onNarrate, onGo }) {
   const note = useMemo(() => (chat?.scene?.text ? parseWorldNote(chat.scene.text) : null), [chat?.scene?.text]);
   const log = useMemo(() => visibleLog(chat).slice(-5).reverse(), [chat?.world, chat?.messages]); // eslint-disable-line react-hooks/exhaustive-deps
   const hasNote = !!(note && (note.place || note.when || note.here));
@@ -50,7 +51,6 @@ export function WorldSheet({ universe, chat, lead, busy, onLead, onNarrate, onGo
   const currentPlace = hasNote ? places.find((l) => samePlace(l.name, note.place)) : null;
 
   return (
-    <Modal title={universe?.name || "World"} onClose={onClose}>
       <div className="space-y-4">
         <div className="space-y-2">
           <Head>Now</Head>
@@ -64,6 +64,7 @@ export function WorldSheet({ universe, chat, lead, busy, onLead, onNarrate, onGo
                 )}
               </p>
               {note.here && <p className="text-[12px] text-zinc-400 leading-snug">{note.here}</p>}
+              {note.happening && <p className="text-[12px] text-zinc-300 leading-snug">{note.happening}</p>}
             </div>
           ) : (
             <p className="text-[12px] text-zinc-500 px-1">The world comes into focus after a couple of replies.</p>
@@ -130,22 +131,36 @@ export function WorldSheet({ universe, chat, lead, busy, onLead, onNarrate, onGo
           </div>
         )}
 
-        {log.length > 0 && (
+        {(log.length > 0 || news.length > 0) && (
           <div className="space-y-2">
             <Head>Lately</Head>
-            <ul className="space-y-1.5 px-1" data-world-log>
+            {news.length > 0 && (
+              <ul className="space-y-1" data-testid="hub-news">
+                {news.map((n) => (
+                  <li key={n.id} className="flex gap-2.5 items-start px-1 py-1 text-sm leading-snug" data-kind={n.kind}>
+                    {n.kind === "popup" ? <Flag size={14} aria-hidden className="mt-0.5 shrink-0 text-[var(--nv-muted)]" />
+                      : n.kind === "gain" ? <Plus size={14} aria-hidden className="mt-0.5 shrink-0 text-[var(--nv-ink)]" />
+                      : <Minus size={14} aria-hidden className="mt-0.5 shrink-0 text-[var(--nv-muted)]" />}
+                    <span className="min-w-0 text-[var(--nv-ink)]">
+                      {n.kind === "popup" && n.title ? <span className="font-medium">{n.title}: </span> : null}
+                      <span className={n.kind === "lose" ? "text-[var(--nv-muted)]" : ""}>{n.text}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {log.length > 0 && <ul className="space-y-1.5 px-1" data-world-log>
               {log.map((e) => (
                 <li key={e.id} className="text-[12px] text-zinc-400 leading-snug flex gap-2">
                   <span aria-hidden className="w-1 h-1 rounded-full mt-[7px] shrink-0" style={{ background: "var(--acc)" }} />
                   <span>{e.text}</span>
                 </li>
               ))}
-            </ul>
+            </ul>}
           </div>
         )}
 
         <ToggleRow on={lead?.id === "narrator"} onClick={onNarrate} title="Narrate the next reply" icon={BookOpen} />
       </div>
-    </Modal>
   );
 }

@@ -50,7 +50,10 @@
 
     <section class="card ask" id="pending-card" hidden><h2>New device</h2><div id="pending"></div></section>
 
-    <section class="card"><h2>Subscriptions</h2><div id="subs"></div><p class="note" id="sub-status" role="status" hidden></p></section>
+    <section class="card"><h2>Subscriptions</h2><div id="subs"></div>
+      <div class="row" id="browser-row" hidden><label class="grow" for="browser">Open sign-ins in<small>The browser sign-in pages open in.</small></label>
+        <select class="btn sm" id="browser"><option value="">Default browser</option></select></div>
+    <p class="note" id="sub-status" role="status" hidden></p></section>
 
     <section class="card" id="wifi-card" hidden><h2>Phone not finding this computer?</h2>
       <div class="row"><div class="grow"><b class="addr" id="wifi-addr"></b><small>Nova on a phone finds this computer by itself on the same Wi-Fi. If it does not, open Settings → Nova Bridge there, tap Enter address and type this.</small></div>
@@ -70,6 +73,25 @@
     </section>
   </main>
 </div>
+
+<dialog id="flow-dialog" aria-labelledby="flow-title" aria-describedby="flow-text">
+  <h2 id="flow-title"></h2>
+  <p id="flow-text" role="status"></p>
+  <div class="code" id="flow-code" hidden></div>
+  <div class="actions">
+    <button class="btn" id="flow-cancel">Hide</button>
+    <button class="btn" id="flow-open" hidden>Open page</button>
+    <button class="btn primary" id="flow-ok" hidden></button>
+  </div>
+</dialog>
+
+<dialog id="accounts-dialog" aria-labelledby="accounts-title">
+  <h2 id="accounts-title"></h2>
+  <ol id="accounts-list" class="accounts"></ol>
+  <div class="actions">
+    <button class="btn" id="accounts-close" autofocus>Close</button>
+  </div>
+</dialog>
 
 <dialog id="risk-dialog" class="warn" aria-labelledby="risk-title" aria-describedby="risk-text">
   <h2 id="risk-title"></h2>

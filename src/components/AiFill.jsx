@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, Cpu, Sparkles, Upload, Wand2 } from "lucide-react";
+import { ChevronRight, Cpu, PenLine, Upload, Wand2 } from "lucide-react";
 import { Disclosure } from "./motion/Disclosure.jsx";
 import { ModelPicker } from "./models.jsx";
 import { AccBtn, Button, Field, TextArea, ToggleRow, Segmented } from "./ui.jsx";
@@ -290,7 +290,7 @@ export function AiFill({ kind, itemId = null, settings, current, onFill, onSetti
               {running ? (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2" role="status">
-                    <Sparkles size={13} style={{ color: "var(--acc)" }} className="nv-pulse shrink-0" />
+                    <PenLine size={13} style={{ color: "var(--acc)" }} className="nv-pulse shrink-0" />
                     <p className="text-[12px] text-zinc-300 flex-1 min-w-0 truncate">{job.phase || "Writing…"}</p>
                     {job.percent != null && <p className="text-[11px] text-zinc-500 tabular-nums">{job.percent}%</p>}
                     <Button type="button" size="sm" onClick={stop} className="shrink-0">Stop</Button>

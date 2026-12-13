@@ -1,15 +1,18 @@
 import { Disclosure } from "./motion/Disclosure.jsx";
 import { useEffect, useRef, useState } from "react";
-import { BookMarked, ChevronLeft, ChevronRight, Download, ImageIcon, MapPin, Plus, Trash2, Upload } from "lucide-react";
+import { BookMarked, ChevronRight, Download, ImageIcon, MapPin, Plus, Trash2, Upload } from "lucide-react";
 import { LorebookForm } from "./LorebookForm.jsx";
 import { AiFill } from "./AiFill.jsx";
 import { ThemeSection } from "./theme.jsx";
-import { AccBtn, Avatar, Button, Field, Modal, Segmented, TextArea, TextInput, Toggle, ToggleRow, inputCls } from "./ui.jsx";
+import { AccBtn, Avatar, Button, Field, Modal, NovaMark, Segmented, TextArea, TextInput, Toggle, inputCls } from "./ui.jsx";
 import { AvatarPicker, useAvatarFile } from "./clip.jsx";
 import { characterCardJson, characterCardPng, fileSafe, saveFile } from "../lib/cards.js";
 import { DEFAULT_THEME, greetingsOf, packGreetings } from "../lib/data.js";
 import { EMOTIONS } from "../lib/sprites.js";
 import { readImage, snapshotFile, uid } from "../lib/util.js";
+import { completeText, hasKey } from "../lib/api.js";
+import { parsePlaySetup, playOf, playSetupRequest } from "../lib/play.js";
+import { showToast } from "../lib/toast.js";
 
 import { DESCRIPTION, PERSONALITY, dialogueEntries, dialogueText, profileSections, profileText, strings } from "../lib/characterTemplate.js";
 import { EntryList, ProfileFields } from "./CharacterProfile.jsx";
@@ -50,7 +53,7 @@ export function GreetingsEditor({ value, onChange, single = "First message", plu
                 <TextInput
                   value={g.label}
                   onChange={(e) => patch(i, "label", e.target.value)}
-                  placeholder="Name this scenario — e.g. Late for the train"
+                  placeholder="Name this scenario, e.g. Late for the train"
                 />
                 <Button
                   type="button"
@@ -449,7 +452,7 @@ export function CharacterForm({ initial, settings, onSave, onSettings, onClose, 
           <LorebookForm
             initial={f.lorebook}
             embeddedIn={f.name || "This character"}
-            title={`${f.name || "Character"} — lorebook`}
+            title={`${f.name || "Character"} lorebook`}
             onSave={(b) => {
               setF((p) => {
                 const { lorebook, ...rest } = p;
@@ -484,7 +487,7 @@ function Fold({ title, status, start = false, children }) {
       <button type="button" onClick={() => setOpen((v) => !v)} className="w-full flex items-center gap-3 px-3.5 py-3 text-left rounded-xl" aria-expanded={open}>
         <p className="text-sm text-zinc-200 flex-1 min-w-0 truncate">{title}</p>
         {status && <span className="text-[11px] text-zinc-600 shrink-0">{status}</span>}
-        <ChevronRight size={15} className="text-zinc-600 shrink-0 nv-chevron" data-angle="90" data-open={open ? "1" : "0"} />
+        <ChevronRight size={15} className="text-zinc-600 shrink-0 nv-chevron" data-angle="90" data-open={open ? "1" : "0"} style={start ? { transform: "rotate(90deg)" } : undefined} />
       </button>
       <Disclosure open={open}>
         <div>
@@ -617,7 +620,7 @@ export function EmotionSpritesEditor({ sprites = {}, onChange }) {
   );
 }
 
-/* ---------- universe builder (four-step wizard) ---------- */
+/* ---------- universe builder (four sections) ---------- */
 
 export function UniverseForm({ initial, existingCharacters, settings, onSave, onSettings, onClose, dirtyRef }) {
   const [step, setStep] = useState(0);
@@ -634,8 +637,34 @@ export function UniverseForm({ initial, existingCharacters, settings, onSave, on
   useReportDirty(f, dirtyRef);
   const [importing, setImporting] = useState(false);
 
-  const setChar = (i, k, v) =>
+  const setChar = (i, k, v) => {
+    /* a renamed character keeps their numbers */
+    const was = f.characters[i]?.name;
+    if (k === "name" && was != null && f.play?.cast?.[was] != null) {
+      const { [was]: line, ...rest } = f.play.cast;
+      setF((p) => ({ ...p, play: { ...p.play, cast: { ...rest, [v]: line } } }));
+    }
     set("characters", f.characters.map((c, j) => (j === i ? { ...c, [k]: v } : c)));
+  };
+  /* Play (play.js): its numbers are read from the card, then can be changed */
+  const play = playOf({ play: f.play });
+  const setPlay = (k, v) => setF((p) => ({ ...p, play: { ...(p.play || {}), [k]: v } }));
+  const [reading, setReading] = useState(false);
+  const readCard = async () => {
+    const card = { ...f, characters: f.characters.filter((c) => c.name.trim()) };
+    setReading(true);
+    try {
+      const res = await completeText({ settings, activity: { kind: "Play · Read the Card" }, ...playSetupRequest(card), maxTokens: 900 });
+      const made = parsePlaySetup(res.text, card);
+      if (made) setF((p) => ({ ...p, play: { ...(p.play || {}), ...made } }));
+      else showToast("No stats in that reply. Try again.", { tone: "warn" });
+    } catch (e) {
+      showToast(e?.message || "Could not read the card", { tone: "warn" });
+    } finally {
+      setReading(false);
+    }
+  };
+  const hasCard = !!(f.story?.trim() || f.rules?.trim() || f.characters.some((c) => c.name?.trim()));
   const setLoc = (i, k, v) =>
     set("locations", f.locations.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
 
@@ -643,7 +672,25 @@ export function UniverseForm({ initial, existingCharacters, settings, onSave, on
 
   return (
     <Modal title={initial ? "Edit universe" : "Create universe"} onClose={onClose} wide screen fill action={<SaveBtn disabled={!f.name.trim()} onClick={() => onSave({ ...f, ...packGreetings(f.greetings, "opening"), characters: f.characters.filter((c) => c.name.trim()), locations: f.locations.filter((l) => l.name.trim()) })} />}>
-      {/* step indicator */}
+      {/* first: whether this world is played like a game */}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={play.on}
+        data-testid="universe-play"
+        onClick={() => setPlay("on", !play.on)}
+        className={`nv-universe-hero nv-glass relative overflow-hidden w-full mb-4 p-4 flex items-center gap-3 text-left ${play.on ? "is-on" : ""}`}
+      >
+        <span aria-hidden className="absolute -top-16 -right-10 w-48 h-48 rounded-full" style={{ background: "var(--nv-control)" }} />
+        <span className="relative shrink-0"><NovaMark size={34} /></span>
+        <span className="relative min-w-0 flex-1">
+          <span className="block text-xl font-medium tracking-tight nv-display nv-holo-text">Nova Universe</span>
+          <span className="block text-xs text-zinc-400 leading-snug mt-0.5">Choices, stats, money and items woven into the story. Off, it plays as a normal group chat.</span>
+        </span>
+        <span className="relative"><Toggle on={play.on} /></span>
+      </button>
+
+      {/* sections */}
       <div className="flex items-center gap-2 mb-5">
         {steps.map((s, i) => (
           <Button
@@ -655,7 +702,7 @@ export function UniverseForm({ initial, existingCharacters, settings, onSave, on
             aria-current={i === step ? "step" : undefined}
             className={`flex-1 px-1 text-[11px] ${i === step ? "" : "text-zinc-600 hover:text-zinc-400"}`}
           >
-            {i + 1}. {s}
+            {s}
           </Button>
         ))}
       </div>
@@ -715,7 +762,7 @@ export function UniverseForm({ initial, existingCharacters, settings, onSave, on
           <AvatarPicker value={f.avatar} onChange={(v) => set("avatar", v)} label="Universe cover" />
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Universe name">
-              <TextInput value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. Overwatch — Mission in King's Row" />
+              <TextInput value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. Overwatch: Mission in King's Row" />
             </Field>
             <Field label="Tagline">
               <TextInput value={f.tagline} onChange={(e) => set("tagline", e.target.value)} placeholder="One line that sums up the setting" />
@@ -724,6 +771,34 @@ export function UniverseForm({ initial, existingCharacters, settings, onSave, on
           <Field label="Story / setting">
             <TextArea rows={6} value={f.story} onChange={(e) => set("story", e.target.value)} placeholder="The state of the world, where the story picks up, what is happening..." />
           </Field>
+          {play.on && (
+            <div className="space-y-3" data-testid="universe-stats">
+              <div className="flex items-center justify-between gap-2">
+                <span className="nv-label">Stats</span>
+                <Button size="sm" disabled={reading || !hasCard || !hasKey(settings)} onClick={readCard}>
+                  {reading ? "Reading…" : play.made ? "Read the card again" : "Read the card"}
+                </Button>
+              </div>
+              {play.made ? (
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <Field label="Money">
+                    <TextInput value={f.play?.currency || ""} onChange={(e) => setPlay("currency", e.target.value)} placeholder="None" />
+                  </Field>
+                  <Field label="Starting money">
+                    <TextInput type="number" inputMode="numeric" min="0" value={f.play?.start ?? ""} onChange={(e) => setPlay("start", e.target.value === "" ? "" : Number(e.target.value))} placeholder="0" />
+                  </Field>
+                  <Field label="Stats">
+                    <TextInput value={f.play?.stats || ""} onChange={(e) => setPlay("stats", e.target.value)} placeholder="Health 100" />
+                  </Field>
+                  <Field label="Starting items">
+                    <TextInput value={f.play?.items || ""} onChange={(e) => setPlay("items", e.target.value)} placeholder="None" />
+                  </Field>
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--nv-faint)]">Read from the card when the first chat starts.</p>
+              )}
+            </div>
+          )}
           </div>
           <div className="space-y-4">
           <Field label="World rules">
@@ -735,31 +810,6 @@ export function UniverseForm({ initial, existingCharacters, settings, onSave, on
             single="Opening scene"
             placeholder="*Rain sweeps across King's Row as the transport touches down...*"
           />
-          {/* Play (play.js): choices, shops, quick-time events and what you carry */}
-          <div className="space-y-3" data-testid="universe-play">
-            <ToggleRow
-              on={f.play?.on !== false}
-              title="Play like a game"
-              sub="Choices, shops, quick-time events, money and items"
-              onClick={() => set("play", { ...(f.play || {}), on: f.play?.on === false })}
-            />
-            {f.play?.on !== false && (
-              <div className="grid sm:grid-cols-2 gap-3">
-                <Field label="Money">
-                  <TextInput value={f.play?.currency || ""} onChange={(e) => set("play", { ...(f.play || {}), currency: e.target.value })} placeholder="Gold" />
-                </Field>
-                <Field label="Starting money">
-                  <TextInput type="number" min="0" value={f.play?.start ?? ""} onChange={(e) => set("play", { ...(f.play || {}), start: e.target.value === "" ? "" : Number(e.target.value) })} placeholder="50" />
-                </Field>
-                <Field label="Stats">
-                  <TextInput value={f.play?.stats || ""} onChange={(e) => set("play", { ...(f.play || {}), stats: e.target.value })} placeholder="Health 100, Sanity 50" />
-                </Field>
-                <Field label="Starting items">
-                  <TextInput value={f.play?.items || ""} onChange={(e) => set("play", { ...(f.play || {}), items: e.target.value })} placeholder="Torch, 2 Bandage" />
-                </Field>
-              </div>
-            )}
-          </div>
           </div>
         </div>
       )}
@@ -797,6 +847,9 @@ export function UniverseForm({ initial, existingCharacters, settings, onSave, on
               </div>
               <TextArea rows={4} value={c.description} onChange={(e) => setChar(i, "description", e.target.value)} placeholder="Who they are, how they look, their role..." />
               <TextInput value={c.personality} onChange={(e) => setChar(i, "personality", e.target.value)} placeholder="Personality and way of speaking (optional)" />
+              {play.on && play.made && c.name?.trim() && (
+                <TextInput value={f.play?.cast?.[c.name] || ""} onChange={(e) => setPlay("cast", { ...(f.play?.cast || {}), [c.name]: e.target.value })} placeholder="Stats, e.g. Health 80" aria-label={`${c.name}'s stats`} />
+              )}
               <UniverseCharAvatar value={c.avatar} onChange={(v) => setChar(i, "avatar", v)} />
             </div>
           ))}
@@ -837,28 +890,6 @@ export function UniverseForm({ initial, existingCharacters, settings, onSave, on
         <ThemeSection theme={f.theme} onChange={(t) => set("theme", t)} />
       )}
 
-      {/* navigation */}
-      <div className="flex items-center gap-2 mt-6">
-        {step > 0 && (
-          <Button icon={ChevronLeft} onClick={() => setStep(step - 1)} className="flex-1">
-            Back
-          </Button>
-        )}
-        {step < 3 ? (
-          <AccBtn disabled={!f.name.trim()} iconRight={ChevronRight} onClick={() => setStep(step + 1)} className="flex-1">
-            Next
-          </AccBtn>
-        ) : (
-          <AccBtn
-            disabled={!f.name.trim()}
-            onClick={() => onSave({ ...f, ...packGreetings(f.greetings, "opening"), characters: f.characters.filter((c) => c.name.trim()), locations: f.locations.filter((l) => l.name.trim()) })}
-            className="flex-1"
-          >
-            Save universe
-          </AccBtn>
-        )}
-      </div>
-
       {importing && (
         <Modal title="Import character" onClose={() => setImporting(false)}>
           <div className="space-y-2">
@@ -874,7 +905,7 @@ export function UniverseForm({ initial, existingCharacters, settings, onSave, on
                 <Avatar src={c.avatar} name={c.name} size="w-9 h-9" />
                 <div className="min-w-0">
                   <p className="text-sm text-zinc-200">{c.name}</p>
-                  <p className="text-xs text-zinc-600 truncate">{c.description || "—"}</p>
+                  <p className="text-xs text-zinc-600 truncate">{c.description || ""}</p>
                 </div>
               </button>
             ))}

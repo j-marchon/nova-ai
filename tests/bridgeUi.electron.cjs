@@ -25,6 +25,14 @@ if (!process.versions.electron) {
    await js('document.querySelector("#tray").click()');
    await wait('document.querySelector("#tray").getAttribute("aria-checked") === "false"');
    assert.equal(await js('(async()=>(await bridge.callsForTest()).some(c=>c[0]==="tray"&&c[1]===false))()'),true);
+   /* Open sign-ins in: the default browser, or one installed here */
+   await wait('!document.querySelector("#browser-row").hidden && document.querySelector("#browser").options.length === 3');
+   assert.equal(await js('document.querySelector("#browser").value'),'');
+   await js('(()=>{const s=document.querySelector("#browser"); s.value=s.options[2].value; s.dispatchEvent(new Event("change"));})()');
+   await new Promise(r=>setTimeout(r,100));
+   assert.equal(await js('(async()=>JSON.stringify((await bridge.callsForTest()).find(c=>c[0]==="browser")))()'),JSON.stringify(['browser','C:\\b\\brave.exe']));
+   /* BRIDGE_UI_SHOT=<file.png>: a screenshot of the whole window, to look at */
+   if (process.env.BRIDGE_UI_SHOT) { win.setSize(440,1500); await new Promise(r=>setTimeout(r,2500)); require("node:fs").writeFileSync(process.env.BRIDGE_UI_SHOT,(await win.webContents.capturePage()).toPNG()); win.setSize(440,720); }
    /* the address card sits under the subscriptions */
    assert.equal(await js('document.querySelector("#subs").closest(".card").nextElementSibling.id'),"wifi-card");
    await wait('document.querySelector("#autostart").getAttribute("aria-checked") === "false"');
@@ -59,6 +67,45 @@ if (!process.versions.electron) {
    await wait('(async()=>0)() && true');
    await js('document.querySelector("[data-out]").click()');
    await wait('!document.querySelector("[data-out]")');
+   /* a reserve agy account: + by Disconnect, after a warning that agy's own session changes too */
+   await js('bridge.connectForTest("antigravity")');
+   await wait('document.querySelector("[data-add=antigravity]")');
+   assert.equal(await js('document.querySelector("[data-add=test]")'),null);
+   /* the row: the accounts button, Disconnect, then + at the end */
+   assert.equal(await js('[...document.querySelector("[data-add=antigravity]").parentElement.querySelectorAll("button")].map(b=>b.dataset.accounts?"accounts":b.dataset.out?"out":b.dataset.add?"add":"?").join()'),'accounts,out,add');
+   /* every account signed in, the one in use first, shown as text */
+   await js('document.querySelector("[data-accounts=antigravity]").click()');
+   await wait('document.querySelector("#accounts-dialog").open');
+   assert.equal(await js('document.querySelector("#accounts-title").textContent'),'Google Antigravity accounts');
+   assert.equal(await js('document.querySelectorAll("#accounts-list li").length'),2);
+   assert.match(await js('document.querySelector("#accounts-list li").textContent'),/mara@example.coms*In use/);
+   assert.equal(await js('document.querySelector("#accounts-list b")'),null);
+   await js('document.querySelector("#accounts-close").click()');
+   await wait('!document.querySelector("#accounts-dialog").open');
+   await js('document.querySelector("[data-add=antigravity]").click()');
+   await wait('document.querySelector("#risk-dialog").open');
+   assert.match(await js('document.querySelector("#risk-title").textContent'),/another Antigravity account/);
+   assert.match(await js('document.querySelector("#risk-text").textContent'),/session can change account/);
+   assert.match(await js('document.querySelector("#risk-ok").textContent'),/^Add anyway/);
+   await new Promise(r=>setTimeout(r,3200));
+   await js('document.querySelector("#risk-ok").click()');
+   await wait('!document.querySelector("#risk-dialog").open');
+   assert.equal(await js('(async()=>JSON.stringify((await bridge.callsForTest()).find(c=>c[0]==="signin"&&c[2]?.reserve)))()'),'["signin","antigravity",{"reserve":true}]');
+   await js('document.querySelector("[data-out=antigravity]").click()');
+   await wait('!document.querySelector("[data-out=antigravity]")');
+   /* a sign-in that needs the user opens a popup: consent to an install, then
+      the approval page and its code, then it closes once connected */
+   await js('document.querySelector("[data-in=hoplite]").click()');
+   await wait('document.querySelector("#flow-dialog").open && document.querySelector("#flow-ok").textContent === "Install and sign in"');
+   assert.match(await js('document.querySelector("#flow-text").textContent'),/install Hoplite/);
+   assert.equal(await js('(async()=>(await bridge.callsForTest()).some(c=>c[0]==="signin"&&c[1]==="hoplite"&&c[2]?.consent))()'),false);
+   await js('document.querySelector("#flow-ok").click()');
+   await wait('document.querySelector("#flow-dialog").open && document.querySelector("#flow-code").textContent === "ABCD1234" && !document.querySelector("#flow-open").hidden');
+   await js('bridge.connectForTest("hoplite")');
+   await wait('/Hoplite is connected/.test(document.querySelector("#flow-title").textContent)');
+   await wait('!document.querySelector("#flow-dialog").open');
+   await js('document.querySelector("[data-out=hoplite]").click()');
+   await wait('!document.querySelector("[data-out]")');
    /* the window follows the app's skin */
    await js('bridge.setSkinForTest("aero")');
    await wait('document.documentElement.dataset.skin === "aero"');
@@ -76,7 +123,7 @@ if (!process.versions.electron) {
    await js('document.querySelector("#keep-running").click()');
    await wait('!document.querySelector("#close-dialog").open');
    await js('document.querySelector("#toggle").click()'); await wait('document.querySelector("#state").textContent === "Stopped"');
-   console.log('Bridge window: rounded frame, start/stop, device approve/block/unblock, Claude warning, subscriptions, skin switch, window controls, close dialog: PASS'); app.exit(0);
+   console.log('Bridge window: rounded frame, start/stop, device approve/block/unblock, Claude warning, subscriptions, reserve-account warning, account list, sign-in popup, skin switch, window controls, close dialog: PASS'); app.exit(0);
   } catch(error) { console.error(error); app.exit(1); }
  });
 }

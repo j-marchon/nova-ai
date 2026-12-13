@@ -1,7 +1,7 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowDownUp, Ban, Check, ChevronRight, CircleAlert, CircleCheck, RefreshCw, Search, Star, X } from "lucide-react";
 import { AccBtn, Button, Modal, Segmented, Skeleton, TextInput, ToggleRow, selStyle } from "./ui.jsx";
-import { activeModel, fetchOpenAIModels, fetchProviderModels, priceLabel, providerOf, sourceOf } from "../lib/api.js";
+import { activeModel, fetchOpenAIModels, fetchProviderModels, priceLabel, providerOf, savedProviderModels, sourceOf } from "../lib/api.js";
 import { activeProvider, patchProvider } from "../lib/providers.js";
 import { forgetHealth, healthRev, loadHealth, peekHealth, retirement, subscribeHealth } from "../lib/modelHealth.js";
 
@@ -41,8 +41,8 @@ export function useEndpointLabel(settings) {
 
   const base = { isLocal: src === "local" || src === "nova-bridge", isGoogle: src === "google", provider: p.name, src };
   /* `picked`: a model is set (or a local server reports one loaded) */
-  if (ask) return { ...base, status, picked: status === "ok", label: loaded || "Local server", full: loaded ? `${loaded} — ${p.name}` : p.base };
-  return { ...base, status: "ok", picked: !!id, label: id ? modelLabel(id, src) : "Choose a model", full: id ? `${id} — ${p.name}` : p.name };
+  if (ask) return { ...base, status, picked: status === "ok", label: loaded || "Local server", full: loaded ? `${loaded} · ${p.name}` : p.base };
+  return { ...base, status: "ok", picked: !!id, label: id ? modelLabel(id, src) : "Choose a model", full: id ? `${id} · ${p.name}` : p.name };
 }
 
 /* ============================================================
@@ -223,7 +223,10 @@ export function ModelList({ settings, onChange, onDone, onProviders, current, on
     if (!provider) return () => {};
     let alive = true;
     setErr(null);
-    if (fresh) setSyncing(true); else setList(null);
+    /* the list this provider gave last time shows straight away, marked as syncing until the new one is in */
+    const saved = fresh ? null : savedProviderModels(provider, kind);
+    if (fresh || saved) setSyncing(true);
+    if (!fresh) setList(saved);
     fetchProviderModels(provider, { fresh, kind })
       .then((l) => { if (alive) { setList(l); setNow(Date.now()); } })
       .catch((e) => { if (alive) setErr(e.message); })

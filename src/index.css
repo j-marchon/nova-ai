@@ -132,7 +132,7 @@ body { margin: 0; background: var(--nv-bg); }
 .nv-root :where(button:disabled) { cursor: not-allowed; opacity: .35; }
 .nv-root :where(.nv-btn) { font-weight: var(--nv-btn-weight); }
 /* Borders no longer establish hierarchy; keyboard focus remains explicit. */
-.nv-root :where(*:not(.nv-spin):not(.nv-crop-guide):not(.nv-hair):not([data-on="1"]):not([aria-pressed="true"]):not([aria-checked="true"]):not([data-highlight="1"])) { border-color: transparent !important; box-shadow: none !important; }
+.nv-root :where(*:not(.nv-spin):not(.nv-crop-guide):not(.nv-hair):not([data-await]):not([data-on="1"]):not([aria-pressed="true"]):not([aria-checked="true"]):not([data-highlight="1"])) { border-color: transparent !important; box-shadow: none !important; }
 .nv-glass-hover:hover { background: color-mix(in oklch, var(--nv-ink) 8%, var(--nv-control)); }
 .nv-root :where(:focus-visible) { outline: 2px solid var(--nv-ink); outline-offset: 3px; }
 .nv-root ::selection { background: var(--nv-ink); color: var(--nv-bg); }
@@ -149,12 +149,10 @@ body { margin: 0; background: var(--nv-bg); }
 .nv-primary { background: var(--nv-ink); color: var(--nv-bg); }
 .nv-root .nv-selected, .nv-root [style*="background: var(--nv-ink)"] { color: var(--nv-bg); }
 .nv-root [data-inverted="1"] :where(span,p,svg), .nv-root [style*="background: var(--nv-ink)"] :where(span,p,svg,em,strong) { color: inherit !important; }
-.nv-sheet { border-radius: var(--nv-r-sheet) var(--nv-r-sheet) 0 0; max-height: calc(100dvh / var(--nv-ui-scale) - var(--sa-t) - 3rem); }
-.nv-sheet[data-full="1"] { height: calc(100dvh / var(--nv-ui-scale)); max-height: calc(100dvh / var(--nv-ui-scale)); border-radius: 0; }
-@media(min-width:640px) { .nv-sheet:not([data-full="1"]) { max-height: calc(80dvh / var(--nv-ui-scale)); border-radius: var(--nv-r-sheet); } }
+/* every sheet is a centred pop-up; 100% keeps it above the keyboard (.nv-kb) */
+.nv-sheet { border-radius: var(--nv-r-sheet); max-height: min(100%, calc(84dvh / var(--nv-ui-scale))); }
 /* a sheet with tabs keeps one size (Modal `fixed`); its content scrolls */
-.nv-sheet[data-fixed="1"]:not([data-full="1"]) { height: calc(88dvh / var(--nv-ui-scale)); }
-@media(min-width:640px) { .nv-sheet[data-fixed="1"]:not([data-full="1"]) { height: min(calc(80dvh / var(--nv-ui-scale)), 680px); } }
+.nv-sheet[data-fixed="1"] { height: min(100%, calc(84dvh / var(--nv-ui-scale)), 680px); }
 .nv-screen { background: var(--nv-bg); }
 .nv-collapse { display: grid; grid-template-rows: 0fr; }
 .nv-collapse[data-open="1"] { grid-template-rows: 1fr; }
@@ -494,15 +492,12 @@ html[data-skin="minimal"] .nv-root { --nv-shadow: none; --nv-lamp-line: transpar
 .nv-tabs > button:hover, .nv-tabs > button[aria-pressed="true"], .nv-tabs > button[aria-selected="true"] { color: var(--nv-ink); }
 .nv-tabs > button .nv-num { font-size: 10px; color: var(--nv-faint); }
 .nv-tabs > button[aria-pressed="true"] .nv-num { color: var(--nv-muted); }
+.nv-tabs > button { flex: 1 0 auto; text-align: center; justify-content: center; }
 .nv-tabs-marker { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--nv-ink); pointer-events: none; }
 
-/* sheets: a hairline frame and a short handle line */
-.nv-root .nv-sheet { border: 1px solid var(--nv-line) !important; border-bottom: 0 !important; border-radius: var(--nv-r-sheet) var(--nv-r-sheet) 0 0; }
-@media(min-width:640px) { .nv-root .nv-sheet:not([data-full="1"]) { border-bottom: 1px solid var(--nv-line) !important; border-radius: var(--nv-r-sheet); } }
-.nv-root .nv-sheet[data-popup] { border: 1px solid var(--nv-line) !important; border-radius: var(--nv-r-sheet); max-height: calc(84dvh / var(--nv-ui-scale)); }
-/* a floating layer on dark grey: one soft black shadow under it (lighter surface does the rest) */
-html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet[data-popup], html[data-skin="minimal"] .nv-root[data-theme="dark"] .nv-sheet[data-popup] { box-shadow: 0 16px 40px oklch(0 0 0 / .45); }
-.nv-sheet-handle { width: 36px; height: 4px; border-radius: 99px; background: var(--nv-line-strong); }
+/* sheets: a hairline frame all round, one soft shadow in the dark default look */
+.nv-root .nv-sheet { border: 1px solid var(--nv-line) !important; border-radius: var(--nv-r-sheet); }
+html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet, html[data-skin="minimal"] .nv-root[data-theme="dark"] .nv-sheet { box-shadow: 0 16px 40px oklch(0 0 0 / .45); }
 
 /* blocks: numbered settings sections */
 .nv-block { border-radius: var(--nv-r-block); background: color-mix(in oklch, var(--nv-raised-base) 82%, transparent); }
@@ -621,8 +616,13 @@ html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet[data-popup], html[da
 /* While a chat is open on a wide window the chat list is a drawer over it,
    closed whenever a chat opens; the chat keeps its place (transform and
    opacity only). */
-.nv-drawer-scrim { display: none; }
+@property --nv-rail { syntax: "<length>"; inherits: true; initial-value: 0px; }
 @media (min-width: 1024px) {
+  /* the side rail slides away with a chat open: --nv-rail animates, so the chat and its background widen with it */
+  .nv-root[data-rail] { transition: --nv-rail .42s cubic-bezier(.22, 1, .36, 1); }
+  .nv-root[data-rail="hidden"] { --nv-rail: 0px; }
+  .nv-root[data-rail] .nv-nav { width: 88px; transform: translateX(calc(var(--nv-rail) - 88px)); }
+  .nv-root[data-rail="hidden"] .nv-nav { visibility: hidden; transition: visibility 0s linear .42s; }
   .nv-root[data-drawer] { --nv-split: clamp(320px, 26vw, 400px); }
   .nv-root[data-drawer] .nv-tab-history {
     position: fixed; top: 0; bottom: 0; left: calc(var(--nv-rail) + var(--sa-l)); width: var(--nv-split);
@@ -631,22 +631,16 @@ html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet[data-popup], html[da
     transform: translateX(-24px); opacity: 0; visibility: hidden; pointer-events: none;
     transition: transform .42s cubic-bezier(.22, 1, .36, 1), opacity .3s ease, visibility 0s linear .42s;
   }
-  .nv-root[data-drawer="open"] .nv-tab-history { transform: none; opacity: 1; visibility: visible; pointer-events: auto; transition-delay: 0s; }
   .nv-root[data-drawer] .nv-chat-root { left: calc(var(--nv-rail) + var(--sa-l)); }
   .nv-root[data-drawer] .nv-tab-history .nv-page-wrap { padding: 0 18px 2rem; max-width: none; }
   .nv-root[data-drawer] .nv-tab-history .nv-row[data-on="1"] { background: var(--nv-control); }
-  .nv-root[data-drawer] .nv-drawer-scrim {
-    display: block; position: fixed; inset: 0 0 0 calc(var(--nv-rail) + var(--sa-l)); z-index: 55; background: oklch(0 0 0 / .45);
-    opacity: 0; pointer-events: none; transition: opacity .3s ease;
-  }
-  .nv-root[data-drawer="open"] .nv-drawer-scrim { opacity: 1; pointer-events: auto; }
 }
 /* the list beside or over a chat: each row runs to the panel's edges, its
    content inset as the panel is, so the open chat's band fills the width */
 @media (min-width: 1024px) {
   .nv-root:is([data-split="1"], [data-drawer]) .nv-tab-history .nv-row { margin-inline: -18px; padding-inline: 18px 12px; border-radius: 0; }
 }
-.nv-root[data-motion="off"][data-drawer] .nv-tab-history, .nv-root[data-motion="off"] .nv-drawer-scrim { transition: none !important; }
+.nv-root[data-motion="off"][data-rail], .nv-root[data-motion="off"][data-rail] .nv-nav { transition: none !important; }
 
 /* ---------- pages ---------- */
 .nv-page-wrap { margin: 0 auto; padding: 0 16px 9rem; }
@@ -678,7 +672,7 @@ html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet[data-popup], html[da
 /* ---------- chat ---------- */
 .nv-chat-head { border-bottom: 1px solid var(--nv-line) !important; }
 .nv-root .nv-chat-root .nv-composer { border-radius: 24px; }
-.nv-msg-label { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; font-weight: 500; }
+.nv-msg-label { font-size: 12.5px; letter-spacing: .14em; text-transform: uppercase; font-weight: 500; }
 /* the thread: a hairline down the side of a reply, with a node at the speaker */
 .nv-thread { position: relative; }
 .nv-root .nv-msg-edit { outline: none; }
@@ -734,9 +728,10 @@ html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet[data-popup], html[da
 @media (min-width: 640px) { .nv-root .nv-import { width: auto; padding: 0 var(--nv-btn-pad); } .nv-import-label { display: inline; } }
 
 /* settings: underline tabs on phones, a numbered index on desktop */
-.nv-root .nv-settings-nav { position: relative; gap: 20px; padding: 0; border-bottom: 1px solid var(--nv-line) !important; }
-.nv-root .nv-settings-nav > button { display: inline-flex; align-items: center; gap: 7px; padding: 10px 0 12px; border-radius: 0; background: none; font-size: 14px; font-weight: 500; color: var(--nv-muted); }
-.nv-root .nv-settings-nav > button[aria-pressed="true"], .nv-root .nv-settings-nav > button:hover { color: var(--nv-ink); }
+.nv-root :is(.nv-settings-nav, .nv-menu-tabs) { position: relative; gap: 20px; padding: 0; border-bottom: 1px solid var(--nv-line) !important; }
+.nv-root :is(.nv-settings-nav, .nv-menu-tabs) > button { display: inline-flex; align-items: center; gap: 7px; padding: 10px 0 12px; border-radius: 0; background: none; font-size: 14px; font-weight: 500; color: var(--nv-muted); }
+.nv-root .nv-menu-tabs > button { flex: 1 0 auto; justify-content: center; }
+.nv-root :is(.nv-settings-nav, .nv-menu-tabs) > button[aria-pressed="true"], .nv-root :is(.nv-settings-nav, .nv-menu-tabs) > button:hover { color: var(--nv-ink); }
 .nv-root .nv-settings-nav > button::before { content: attr(data-n); display: none; font-size: 10px; letter-spacing: .08em; color: var(--nv-faint); font-variant-numeric: tabular-nums; }
 .nv-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--nv-ink); flex: none; }
 @media (min-width: 1024px) {
@@ -749,11 +744,15 @@ html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet[data-popup], html[da
   .nv-root .nv-settings-nav > button[aria-pressed="true"]::before { color: var(--nv-ink); }
   .nv-settings-nav .nv-tabs-marker { display: none; }
 }
-.nv-row-tools { visibility: hidden; }
-.nv-bubble:hover .nv-row-tools, .nv-bubble:focus-within .nv-row-tools { visibility: visible; }
-@media (pointer: coarse) { .nv-row-tools { display: none !important; } }
-.nv-root .nv-row-tools .nv-btn { --nv-btn-h: 26px; }
-.nv-root .nv-msg-head .nv-row-tools button { min-height: 26px; min-width: 26px; }
+/* every message's button row: hover shows it on a pointer, a tap flips it on touch */
+.nv-message-actions[data-open="0"] { visibility: hidden; }
+.nv-bubble:hover .nv-message-actions, .nv-bubble:focus-within .nv-message-actions { visibility: visible; }
+@media (pointer: coarse) { .nv-message-actions[data-open="0"] { display: none; } }
+@media (max-width: 480px) {
+  /* the whole row fits a phone, even with the 1/2 counter */
+  .nv-root .nv-message-actions .nv-btn { --nv-btn-h: 30px; }
+  .nv-message-actions .nv-version-count { min-width: 22px; height: 30px; font-size: 10px; padding: 0 2px; }
+}
 
 /* composer: compact hairline chips, never stretched */
 .nv-root .nv-composer-pickers > button { flex: 0 1 auto; border: 1px solid var(--nv-line) !important; background: transparent !important; border-radius: 12px; padding: 0 10px; }
@@ -820,7 +819,9 @@ html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet[data-popup], html[da
   /* Look: the skin column stops growing (its pictures would only get
      taller), so it stays as tall as the blocks beside it */
   .nv-look-stage { grid-template-columns: minmax(0, min(450px, calc(50% - 6px))) minmax(0, 1fr); }
-  /* Replies: blocks of changing height flow down two balanced columns, in order */
+  /* About: the same flow, from tablet width up */
+@media (min-width: 640px) { .nv-about-flow { columns: 2; column-gap: 12px; } .nv-about-flow > * { break-inside: avoid; } }
+/* Replies: blocks of changing height flow down two balanced columns, in order */
   .nv-settings-flow { display: block; columns: 2; column-gap: 12px; }
   .nv-settings-flow > * { break-inside: avoid; margin: 0 0 12px !important; }
 }
@@ -959,10 +960,23 @@ html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet[data-popup], html[da
 .nv-root select option, .nv-root select optgroup { background-color: var(--nv-pane-base); color: var(--nv-ink); }
 /* Settings → About: the one coloured control, Ko-fi's blue, so it stands out
    in every skin (darkened from #29abe0 so white text reads at 4.5:1) */
-/* a described GIF in the phone's feed: a slow sheen loops over it (Full motion only) */
-.nv-gif-sheen { background: linear-gradient(105deg, transparent 30%, rgb(255 255 255 / .14) 48%, transparent 66%); background-size: 250% 100%; animation: nv-gif-sheen 2.4s linear infinite; }
-@keyframes nv-gif-sheen { from { background-position: 120% 0; } to { background-position: -120% 0; } }
-.nv-root:not([data-motion="full"]) .nv-gif-sheen { animation: none; background: none; }
-@media (prefers-reduced-motion: reduce) { .nv-gif-sheen { animation: none; background: none; } }
 .nv-kofi { background: linear-gradient(180deg, #2aa6dd, #0e74ae); box-shadow: 0 0 0 1px oklch(1 0 0 / .18) inset, 0 6px 22px -6px #29abe0; text-shadow: 0 1px 1px oklch(0 0 0 / .25); }
 .nv-kofi:focus-visible { outline: 2px solid var(--nv-ink); outline-offset: 3px; }
+
+/* Play options waiting for a pick: the border glows and the option drifts, each a beat after the last.
+   Full: both. Calm: the glow only. Off: still. `translate`, so the press scale (a transform) still works. */
+@keyframes nv-await-glow {
+  0%, 100% { box-shadow: 0 0 0 0 oklch(1 0 0 / 0), 0 0 0 0 oklch(1 0 0 / 0); }
+  50% { box-shadow: 0 0 0 1px oklch(1 0 0 / .42), 0 0 14px 0 oklch(1 0 0 / .14); }
+}
+@keyframes nv-await-drift { 0%, 100% { translate: 0 0; } 50% { translate: 0 -2px; } }
+.nv-root:is([data-motion="full"], [data-motion="calm"]) [data-await] { animation: nv-await-glow 2.6s ease-in-out infinite; animation-delay: calc(var(--i, 0) * .35s); }
+.nv-root[data-motion="full"] [data-await] { animation: nv-await-glow 2.6s ease-in-out infinite, nv-await-drift 2.6s ease-in-out infinite; animation-delay: calc(var(--i, 0) * .35s); }
+@media (prefers-reduced-motion: reduce) { .nv-root [data-await] { animation: none !important; } }
+
+/* a built-in row that is picked: its own look, a glowing border (no white fill) */
+.nv-pick-glow { box-shadow: 0 0 0 1px oklch(1 0 0 / .5), 0 0 16px oklch(1 0 0 / .16) !important; }
+/* the Nova Universe switch in the universe builder: glows while on */
+.nv-universe-hero { transition: box-shadow .4s ease, border-color .4s ease; }
+.nv-universe-hero.is-on { border-color: oklch(1 0 0 / .32) !important; box-shadow: 0 0 0 1px oklch(1 0 0 / .1), 0 0 28px oklch(1 0 0 / .12), inset 0 0 32px oklch(1 0 0 / .05); }
+[data-theme="light"] .nv-universe-hero.is-on { border-color: oklch(0 0 0 / .3) !important; box-shadow: 0 0 24px oklch(0 0 0 / .1); }

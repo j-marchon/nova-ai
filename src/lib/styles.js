@@ -5,7 +5,8 @@
    or imported (a SillyTavern preset included). */
 
 import { activeModel } from "./api.js";
-import { readTavernPreset } from "./tavern.js";
+import { readTavernPreset, stPresetOf } from "./tavern.js";
+import { DEFAULT_PRESET, DEFAULT_PRESET_ID } from "./defaultPreset.js";
 
 export const STYLE_PRESETS = [
   { id: "neutral", name: "No prompt", desc: "Only your card and the conversation", bare: true, frame: "a roleplay", limit: "", body: "", temperature: 1, maxTokens: 1000 },
@@ -239,15 +240,50 @@ export function styleTuning(settings, preset) {
 
    Written or imported, kept in settings.customStyles, so they are saved on
    the device with everything else and travel with a backup. */
+/* The built-in Default always comes from the app; a saved copy of it only carries which parts and scripts were switched off, by name, so a newer Default is never hidden behind an older copy */
+function withSwitches(base, mine) {
+  const off = (list, key) => new Set((list || []).filter((x) => x?.[key] === false || (key === "disabled" && x?.disabled)).map((x) => x.name));
+  const parts = new Set((mine.st?.blocks || []).filter((b) => b.on === false).map((b) => b.name));
+  const scripts = Object.fromEntries(["regex", "display", "saved"].map((k) => [k, off(mine[k], "disabled")]));
+  return {
+    ...base,
+    ...(mine.name ? { name: mine.name } : {}),
+    ...(mine.sampler ? { sampler: mine.sampler } : {}),
+    st: { ...base.st, blocks: base.st.blocks.map((b) => (parts.has(b.name) ? { ...b, on: false } : b)) },
+    ...Object.fromEntries(["regex", "display", "saved"].filter((k) => base[k]).map((k) => [k, base[k].map((r) => (scripts[k].has(r.name) ? { ...r, disabled: true } : r))])),
+  };
+}
+
 export function customStyleList(settings) {
-  return Array.isArray(settings?.customStyles) ? settings.customStyles : [];
+  const saved = Array.isArray(settings?.customStyles) ? settings.customStyles : [];
+  /* Nova's Default leads; a saved copy of it (an edit) stands in for the original */
+  const mine = saved.find((x) => x?.id === DEFAULT_PRESET_ID);
+  return [mine ? withSwitches(DEFAULT_PRESET, mine) : DEFAULT_PRESET, ...saved.filter((x) => x?.id !== DEFAULT_PRESET_ID)];
+}
+
+/* What a prompt brings besides its text, for the icons beside its name:
+   [{ id, label }], in a fixed order. Read from what is in it, so an imported
+   preset shows what it came with. */
+export function presetFeatures(c) {
+  if (!c) return [];
+  const names = (c.st?.blocks || []).filter((b) => !b.marker && b.content?.trim()).map((b) => `${b.name} ${b.content}`.toLowerCase());
+  const scripts = [...(c.regex || []), ...(c.display || []), ...(c.saved || [])];
+  const any = (re) => names.some((n) => re.test(n)) || scripts.some((r) => re.test(`${r.name} ${r.replace}`.toLowerCase()));
+  return [
+    scripts.length && { id: "regex", label: "Regex scripts" },
+    any(/tracker/) && { id: "tracker", label: "Trackers" },
+    any(/<(subtext|tell|retract|lore|translate)|hover|subtext/) && { id: "hover", label: "Hover tags" },
+    names.some((n) => /<div|<details|<style|html/.test(n)) && { id: "html", label: "HTML elements" },
+    (c.post?.trim() || c.st?.blocks?.some((b) => !b.marker && b.on && b.role === "user" && b.content?.trim())) && { id: "post", label: "After-chat reminder" },
+    (c.inject?.length || c.st?.blocks?.some((b) => b.depth != null && b.on)) && { id: "depth", label: "In-chat blocks" },
+  ].filter(Boolean);
 }
 
 /* The selected custom prompt, or null when it has no text to send. */
 export function activeCustomStyle(settings) {
   const list = customStyleList(settings);
   const c = list.find((x) => x.id === settings?.customStyleId) || list[0];
-  return c && c.text?.trim() ? c : null;
+  return c && (c.text?.trim() || c.st?.blocks?.length) ? c : null;
 }
 
 /* The active style with Custom's sampler filled in from the picked prompt,
@@ -438,6 +474,7 @@ export function parseStyleImport(raw, fallbackName = "Imported prompt", { allowE
     const r = { name: x.name, text: x.text };
     for (const k of ["post", "inject", "regex", "display", "saved", "layout"]) if (x[k]?.length) r[k] = x[k];
     for (const k of ["modes", "formats"]) if (x[k] && Object.keys(x[k]).length) r[k] = x[k];
+    if (x.st) r.st = x.st;
     if (x.sampler && Object.keys(x.sampler).some((k) => k !== "temperature" && k !== "max_tokens")) {
       r.sampler = fullSampler(x.sampler);
       return r;
@@ -467,7 +504,9 @@ export function parseStyleImport(raw, fallbackName = "Imported prompt", { allowE
     /* SillyTavern preset: each block where it belongs, see tavern.js */
     if (Array.isArray(o.prompts)) {
       const st = readTavernPreset(o);
+      const whole = stPresetOf(o);
       const extras = {
+        ...(whole ? { st: whole } : {}),
         ...(st.post ? { post: st.post } : {}),
         ...(st.inject.length ? { inject: st.inject } : {}),
         ...(st.regex.length ? { regex: st.regex } : {}),
@@ -477,7 +516,16 @@ export function parseStyleImport(raw, fallbackName = "Imported prompt", { allowE
         ...(st.modes ? { modes: st.modes } : {}),
         ...(st.formats ? { formats: st.formats } : {}),
       };
-      return st.text ? { name, text: st.text, temperature, maxTokens, sampler, ...extras } : { name, text: "", sampler };
+      return st.text || whole ? { name, text: st.text || "", temperature, maxTokens, sampler, ...extras } : { name, text: "", sampler };
+    }
+
+    /* a SillyTavern text-completion export: its system prompt and the
+       post-history line that goes with it (the instruct template goes on
+       the provider, ProvidersPanel) */
+    const sp = o.sysprompt && typeof o.sysprompt === "object" ? o.sysprompt : typeof o.post_history === "string" ? o : null;
+    if (sp && typeof sp.content === "string") {
+      const post = String(sp.post_history || "").trim();
+      return { name: String(sp.name || "").trim() || name, text: sp.content.trim(), ...(post ? { post } : {}), temperature, maxTokens, sampler };
     }
 
     const body = [o.prompt, o.text, o.content, o.system_prompt, o.main_prompt, o.story_string]
@@ -487,7 +535,7 @@ export function parseStyleImport(raw, fallbackName = "Imported prompt", { allowE
 
   const items = Array.isArray(json) ? json : Array.isArray(json?.styles) ? json.styles : [json];
   const all = items.map(one).filter(Boolean);
-  let out = all.filter((x) => x.text);
+  let out = all.filter((x) => x.text || x.st);
   if (!out.length && allowEmpty) out = all.filter((x) => x.sampler).slice(0, 1);
   if (!out.length) throw new Error("That JSON has no prompt in it. Expected a \"prompt\", \"text\" or \"content\" field, or a SillyTavern preset.");
   return out.map(finish);
@@ -541,7 +589,9 @@ function genParamsOf(settings) {
       layout: Array.isArray(c.layout) ? c.layout : null,
       modes: c.modes || null,
       formats: c.formats || null,
-      prompt: c.text.trim(),
+      /* an imported SillyTavern preset kept whole: built its way (stPrompt.js) */
+      st: c.st?.blocks?.length ? c.st : null,
+      prompt: (c.text || "").trim(),
       frame: "a roleplay",
       limit: "",
       bare: false,

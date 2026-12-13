@@ -1,6 +1,7 @@
 import { MotionList } from "./motion/MotionList.jsx";
 import { useState } from "react";
-import { Backpack, BookOpen, Check, Globe, MapPin, MessagesSquare, Plus, RefreshCw, ScanSearch, UserRound, Users, X } from "lucide-react";
+import { BookOpen, Check, MapPin, MessagesSquare, Plus, RefreshCw, ScanSearch, UserRound, Users, X } from "lucide-react";
+import { CastPicSheet } from "./CastPicSheet.jsx";
 import { Avatar, Button, Modal, NovaMark, Pic, Segmented, TextArea, TextInput, Toggle, selStyle, SwapIcon } from "./ui.jsx";
 
 /* ============================================================
@@ -15,7 +16,7 @@ const MODE_INFO = {
 };
 
 const avatarOf = (member, characters) =>
-  member.characterId ? characters.find((c) => c.id === member.characterId)?.avatar : null;
+  (member.characterId ? characters.find((c) => c.id === member.characterId)?.avatar : null) || member.avatar || null;
 
 /* A little character icon in the composer. Off, it is a quiet round
    button; on, it opens out into a pill with the cast count and glows in the
@@ -54,20 +55,11 @@ export function ScopeButton({ scope, onClick }) {
 
 /* Who is in the story, just above the message box. Tapping someone has
    them lead the next reply, once (tap again to take it back); nobody picked
-   leaves it to the model. `leads` are the chat's own people: its character,
-   or a universe's characters and its narration ({ narrator: true }). With
-   Scope off (`active` false, a universe only) the cast is not shown. */
-/* `world` (a universe only): { name, place, time } for the leading chip
-   that opens the World sheet; the universe's name until the tracker has
-   written its first note. */
-export function worldChipText(world) {
-  if (!world) return "";
-  return world.place ? [world.place, world.time].filter(Boolean).join(" · ") : world.name || "World";
-}
-
-export function ScopeStrip({ scope, active = true, leads = [], lead, characters, suggestions, describing, scanning, playing, chipBlur, world, onOpenWorld, game, onOpenGame, onAdd, onLead, onStepIn }) {
+   leaves it to the model. `leads` are the chat's own people. A universe
+   has no strip: its play area sits there (StoryText.jsx PlayDock). */
+export function ScopeStrip({ scope, active = true, leads = [], lead, characters, suggestions, describing, scanning, chipBlur, onAdd, onLead }) {
   const cast = active ? scope.cast : [];
-  if (!world && !game && !leads.length && !playing && !scanning && !cast.length && !suggestions.length) return null;
+  if (!leads.length && !scanning && !cast.length && !suggestions.length) return null;
   const chip = "nv-chip inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs whitespace-nowrap shrink-0";
   /* a picture sits close to the chip's edge; without one the name is
      centred, padded the same on both sides */
@@ -91,44 +83,6 @@ export function ScopeStrip({ scope, active = true, leads = [], lead, characters,
   };
   return (
     <MotionList horizontal className="nv-fade-x flex items-center gap-1.5 overflow-x-auto pb-2 -mx-1 px-1" style={{ scrollbarWidth: "none" }} data-noswipe data-wheel-x>
-      {playing && (
-        <button
-          onClick={onStepIn}
-          className={`${chip} nv-breathe`}
-          style={{ ...selStyle(true), color: "var(--acc)", ...chipBlur }}
-          aria-label="Step in"
-        >
-          <span className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--acc)" }} />
-          {/* `playing`: true, or the turn playing now ("2/3", replyJob.js) */}
-          {typeof playing === "string" ? `Scene playing · turn ${playing.replace("/", " of ")} · step in` : "Scene playing · step in"}
-        </button>
-      )}
-      {world && (
-        <button
-          key="world"
-          onClick={onOpenWorld}
-          aria-label={world.place ? `World: ${world.place}${world.time ? `, ${world.time}` : ""}` : `World: ${world.name || "the world"}`}
-          className={`${chip} nv-glass text-zinc-200 max-w-[11.5rem]`}
-          style={chipBlur}
-        >
-          {world.place ? <MapPin size={12} className="shrink-0" style={{ color: "var(--acc)" }} /> : <Globe size={12} className="shrink-0" style={{ color: "var(--acc)" }} />}
-          <span className="truncate min-w-0">{worldChipText(world)}</span>
-        </button>
-      )}
-      {/* a played universe: what the persona has ("35 Gold · Health 90"), opening the list */}
-      {game && (
-        <button
-          key="game"
-          onClick={onOpenGame}
-          aria-label={`Your things: ${game}`}
-          className={`${chip} nv-glass text-zinc-200 max-w-[13rem]`}
-          style={chipBlur}
-          data-testid="game-chip"
-        >
-          <Backpack size={12} className="shrink-0" style={{ color: "var(--acc)" }} />
-          <span key={game} className="truncate min-w-0 nv-fade">{game}</span>
-        </button>
-      )}
       {leads.map((l) => leadChip(l, { src: l.avatar }))}
       {cast.map((m) => leadChip(
         { id: m.id, name: m.name, ...(m.characterId ? { characterId: m.characterId } : {}) },
@@ -166,17 +120,19 @@ const KIND = {
   universe: { lead: "From the universe", reading: "Reading the world for the people in it…", read: "the world is read for its cast" },
 };
 
-export function ScopeSheet({ scope, kind = "card", leads = [], characters, suggestions, describing, sceneOn, scanning, newChats, onNewChats, onClose, onChange, onAdd, onAddCharacter, onEdit, onRemove, onRedescribe }) {
+/* `bare`: the content alone, for the Cast tab of a universe's menu (UniverseMenu.jsx) */
+export function ScopeSheet({ bare = false, settings, onAutoPics, scope, kind = "card", leads = [], characters, suggestions, describing, sceneOn, scanning, newChats, onNewChats, onClose, onChange, onAdd, onAddCharacter, onEdit, onRemove, onRedescribe }) {
   const [name, setName] = useState("");
   const on = scope.mode !== "off";
   const k = KIND[kind] || KIND.card;
   /* a member linked to one of your cards that still exists */
+  const [picFor, setPicFor] = useState(null);
+  const picMember = scope.cast.find((m) => m.id === picFor);
   const linkedCard = (m) => (m.characterId ? characters.find((c) => c.id === m.characterId) : null);
   const library = characters.filter((c) => !leads.some((l) => l.id === c.id) && !scope.cast.some((m) => m.characterId === c.id));
   const add = () => { if (name.trim()) { onAdd(name); setName(""); } };
 
-  return (
-    <Modal title="Nova Scope" onClose={onClose} wide>
+  const body = (
       <div className="space-y-4">
         {/* the pitch */}
         <div className="nv-scope-hero relative overflow-hidden rounded-3xl p-4 nv-glass">
@@ -191,7 +147,7 @@ export function ScopeSheet({ scope, kind = "card", leads = [], characters, sugge
           <div className="relative mt-4 space-y-3">
             {[
               { icon: ScanSearch, t: "Finds the people in your story", d: "Anyone who keeps coming up joins the scene, with a description written from the chat itself. No new cards to write." },
-              { icon: MessagesSquare, t: "Lets them talk to each other", d: "Several people can speak in one turn, and the scene can play on by itself until it is your move. Type or tap Stop to step in." },
+              { icon: MessagesSquare, t: "Lets them talk to each other", d: "Several people speak in one reply, each in their own bubble, and keep going among themselves until it is your move." },
               { icon: MapPin, t: "Knows where everyone is", d: "Time, place and who is present come from the scene tracker, so nobody butts in from across town." },
             ].map((f) => (
               <div key={f.t} className="flex gap-3">
@@ -218,23 +174,6 @@ export function ScopeSheet({ scope, kind = "card", leads = [], characters, sugge
 
         {on && (
           <div className="p-3.5 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)] space-y-3">
-            <button onClick={() => onChange({ carry: !scope.carry })} role="switch" aria-checked={scope.carry} className="w-full flex items-center gap-3 text-left">
-              <div className="min-w-0 flex-1">
-                <p className="text-sm text-zinc-100">Let the scene play on</p>
-                <p className="text-[11px] text-zinc-500 mt-0.5">The people present keep going without you until it is your turn.</p>
-              </div>
-              <Toggle on={scope.carry} />
-            </button>
-            {scope.carry && (
-              <div className="flex items-center gap-3">
-                <p className="text-[11px] text-zinc-400 flex-1">Replies in a row, at most</p>
-                <div className="nv-group nv-group--pill inline-flex">
-                  {[2, 3, 4, 6].map((n) => (
-                    <button key={n} onClick={() => onChange({ turns: n })} className={`w-9 h-7 rounded-full text-xs ${scope.turns === n ? "" : "text-zinc-400"}`} style={scope.turns === n ? { background: "var(--nv-ink)", color: "var(--nv-bg)" } : {}}>{n}</button>
-                  ))}
-                </div>
-              </div>
-            )}
             <div className="flex items-center gap-3">
               <p className="text-[11px] text-zinc-400 flex-1">Found after this many mentions</p>
               <div className="nv-group nv-group--pill inline-flex">
@@ -254,6 +193,13 @@ export function ScopeSheet({ scope, kind = "card", leads = [], characters, sugge
                 <p className="text-[11px] text-zinc-500 mt-0.5">New chats open with Scope {scope.mode === "auto" ? "on Auto" : "on Manual"}, and {k.read}.</p>
               </div>
               <Toggle on={newChats === scope.mode} />
+            </button>
+            <button onClick={() => onAutoPics(!settings?.autoCastPics)} role="switch" aria-checked={!!settings?.autoCastPics} className="w-full flex items-center gap-3 text-left">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm text-zinc-100">Draw pictures for new people</p>
+                <p className="text-[11px] text-zinc-500 mt-0.5">{settings?.imageGen?.provider ? "Small, one try each, with your image model." : "Needs an image model (Visualize scene)."}</p>
+              </div>
+              <Toggle on={!!settings?.autoCastPics} />
             </button>
             {!sceneOn && (
               <p className="text-[11px] text-zinc-500 leading-snug">Scene tracking is off in Settings, so Scope keeps it running for this chat, every two replies.</p>
@@ -277,7 +223,12 @@ export function ScopeSheet({ scope, kind = "card", leads = [], characters, sugge
           {scope.cast.map((m) => (
             <div key={m.id} className="p-3 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)] space-y-2">
               <div className="flex items-center gap-3">
-                <Pic src={avatarOf(m, characters)} name={m.name} size="w-9 h-9" />
+                {linkedCard(m) ? <Pic src={avatarOf(m, characters)} name={m.name} size="w-9 h-9" /> : (
+                  <button type="button" onClick={() => setPicFor(m.id)} aria-label={`Picture for ${m.name}`} className="relative shrink-0 rounded-full">
+                    <Avatar src={m.avatar} name={m.name} size="w-9 h-9" />
+                    {!m.avatar && <Plus size={16} className="absolute inset-0 m-auto text-[var(--nv-muted)]" aria-hidden />}
+                  </button>
+                )}
                 <div className="min-w-0 flex-1">
                   <p className="text-sm text-zinc-100 truncate">{m.name}</p>
                   <p className="text-[11px] text-zinc-500">{linkedCard(m) ? "From your characters" : m.fromCard ? "From the card" : m.auto ? "Joined from the story" : "Added by you"}</p>
@@ -350,7 +301,8 @@ export function ScopeSheet({ scope, kind = "card", leads = [], characters, sugge
         {!on && scope.cast.length > 0 && (
           <p className="text-[11px] text-zinc-500 flex items-center gap-1.5 px-1"><Check size={12} /> The cast is kept while Scope is off.</p>
         )}
+        {picMember && <CastPicSheet member={picMember} settings={settings} onSave={(avatar) => onEdit(picMember.id, { avatar })} onClose={() => setPicFor(null)} />}
       </div>
-    </Modal>
   );
+  return bare ? body : <Modal title="Nova Scope" onClose={onClose} wide>{body}</Modal>;
 }

@@ -2,6 +2,7 @@ import { UI_BASE, normalizeBubbleScale, normalizeUiScale } from "./uiScale.js";
 import { isPackId } from "../skins/pack.js";
 import { DEFAULT_PROVIDERS, newProvider, providersFromLegacy } from "./providers.js";
 import { DEFAULT_STYLE, STYLE_PRESETS, customStyleList, tuningKey } from "./styles.js";
+import { DEFAULT_PRESET_ID } from "./defaultPreset.js";
 import { uid } from "./util.js";
 import { normalizeBookmark } from "./bookmarks.js";
 import { SCOPE_MODES, castMember, ensembleTitle } from "./scope.js";
@@ -267,6 +268,8 @@ export const emptyData = {
     skin: "nova",
     /* the skin in chats too (Look → Skin in chats); off, chats wear Nova's own */
     skinInChat: false,
+    /* words beside the waiting animation ("Hoplite is using a tool"); off leaves the animation alone */
+    replyActivity: true,
     /* Look → App icon: "auto" (the skin's own) or an icon kept whatever the skin (skins/icons.js) */
     icon: "auto",
     accent: "#ffffff",
@@ -456,11 +459,22 @@ export function normalizeData(input) {
         /* Neutral arrived as the new default; move everyone onto it once.
            Read from the saved settings, not the merged defaults, so it runs
            exactly once and a later choice of another style is kept. */
-        if (!p.settings?.neutralIntroduced) d.settings.stylePreset = DEFAULT_STYLE;
+        /* a save with no preset of the user's own starts on Nova's Default, not on No prompt */
+        if (!p.settings?.neutralIntroduced) {
+          const mine = (p.settings?.customStyles || []).some((x) => x && typeof x === "object" && x.id !== DEFAULT_PRESET_ID);
+          if (mine) d.settings.stylePreset = DEFAULT_STYLE;
+          else Object.assign(d.settings, { stylePreset: "custom", customStyleId: DEFAULT_PRESET_ID });
+        }
         d.settings.neutralIntroduced = true;
         if (!Array.isArray(d.settings.customStyles)) d.settings.customStyles = [];
         /* the retired "Evening Truth" slot, and any text pasted into it */
         d.settings.customStyles = d.settings.customStyles.filter((x) => x && typeof x === "object");
+        /* Nova's Default was rewritten: a saved copy of the old one goes once, so the built-in shows. A first-time user (no style saved yet) starts on it; everyone else keeps their pick. */
+        if (p.settings?.defaultPresetGen !== 3) {
+          d.settings.customStyles = d.settings.customStyles.filter((x) => x.id !== DEFAULT_PRESET_ID);
+          if (p.settings?.stylePreset == null) Object.assign(d.settings, { stylePreset: "custom", customStyleId: DEFAULT_PRESET_ID });
+        }
+        d.settings.defaultPresetGen = 3;
         if (!customStyleList(d.settings).some((x) => x.id === d.settings.customStyleId)) d.settings.customStyleId = d.settings.customStyles[0]?.id || "";
       }
       /* Legacy accent and effect fields remain exportable; monochrome UI ignores them. */

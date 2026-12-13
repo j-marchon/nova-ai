@@ -40,7 +40,7 @@ await copyFile(path.join(ROOT, "desktop", "preload.cjs"), path.join(STAGE, "prel
 
 /* the Bridge window (run as its own process: main.cjs --nova-bridge); its
    page and stylesheet point at files elsewhere in the repo, so bring them along */
-for (const f of ["host.cjs", "preload.cjs", "renderer.js", "motion.js"]) {
+for (const f of ["host.cjs", "browsers.cjs", "preload.cjs", "renderer.js", "motion.js"]) {
   await copyFile(path.join(ROOT, "bridge", "app", f), path.join(STAGE, "bridge-app", f));
 }
 await cp(path.join(ROOT, "bridge", "app", "aero"), path.join(STAGE, "bridge-app", "aero"), { recursive: true });

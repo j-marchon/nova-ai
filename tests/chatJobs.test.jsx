@@ -118,10 +118,10 @@ it.each(["continue", "impersonate"])("retains failed %s retry options after isla
     expect(host.querySelector("textarea").value).toBe("Where is the key?");
   }
 });
-it("hides the streaming bubble during Scope play-on pauses", async () => {
-  data.chats[0] = { ...data.chats[0], scope: { mode: "manual", carry: true, turns: 2, cardScanned: true, cast: [] } }; await show("a");
-  await act(async () => { void run(); mocks.streams[0].finish("Unique saved reply. [[continue]]"); }); await flush();
-  const job = activity.get().find(j => j.kind === "reply" && j.status === "running"); expect(job.stream.get().paused).toBe(true);
+it("a Scope reply is one request, however many people speak in it", async () => {
+  data.chats[0] = { ...data.chats[0], scope: { mode: "manual", cardScanned: true, cast: [] } }; await show("a");
+  await act(async () => { void run(); mocks.streams[0].finish("**A:** Unique saved reply.\n**Rook:** And mine."); }); await flush();
+  expect(mocks.streams).toHaveLength(1);
+  expect(activity.get().some(j => j.kind === "reply" && j.status === "running")).toBe(false);
   expect(host.textContent.match(/Unique saved reply/g)).toHaveLength(1);
-  await click("Step in");
 });

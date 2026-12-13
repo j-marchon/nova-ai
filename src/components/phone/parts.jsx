@@ -23,12 +23,12 @@ export const avatarHue = (name) => nameHash(name) % 360;
 /* the colour an avatar without a picture gets: mid-dark so white reads on it */
 export const avatarColor = (name) => `hsl(${avatarHue(name)} 62% 42%)`;
 
-const AVATAR_KINDS = ["emoji", "face", "rings", "blob", "stripes", "sun", "dots", "moon", "emoji", "face"];
+const AVATAR_KINDS = ["emoji", "person", "initials", "gradient"];
 const AVATAR_EMOJI = ["🐸", "🦊", "🐙", "🐈", "🍓", "🌵", "🔥", "🌙", "⚡", "🎧", "👾", "🍜", "🌊", "🎮", "🪐", "🦋", "🍄", "🐝", "🧃", "🌻", "🐢", "🦖", "🍒", "🎲", "🐻", "🥐", "💿", "🛹", "🐌", "🦈"];
 
-/* What an account without a picture looks like, from its name alone: a
-   kind (an emoji, a little face, or a pattern), its colours and a few
-   seeded details. Profile pictures people actually pick, not initials. */
+/* What an account without a picture looks like, from its name alone: an
+   emoji on its colours, the plain default-person icon, its initials, or
+   just its gradient. */
 export function avatarLook(name) {
   const x = nameHash(name);
   const hue = x % 360;
@@ -43,61 +43,35 @@ export function avatarLook(name) {
     pastel,
     emoji: AVATAR_EMOJI[bit(4, AVATAR_EMOJI.length)],
     angle: bit(20, 4) * 45,
-    variant: bit(24, 4),
   };
 }
 
-/* the motif of one look, drawn in a 40×40 box */
-function AvatarMotif({ a }) {
-  const ink = a.ink;
-  const deep = `hsl(${a.hue2} 70% ${a.pastel ? 62 : 30}%)`;
-  switch (a.kind) {
-    case "face": {
-      const mouth = ["M14 25 Q20 30 26 25", "M15 26 L25 26", "M14 24 Q20 31 26 24 Z", "M16 27 Q20 23 24 27"][a.variant];
-      return (
-        <g>
-          <circle cx="14.5" cy="18" r="2.2" fill={ink} />
-          <circle cx="25.5" cy="18" r="2.2" fill={ink} />
-          {a.variant % 2 === 0 && <><circle cx="11" cy="24" r="2.4" fill="#ff7a90" opacity=".45" /><circle cx="29" cy="24" r="2.4" fill="#ff7a90" opacity=".45" /></>}
-          <path d={mouth} stroke={ink} strokeWidth="2" strokeLinecap="round" fill={a.variant === 2 ? ink : "none"} />
-        </g>
-      );
-    }
-    case "rings":
-      return <g fill="none" stroke={ink} opacity=".55">{[6, 11, 16, 21].map((r) => <circle key={r} cx={a.variant < 2 ? 12 : 28} cy={a.variant % 2 ? 12 : 28} r={r} strokeWidth="2" />)}</g>;
-    case "blob":
-      return <g><circle cx="15" cy="16" r="12" fill={deep} /><circle cx="26" cy="25" r="11" fill={ink} opacity=".35" /></g>;
-    case "stripes":
-      return <g transform={`rotate(${a.angle} 20 20)`} stroke={deep} strokeWidth="3" opacity=".7">{[-14, -4, 6, 16, 26, 36, 46].map((v) => <line key={v} x1={v} y1="-10" x2={v} y2="50" />)}</g>;
-    case "sun":
-      return <g><circle cx="20" cy={22 + a.variant} r="9" fill={`hsl(${(a.hue + 180) % 360} 85% 65%)`} /><rect x="0" y="26" width="40" height="14" fill={deep} /><rect x="0" y="31" width="40" height="9" fill={ink} opacity=".25" /></g>;
-    case "dots":
-      return <g fill={ink} opacity=".6">{[8, 16, 24, 32].flatMap((cx, i) => [8, 16, 24, 32].map((cy, j) => <circle key={`${i}${j}`} cx={cx} cy={cy} r={((i + j + a.variant) % 3) + 1.2} />))}</g>;
-    case "moon":
-      return <g><circle cx="20" cy="20" r="11" fill={ink} opacity=".9" /><circle cx={a.variant % 2 ? 25 : 15} cy="16" r="10" fill={a.bg} /></g>;
-    default:
-      return null;
-  }
-}
+/* up to two letters: the first of the first and last words */
+const initialsOf = (name) => {
+  const w = String(name || "?").replace(/^@/, "").trim().split(/[\s._-]+/).filter(Boolean);
+  return ((w[0]?.[0] || "?") + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase();
+};
 
 /* A picture where the account has one (the persona, a card, a universe
    character, a Scope cast member), else a look made from its name
-   (avatarLook): an emoji, a little face or a pattern on its colours. */
+   (avatarLook). */
 export function PhoneAvatar({ src, name, size = 36 }) {
   const px = { width: size, height: size };
   if (src) return <span className="shrink-0 inline-flex" style={px}><Avatar src={src} name={name} size="w-full h-full" /></span>;
   const a = avatarLook(name);
+  const person = a.kind === "person";
   return (
     <span
       aria-hidden
       data-avatar-hue={a.hue}
       data-avatar-kind={a.kind}
       className="shrink-0 inline-flex items-center justify-center rounded-full overflow-hidden select-none relative"
-      style={{ ...px, backgroundImage: `linear-gradient(${135 + a.angle}deg, ${a.bg}, hsl(${a.hue2} ${a.pastel ? "65% 72%" : "60% 34%"}))`, backgroundColor: a.bg, color: a.ink }}
+      style={{ ...px, backgroundImage: person ? "none" : `linear-gradient(${135 + a.angle}deg, ${a.bg}, hsl(${a.hue2} ${a.pastel ? "65% 72%" : "60% 34%"}))`, backgroundColor: person ? "hsl(0 0% 34%)" : a.bg, color: a.ink }}
     >
-      {a.kind === "emoji"
-        ? <span style={{ fontSize: Math.round(size * 0.52), lineHeight: 1 }}>{a.emoji}</span>
-        : <svg viewBox="0 0 40 40" width="100%" height="100%" className="absolute inset-0"><AvatarMotif a={a} /></svg>}
+      {a.kind === "emoji" && <span style={{ fontSize: Math.round(size * 0.52), lineHeight: 1 }}>{a.emoji}</span>}
+      {a.kind === "initials" && <span className="font-semibold" style={{ fontSize: Math.round(size * 0.38), lineHeight: 1 }}>{initialsOf(name)}</span>}
+      {/* the blank profile picture: a head and shoulders, lighter than the grey under them */}
+      {person && <svg viewBox="0 0 40 40" width="100%" height="100%" className="absolute inset-0"><g fill="hsl(0 0% 62%)"><circle cx="20" cy="15.5" r="7" /><path d="M5 40c0-9 6.7-14.5 15-14.5S35 31 35 40Z" /></g></svg>}
     </span>
   );
 }

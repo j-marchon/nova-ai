@@ -133,6 +133,20 @@ describe("Bridge limits in the Usage tab", () => {
     expect(bars()).toHaveLength(0);
   });
 
+  it("shows Hoplite's spend and a used-up allowance, and the Bridge's own traffic", async () => {
+    fetchMock.mockImplementation(async () => json({
+      providers: { hoplite: { connected: true, kind: "spend", costUsd: 1.5, tokensIn: 12000, tokensOut: 3000, events: 4, limit: { at: "2026-11-18T10:00:00.000Z", resetsAt: "2026-11-18T12:00:00.000Z", message: "Daily included usage reached." } } },
+      bridge: { startedAt: NOW.getTime() - 3600e3, requests: 9, errors: 1, active: 0, connected: 1 },
+    }));
+    await openUsage();
+    expect(host.textContent).toContain("Workspace spend");
+    expect(host.textContent).toContain("$1.50");
+    expect(host.textContent).toContain("Daily included usage reached.");
+    expect(host.textContent).toContain("resets in 1h 20m");
+    expect(host.textContent).toContain("Ran out");
+    expect(host.textContent).toContain("Requests answered");
+  });
+
   it("points to the Providers tab when nothing is connected", async () => {
     fetchMock.mockImplementation(async () => json({ object: "usage", providers: {} }));
     await openUsage();

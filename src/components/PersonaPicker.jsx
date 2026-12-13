@@ -30,9 +30,9 @@ export function PersonaPicker({ personas, username = "You", current, onPick, onC
   return (
     <Modal title={title} onClose={onClose} popup>
       <div className="space-y-2">
-        <Item id="" name={username} sub="No persona — just you" on={current === ""} onChoose={choose} />
+        <Item id="" name={username} sub="No persona, just you" on={current === ""} onChoose={choose} />
         {personas.map((p) => (
-          <Item key={p.id} id={p.id} name={p.name} sub={p.description || "No description"} on={current === p.id} onChoose={choose} />
+          <Item key={p.id} id={p.id} name={p.name} sub={p.description || ""} on={current === p.id} onChoose={choose} />
         ))}
       </div>
     </Modal>

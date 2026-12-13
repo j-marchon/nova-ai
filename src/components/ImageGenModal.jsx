@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { AlertCircle, ChevronRight, Download, Image as ImageIcon, MessageSquare, RefreshCw, Sparkles, Wallpaper } from "lucide-react";
+import { AlertCircle, ChevronRight, Download, Image as ImageIcon, MessageSquare, RefreshCw, ImagePlus, Wallpaper } from "lucide-react";
 import { AccBtn, Button, Field, Modal, Skeleton, TextArea, TextInput, inputCls } from "./ui.jsx";
 import { ModelPicker } from "./models.jsx";
 import {
@@ -242,7 +242,7 @@ export function ImageGenModal({
             disabled={loading || !prompt.trim()}
             size="lg"
             className="w-full"
-            icon={loading ? undefined : Sparkles}
+            icon={loading ? undefined : ImagePlus}
           >
             {loading && <RefreshCw className="nv-spin nv-btn-icon" aria-hidden="true" />}
             {loading ? "Generating scene art..." : "Generate Art"}

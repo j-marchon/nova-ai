@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-/* The World UI of a universe chat: the strip's World chip, the World
-   sheet (now, places, where everyone is, lately, narrate) and "Go here",
+/* The World UI of a universe chat: no strip over the message box, the
+   World tab of its menu (now, places, where everyone is, lately, narrate) and "Go here",
    which adds a narrator line and starts one ordinary reply. The network is
    a fake model; a held reply stays running until it is let go. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -120,30 +120,34 @@ const click = async (el) => {
   await act(async () => el.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   await flush();
 };
-const worldChip = () => host.querySelector('button[aria-label^="World:"]');
 const sheet = () => document.body.querySelector('[role="dialog"][aria-label="Vale"]');
+const tab = (id) => document.body.querySelector(`[role="dialog"] [data-tab="${id}"]`);
+/* the World tab of the universe menu (the button beside +) */
+const openWorld = async () => {
+  await click(host.querySelector('[data-testid="hub-button"]'));
+  await click(tab("world"));
+};
 const place = (name) => sheet().querySelector(`[data-place="${name}"]`);
 const person = (name) => [...sheet().querySelectorAll("button[aria-pressed]")].find((b) => b.querySelector("p")?.textContent === name);
+const leads = async (name) => {
+  await openWorld();
+  const on = person(name).getAttribute("aria-pressed");
+  await click(document.body.querySelector('[role="dialog"] [aria-label="Close"]'));
+  return on;
+};
 const stripChip = (name) => [...host.querySelectorAll("button[aria-pressed]")].find((b) => b.textContent.trim() === name);
 const chat = () => Harness.data.chats.find((c) => c.id === "uu");
 
-describe("World chip", () => {
-  it("shows the place and time from the tracker note", async () => {
+describe("no strip in a universe", () => {
+  it("has no chips over the message box: the world and who leads are in the menu", async () => {
     await mount([uniChat({ scene: { text: NOTE, lastId: "m2" } })]);
-    expect(worldChip().textContent).toBe("The Mill · evening");
-    expect(worldChip().getAttribute("aria-label")).toBe("World: The Mill, evening");
-    /* it leads the strip, before the Narrator chip */
-    const chips = [...host.querySelectorAll("[data-motion-key] > button")];
-    expect(chips[0]).toBe(worldChip());
-    expect(chips[1].textContent).toBe("Narrator");
+    expect(host.querySelector('button[aria-label^="World:"]')).toBeNull();
+    expect(stripChip("Narrator")).toBeUndefined();
+    await openWorld();
+    expect(sheet().textContent).toContain("The Mill · Monday, 3 May, evening");
   });
 
-  it("shows the universe's name before the first note", async () => {
-    await mount([uniChat()]);
-    expect(worldChip().textContent).toBe("Vale");
-  });
-
-  it("is not shown in a character chat", async () => {
+  it("a character chat keeps its strip", async () => {
     const k = {
       id: "k1", kind: "character", characterId: "c1", personaId: "", createdAt: 1, updatedAt: 1,
       scope: { mode: "manual", carry: false, cardScanned: true, cast: [{ id: "t", name: "Tom", description: "A guard." }] },
@@ -151,7 +155,6 @@ describe("World chip", () => {
     };
     await mount([k], "k1");
     expect(stripChip("Tom")).toBeTruthy();
-    expect(worldChip()).toBeNull();
   });
 });
 
@@ -163,7 +166,7 @@ describe("World sheet", () => {
       { id: "w3", text: "A lantern moves along the river path.", anchor: { id: "m2", swipe: 0 } },
     ];
     await mount([uniChat({ scene: { text: NOTE, lastId: "m2" }, world: { log } })]);
-    await click(worldChip());
+    await openWorld();
     const s = sheet();
     expect(s).toBeTruthy();
     expect(s.textContent).toContain("The Mill · Monday, 3 May, evening");
@@ -190,7 +193,7 @@ describe("World sheet", () => {
 
   it("says the world is still coming into focus before the first note, and hides Lately", async () => {
     await mount([uniChat()]);
-    await click(worldChip());
+    await openWorld();
     expect(sheet().textContent).toContain("The world comes into focus after a couple of replies.");
     expect(sheet().querySelector("[data-world-log]")).toBeNull();
     expect(place("The Mill").dataset.here).toBeUndefined();
@@ -198,34 +201,33 @@ describe("World sheet", () => {
 
   it("sets a character as the next lead from their row, and toggles the narration", async () => {
     await mount([uniChat({ scene: { text: NOTE, lastId: "m2" } })]);
-    await click(worldChip());
+    await openWorld();
     await click(person("Lena"));
     expect(sheet()).toBeNull();
-    expect(stripChip("Lena").getAttribute("aria-pressed")).toBe("true");
+    expect(await leads("Lena")).toBe("true");
     /* tapping the same row again keeps them as lead */
-    await click(worldChip());
+    await openWorld();
     await click(person("Lena"));
-    expect(stripChip("Lena").getAttribute("aria-pressed")).toBe("true");
+    expect(await leads("Lena")).toBe("true");
 
-    await click(worldChip());
+    await openWorld();
     const narrate = [...sheet().querySelectorAll('[role="switch"]')].find((b) => b.textContent.includes("Narrate the next reply"));
     expect(narrate.getAttribute("aria-checked")).toBe("false");
     await click(narrate);
     expect(narrate.getAttribute("aria-checked")).toBe("true");
-    expect(stripChip("Narrator").getAttribute("aria-pressed")).toBe("true");
-    expect(stripChip("Lena").getAttribute("aria-pressed")).toBe("false");
+    expect(person("Lena").getAttribute("aria-pressed")).toBe("false");
     await click(narrate);
     expect(narrate.getAttribute("aria-checked")).toBe("false");
-    expect(stripChip("Narrator").getAttribute("aria-pressed")).toBe("false");
   });
 });
 
 describe("Go here", () => {
   it("adds a narrator line and starts exactly one narrated reply with the move instruction", async () => {
     await mount([uniChat({ scene: { text: NOTE, lastId: "m2" } })]);
-    /* a character picked on the strip does not take over the move */
-    await click(stripChip("Rook"));
-    await click(worldChip());
+    /* a character picked to lead does not take over the move */
+    await openWorld();
+    await click(person("Rook"));
+    await openWorld();
     await click(place("Old Bridge").querySelector('[aria-label="Go to Old Bridge"]'));
     expect(sheet()).toBeNull();
     const msgs = chat().messages;
@@ -239,7 +241,7 @@ describe("Go here", () => {
     expect(prompt).toContain("Ana heads to Old Bridge.");
     expect(prompt).not.toContain("Reply only as Rook");
     expect(msgs.at(-1)).toMatchObject({ role: "assistant", content: "The scene moves." });
-    expect(stripChip("Rook").getAttribute("aria-pressed")).toBe("false");
+    expect(await leads("Rook")).toBe("false");
   });
 
   it("is disabled while a reply is running", async () => {
@@ -250,7 +252,7 @@ describe("Go here", () => {
     await act(async () => { setter.call(box, "Hello?"); box.dispatchEvent(new Event("input", { bubbles: true })); });
     await click(host.querySelector('[aria-label="Send"]'));
     expect(replies()).toHaveLength(1);
-    await click(worldChip());
+    await openWorld();
     const go = place("Old Bridge").querySelector('[aria-label="Go to Old Bridge"]');
     expect(go.disabled).toBe(true);
     await click(go);
@@ -263,8 +265,8 @@ describe("Go here", () => {
   });
 });
 
-describe("Actions and news (the hub beside +)", () => {
-  it("counts the moves waiting, shows the cards and what happened, and a choice taken there plays it", async () => {
+describe("The play area and the universe menu (the button beside +)", () => {
+  it("the newest reply's choice waits above the message box, not in the menu, and taking it plays it", async () => {
     const choice = '<choice title="The door"><option>Knock again</option><option>Leave</option></choice>';
     await mount([uniChat({
       scene: { text: NOTE, lastId: "m2" },
@@ -274,16 +276,27 @@ describe("Actions and news (the hub beside +)", () => {
         { id: "m2", role: "assistant", content: `Nobody answers. ${choice}` },
       ],
     })]);
-    expect(host.querySelector('[data-testid="hub-badge"]').textContent).toBe("1");
+    const dock = () => host.querySelector('[data-testid="play-dock"]');
+    expect([...dock().querySelectorAll("[data-option]")].map((b) => b.textContent)).toEqual(["Knock again", "Leave"]);
+    /* the reply's bubble holds only its prose */
+    expect([...host.querySelectorAll(".nv-msg [data-option]")]).toEqual([]);
     await click(host.querySelector('[data-testid="hub-button"]'));
-    const hub = document.body.querySelector('[data-testid="universe-hub"]');
-    expect([...hub.querySelectorAll("[data-option]")].map((b) => b.textContent)).toEqual(["Knock again", "Leave"]);
-    expect(hub.querySelector('[data-testid="hub-news"]').textContent).toContain("a lantern moves along the river path.");
-    expect(hub.querySelector('[data-testid="hub-news"]').textContent).toContain("5 Coins");
-    await click([...hub.querySelectorAll("[data-option]")][1]);
+    const hub = () => document.body.querySelector('[data-testid="universe-hub"]');
+    expect(tab("moves")).toBeNull();
+    expect(hub().querySelector("[data-option]")).toBeNull();
+    /* what happened lately is on the World tab */
+    await click(tab("world"));
+    expect(hub().textContent).toContain("a lantern moves along the river path.");
+    expect(hub().querySelector('[data-testid="hub-news"]').textContent).toContain("5 Coins");
+    await click(document.body.querySelector('[role="dialog"] [aria-label="Close"]'));
+    await click([...dock().querySelectorAll("[data-option]")][1]);
+    /* the pick waits in the message box as a card, nothing sent yet */
+    expect(host.querySelector('[data-testid="pick-card"]').textContent).toContain("Leave");
+    expect(chat().messages.find((m) => m.id === "m2").played).toBeFalsy();
+    await click(host.querySelector('button[aria-label="Send"]'));
     expect(chat().messages.find((m) => m.id === "m2").played).toBeTruthy();
     expect(chat().messages.some((m) => m.role === "user" && m.content === "Leave")).toBe(true);
-    expect(host.querySelector('[data-testid="hub-badge"]')).toBeNull();
+    expect(dock()).toBeNull();
   });
   it("is only in universe chats", async () => {
     await mount([{ id: "cc", kind: "character", characterId: "c1", personaId: "", createdAt: 1, updatedAt: 1, messages: [] }], "cc");

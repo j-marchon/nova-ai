@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activeModel, completeText, endpointFor, fetchProviderModels, hasKey, sourceOf, streamChat } from "../src/lib/api.js";
+import { activeModel, completeText, endpointFor, fetchProviderModels, hasKey, savedProviderModels, sourceOf, streamChat } from "../src/lib/api.js";
 import { emptyData, normalizeData } from "../src/lib/data.js";
 import { clearActivity, startActivity } from "../src/lib/activity.js";
 import { BRIDGE_LOCAL, bridgeCandidates, bridgeUrl, isLoopbackBase, newProvider, presetForKey, presetForUrl, providersFromLegacy } from "../src/lib/providers.js";
@@ -150,7 +150,8 @@ describe("requests to other services", () => {
     expect(init.headers["x-api-key"]).toBe("sk-ant-1");
     expect(init.headers["anthropic-version"]).toBeTruthy();
     expect(init.headers.Authorization).toBeUndefined();
-    expect(body.system).toBe("You are Mira.");
+    /* the character's prompt is the same every turn: cached */
+    expect(body.system).toEqual([{ type: "text", text: "You are Mira.", cache_control: { type: "ephemeral" } }]);
     expect(body).not.toHaveProperty("activity");
     expect(body.messages[0].role).toBe("user");
     expect(body.messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
@@ -225,6 +226,22 @@ describe("model lists", () => {
     expect(list.find((m) => m.id === "a").pricing).toEqual({ prompt: 0.000001, completion: 0.000002 });
     expect(list.find((m) => m.id === "b").free).toBe(true);
     expect(list.find((m) => m.id === "c").pricing).toBeNull();
+  });
+
+  it("keeps the last list on the device for the next launch, never under another key", async () => {
+    const store = new Map();
+    vi.stubGlobal("localStorage", { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) });
+    vi.stubGlobal("window", { dispatchEvent: () => true });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ data: [{ id: "m-a" }] }), { status: 200 })));
+    const p = newProvider("custom", { base: "https://saved.example.com/v1", key: "sk-1" });
+    expect(savedProviderModels(p)).toBeNull();
+    await fetchProviderModels(p, { fresh: true });
+    await Promise.resolve();
+    const saved = savedProviderModels(p);
+    expect(saved.map((m) => m.id)).toEqual(["m-a"]);
+    expect(saved.syncedAt).toBeGreaterThan(0);
+    expect([...store.values()].join()).not.toContain("sk-1");
+    expect(savedProviderModels({ ...p, key: "sk-2" })).toBeNull();
   });
 
   it("reports an unreachable service by name", async () => {

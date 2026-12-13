@@ -68,7 +68,7 @@ it("saves a device key before requesting access, polls the comparison code and u
   const poll = fetchMock.mock.calls.find(([url]) => url.endsWith("/pair/status"));
   expect(JSON.parse(poll[1].body)).toEqual({ id: "request-1", token: entry.key });
   expect(saved.providers[0].key).toBe(entry.key);
-  expect(host.textContent).toContain("Manage subscription connections in the Nova Bridge window");
+  expect(host.textContent).not.toContain("Manage subscription connections");
   expect(button("Connect")).toBeUndefined();
   expect(button("Disconnect")).toBeUndefined();
 });

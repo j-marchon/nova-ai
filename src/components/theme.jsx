@@ -1,7 +1,7 @@
 import { layoutViewport } from "../lib/uiScale.js";
 import { chatAppearance } from "./chatAppearance.js";
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, FastForward, ImageIcon, Palette, Repeat2, Reply, Sparkles, X } from "lucide-react";
+import { ChevronLeft, Cpu, FastForward, ImageIcon, Palette, Repeat2, Reply, X } from "lucide-react";
 import { AccBtn, Button, Modal, Segmented, Slider, ToggleRow } from "./ui.jsx";
 import { DEFAULT_THEME, bgListOf } from "../lib/data.js";
 import { BUBBLE_SCALE_MAX, BUBBLE_SCALE_MIN, normalizeBubbleScale } from "../lib/uiScale.js";
@@ -379,7 +379,7 @@ export function ChatChromeMock({ theme }) {
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full"
               style={{ background: "var(--nv-control)" }}
             >
-              <Sparkles size={14} style={{ color: "var(--acc)" }} />
+              <Cpu size={14} style={{ color: "var(--acc)" }} />
               <span className="text-[11px] font-medium" style={{ color: "var(--acc)" }}>Model</span>
             </div>
             <div className="p-2.5 rounded-full shrink-0" style={{ background: "var(--acc)" }}>

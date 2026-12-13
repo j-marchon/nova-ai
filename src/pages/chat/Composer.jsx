@@ -1,6 +1,6 @@
 import { MotionList } from "../../components/motion/MotionList.jsx";
 import { forwardRef, memo, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { Compass, FastForward, Plus, Reply, Send, Smartphone, SlidersHorizontal, Sparkles, Square, UserRound, Users, X } from "lucide-react";
+import { Compass, Cpu, FastForward, Gamepad2, Plus, Signpost, Reply, Send, Smartphone, SlidersHorizontal, Square, UserRound, Users, X } from "lucide-react";
 import { AccBtn, Button, selStyle, SwapIcon } from "../../components/ui.jsx";
 import { suggestSlashCommands } from "../../lib/slash.js";
 import { uid } from "../../lib/util.js";
@@ -18,7 +18,7 @@ import { showToast } from "../../lib/toast.js";
    what you send through `actions.send`. */
 export const Composer = memo(forwardRef(function Composer({
   actions, busy, scopeActive, canContinue, impersonating, sendAs, scope = { mode: "off", cast: [] },
-  styleName, styleColor, styleOn = false, noteOn = false, modelName, modelFull, modelOn = false, look, phoneUnread = 0, phoneOn = false, hub = null,
+  styleName, styleColor, styleOn = false, noteOn = false, modelName, modelFull, modelOn = false, look, phoneUnread = 0, phoneOn = false, phoneShown = true, hub = false, pick = null, forceGame = false, game = false,
 }, ref) {
   const [draft, setDraft] = useState("");
   const scopeOn = scope.mode !== "off";
@@ -72,7 +72,7 @@ export const Composer = memo(forwardRef(function Composer({
   };
 
   /* something to send: text, a picture, or both */
-  const hasDraft = !!draft.trim() || draftImages.length > 0;
+  const hasDraft = !!draft.trim() || draftImages.length > 0 || !!pick;
 
   /* ---------- Slash Commands Autocomplete ---------- */
   const slashSuggestions = useMemo(() => {
@@ -96,7 +96,7 @@ export const Composer = memo(forwardRef(function Composer({
 
   const send = () => {
     const text = draft.trim();
-    if (!text && (!draftImages || !draftImages.length)) return;
+    if (!text && !pick && (!draftImages || !draftImages.length)) return;
     const imagesToSend = draftImages && draftImages.length ? [...draftImages] : undefined;
     setDraft("");
     setDraftImages([]);
@@ -197,6 +197,14 @@ export const Composer = memo(forwardRef(function Composer({
         </div>
       )}
 
+      {/* a picked choice: it goes with whatever you write, and only another pick replaces it */}
+      {pick && (
+        <div className="nv-chip flex items-start gap-2 text-[13px] leading-snug px-2.5 py-1.5 mb-1.5 rounded-xl nv-hair text-[var(--nv-ink)]" data-testid="pick-card">
+          <Signpost size={14} className="shrink-0 mt-0.5 text-[var(--nv-muted)]" aria-hidden />
+          <span className="min-w-0 line-clamp-2">{pick.silent ? "Say nothing" : pick.text}</span>
+        </div>
+      )}
+
       <textarea
         ref={textareaRef}
         aria-label="Write a message"
@@ -206,8 +214,6 @@ export const Composer = memo(forwardRef(function Composer({
           setDraft(e.target.value);
           setSlashDismissed(false);
           setSlashIndex(0);
-          /* typing is stepping in: the scene stops playing on its own */
-          if (e.target.value) actions.typing();
         }}
         onKeyDown={(e) => {
           if (showSlashSuggestions && slashSuggestions.length > 0) {
@@ -239,7 +245,7 @@ export const Composer = memo(forwardRef(function Composer({
             send();
           }
         }}
-        placeholder={impersonating ? "Writing as you…" : sendAs.type === "system" ? "Narrate a scene event or time skip…" : sendAs.type !== "user" ? `Message as ${sendAs.name}…` : "Message…"}
+        placeholder={pick ? "Add what you say or do…" : impersonating ? "Writing as you…" : sendAs.type === "system" ? "Narrate a scene event or time skip…" : sendAs.type !== "user" ? `Message as ${sendAs.name}…` : "Message…"}
         className="w-full max-h-32 resize-none bg-transparent px-1 text-[15px] text-zinc-100 placeholder-zinc-600 outline-none"
         style={{ minHeight: "28px" }}
       />
@@ -260,7 +266,7 @@ export const Composer = memo(forwardRef(function Composer({
             on={scopeOn}
             onClick={() => actions.openScope()}
           />
-          <IslandBtn
+          {phoneShown && <IslandBtn
             icon={Smartphone}
             label={phoneOn ? "Open phone" : "Phone off. Turn on"}
             title={phoneOn ? (phoneUnread ? `Phone: ${phoneUnread} new` : "Phone") : "Phone is off"}
@@ -276,29 +282,23 @@ export const Composer = memo(forwardRef(function Composer({
                 {phoneUnread > 9 ? "9+" : phoneUnread}
               </span>
             )}
-          </IslandBtn>
-          <IslandBtn icon={Sparkles} label="Model" title={modelFull || modelName} on={modelOn} onClick={() => actions.openModel()} />
+          </IslandBtn>}
+          {game && <IslandBtn icon={Gamepad2} label="Game in the next reply" title={forceGame ? "The next reply holds a game" : "Make the next reply a game"} on={forceGame} onClick={() => actions.toggleGame?.()} />}
+          <IslandBtn icon={Cpu} label="Model" title={modelFull || modelName} on={modelOn} onClick={() => actions.openModel()} />
         </div>
         <div className="nv-composer-tools">
-        {/* a universe's actions and news (UniverseHub.jsx), lit with a count
-            while the newest reply waits for your move */}
-        {hub != null && (
+        {/* a universe's menu (UniverseMenu.jsx): stats, the world, the cast */}
+        {hub && (
           <button
             type="button"
             onClick={() => actions.openHub?.()}
-            className={`relative p-2.5 rounded-full shrink-0 ${hub ? "nv-breathe" : ""}`}
-            style={hub ? selStyle(true) : { background: "var(--color-zinc-800)", color: "var(--color-zinc-300)" }}
-            data-on={hub ? "1" : undefined}
-            aria-label={hub ? `Actions and news, ${hub} waiting` : "Actions and news"}
-            title="Actions and news"
+            className="relative p-2.5 rounded-full shrink-0"
+            style={{ background: "var(--color-zinc-800)", color: "var(--color-zinc-300)" }}
+            aria-label="Stats and world"
+            title="Stats and world"
             data-testid="hub-button"
           >
             <Compass size={15} />
-            {hub > 0 && (
-              <span data-testid="hub-badge" aria-hidden className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full text-[9px] font-semibold leading-4 text-center pointer-events-none" style={{ background: "var(--nv-ink)", color: "var(--nv-bg)" }}>
-                {hub}
-              </span>
-            )}
           </button>
         )}
         {/* attach a picture, write your reply for you, send as someone

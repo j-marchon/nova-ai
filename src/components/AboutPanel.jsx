@@ -1,4 +1,5 @@
-import { Brain, Cable, HardDrive, MessagesSquare, Palette, PenTool, Smartphone } from "lucide-react";
+import { Keyboard, Terminal, Zap } from "lucide-react";
+import { GUIDE_STEPS, GuideList } from "./StartGuide.jsx";
 import { SUPPORT_URL } from "../skins/skins.js";
 
 /* Ko-fi's mark: a white mug with a red heart */
@@ -12,25 +13,81 @@ function KofiCup({ size = 22 }) {
   );
 }
 
-const SECTIONS = [
-  { icon: MessagesSquare, title: "Chat", items: ["One-on-one, group chats (Nova Scope) and Universes", "Swipes, versions, continue and impersonate", "Bookmarks, branches and read aloud"] },
-  { icon: PenTool, title: "Create", items: ["Characters, universes, personas and lorebooks", "AI Card Studio writes a whole card from an idea", "SillyTavern and Chub cards, presets and chat files"] },
-  { icon: Brain, title: "Memory", items: ["Scene tracker, story summary and recall", "Lorebooks with SillyTavern's entry options"] },
-  { icon: Smartphone, title: "Phone", items: ["Your persona's phone in the chat", "Messages, social apps, gallery and bank"] },
-  { icon: Cable, title: "Models", items: ["OpenRouter, Google, local or any OpenAI-compatible server", "Nova Bridge: Gemini, ChatGPT, Claude and Antigravity sign-ins, no API key"] },
-  { icon: Palette, title: "Look", items: ["Nova, Minimal, Aero and Holo skins", "Light and dark, chat backgrounds, bubble colours, UI size"] },
-  { icon: HardDrive, title: "Backup", items: ["Everything stays on this device and works offline", "Full backups and sync between your devices"] },
+/* Nova Bridge, start to finish: [heading, lines] */
+const BRIDGE = [
+  ["What it is", [
+    "Runs on your computer and lets Nova use subscriptions you already pay for, with no API key.",
+    "The computer and the Bridge must be running.",
+  ]],
+  ["Start it", [
+    "Desktop app: Settings → Nova Bridge → Start Bridge.",
+    "Otherwise run bridgeStart.cmd (Windows) or bridgeStart.sh.",
+  ]],
+  ["Other devices", [
+    "Same Wi-Fi: tap Request access, approve it in the Bridge window if the codes match.",
+    "Away from home: Tailscale on both, signed in to the same account.",
+  ]],
+  ["Services", [
+    "Settings → Nova Bridge lists each one with Connect.",
+    "Claude, Antigravity, Hoplite, OpenCode and Kilo need their own tool installed and signed in on the computer.",
+    "ChatGPT: turn on device code sign-in in its security settings first.",
+    "Gemini: paste your gemini.google.com cookies (chat only).",
+  ]],
+  ["Use it", [
+    "Pick Nova Bridge and a model in Settings → Model.",
+  ]],
 ];
 
-/* Settings → About: what Nova does, by section, under the Ko-fi button. */
-export function AboutPanel() {
+/* typed in the message box: [command, what it does] */
+const COMMANDS = [
+  ["/help", "List the commands"],
+  ["/roll 1d20+5", "Roll dice"],
+  ["/sendas <name> <text>", "Send as someone else"],
+  ["/impersonate [hint]", "Write your next turn"],
+  ["/continue", "Carry the scene on"],
+  ["/note <text>", "Set the author's note"],
+  ["/setvar <name> <value>", "Keep a chat variable"],
+  ["/think on|off", "Show or hide thinking"],
+  ["/branch <name>", "Save a checkpoint"],
+  ["/imagine <prompt>", "Draw a picture"],
+  ["/visualize [prompt]", "Draw the scene"],
+  ["/clear", "Empty the chat"],
+];
+
+/* keys and mouse, as the app handles them: [keys, what it does] */
+const SHORTCUTS = [
+  ["Enter", "Send (Shift+Enter: new line)"],
+  ["/", "Slash commands"],
+  ["Double-click", "Edit a message"],
+  ["Right-click", "Message menu"],
+  ["Esc", "Close the top pop-up"],
+  ["Ctrl or Cmd+Enter", "Story: keep writing"],
+  ["Tab", "Story: take the suggestion"],
+  ["Ctrl or Cmd+B / I", "Story: bold / italic"],
+  ["← →", "Phone: previous or next story"],
+];
+
+/* a key or command beside what it does */
+const Pairs = ({ rows }) => (
+  <ul className="grid grid-cols-[max-content_1fr] items-baseline gap-x-3 gap-y-2 text-sm text-zinc-300 leading-snug">
+    {rows.map(([k, t]) => (
+      <li key={k} className="contents">
+        <kbd className="px-1.5 py-0.5 rounded-md nv-hair text-[11px] text-zinc-100 font-sans">{k}</kbd>
+        <span>{t}</span>
+      </li>
+    ))}
+  </ul>
+);
+
+const Head = ({ icon: Icon, children }) => <h2 className="flex items-center gap-2 text-sm font-medium text-zinc-100"><Icon size={15} strokeWidth={1.6} aria-hidden />{children}</h2>;
+
+/* Settings → Info: the guide, Nova Bridge and shortcuts, under the Ko-fi button. */
+export function AboutPanel({ settings, onSettings, onGo }) {
+  const done = (settings?.guideDone || []).filter((id) => GUIDE_STEPS.some((s) => s.id === id));
   return (
     <div className="space-y-3">
       <div className="nv-rise nv-block p-4 sm:p-5 flex flex-wrap items-center gap-4">
-        <div className="min-w-0 flex-1 basis-56">
-          <p className="text-lg text-zinc-100 font-medium">Nova</p>
-          <p className="text-sm text-zinc-400">Roleplay with your own models. Free for everyone.</p>
-        </div>
+        <p className="min-w-0 flex-1 basis-40 text-lg text-zinc-100 font-medium">Nova</p>
         <a
           href={SUPPORT_URL}
           target="_blank"
@@ -43,15 +100,33 @@ export function AboutPanel() {
           Support Nova on Ko-fi
         </a>
       </div>
-      <div className="grid sm:grid-cols-2 gap-2 sm:gap-3">
-        {SECTIONS.map((s, i) => (
-          <section key={s.title} className="nv-rise nv-block p-4 sm:p-5 space-y-3" style={{ "--i": i + 1 }} aria-label={s.title}>
-            <p className="flex items-center gap-2 nv-label nv-label--ink"><s.icon size={15} strokeWidth={1.6} aria-hidden />{s.title}</p>
-            <ul className="space-y-1.5 text-sm text-zinc-300 leading-snug">
-              {s.items.map((t) => <li key={t} className="flex gap-2"><span aria-hidden className="text-zinc-500">·</span><span>{t}</span></li>)}
-            </ul>
-          </section>
-        ))}
+      <div className="nv-about-flow space-y-2 sm:space-y-0">
+        <section className="nv-rise nv-block p-4 sm:p-5 space-y-3 sm:mb-3" aria-label="Starting guide">
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="text-sm font-medium text-zinc-100">Starting guide</h2>
+            <span className="text-[11px] text-zinc-500">{done.length} of {GUIDE_STEPS.length} done</span>
+          </div>
+          <GuideList done={done} onDone={(guideDone) => onSettings({ guideDone })} onGo={onGo} />
+        </section>
+        <section className="nv-rise nv-block p-4 sm:p-5 space-y-4 sm:mb-3" style={{ "--i": 1 }} aria-label="Nova Bridge">
+          <Head icon={Zap}>Nova Bridge</Head>
+          {BRIDGE.map(([h, lines]) => (
+            <div key={h} className="space-y-1.5">
+              <p className="text-sm text-zinc-100">{h}</p>
+              <ul className="space-y-1.5 text-sm text-zinc-300 leading-snug">
+                {lines.map((t) => <li key={t} className="flex gap-2"><span aria-hidden className="text-zinc-500">·</span><span>{t}</span></li>)}
+              </ul>
+            </div>
+          ))}
+        </section>
+        <section className="nv-rise nv-block p-4 sm:p-5 space-y-3 sm:mb-3" style={{ "--i": 2 }} aria-label="Slash commands">
+          <Head icon={Terminal}>Slash commands</Head>
+          <Pairs rows={COMMANDS} />
+        </section>
+        <section className="nv-rise nv-block p-4 sm:p-5 space-y-3 sm:mb-3" style={{ "--i": 3 }} aria-label="Shortcuts">
+          <Head icon={Keyboard}>Shortcuts</Head>
+          <Pairs rows={SHORTCUTS} />
+        </section>
       </div>
     </div>
   );

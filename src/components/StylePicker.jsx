@@ -1,14 +1,14 @@
 import { Disclosure } from "./motion/Disclosure.jsx";
 import { MotionList } from "./motion/MotionList.jsx";
-import React, { useRef, useState } from "react";
-import { ChevronRight, Plus, Upload } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { ArrowDownToLine, ChevronRight, SlidersHorizontal, Code, Layers, ListChecks, MousePointerClick, Plus, Regex, Upload } from "lucide-react";
 import { clamp } from "./theme.jsx";
-import { AccBtn, Button, Field, PickRow, TextArea, TextInput, Toggle } from "./ui.jsx";
+import { AccBtn, Button, Field, PickRow, Segmented, TextArea, TextInput, Toggle } from "./ui.jsx";
 import { activeModel, endpointFor, sentSampler } from "../lib/api.js";
-import { ADVANCED_TUNING, DEFAULT_ADVANCED_SAMPLERS, DEFAULT_STYLE, STYLE_PRESETS, outputLimit, STYLE_TUNING, activeCustomStyle, activePreset, customStyleList, parseStyleImport, samplerPreset, savedTuning, styleDefaults, stylePrompt, styleTuning, thinkingOn, withThinking, withTuning } from "../lib/styles.js";
+import { ADVANCED_TUNING, DEFAULT_ADVANCED_SAMPLERS, DEFAULT_STYLE, STYLE_PRESETS, outputLimit, STYLE_TUNING, activeCustomStyle, activePreset, customStyleList, parseStyleImport, presetFeatures, samplerPreset, savedTuning, styleDefaults, stylePrompt, styleTuning, thinkingOn, withThinking, withTuning } from "../lib/styles.js";
 import { estimateTokens, formatTokens, styleTokens } from "../lib/tokens.js";
-import { mergeRegex, regexFile } from "../lib/tavern.js";
-import { RegexList } from "./forms.jsx";
+import { mergeRegex, regexFile, stPresetJson } from "../lib/tavern.js";
+import { DEFAULT_PRESET_ID } from "../lib/defaultPreset.js";
 
 /* counted once per saved prompt: the list redraws while a slider moves */
 const SIZES = new WeakMap();
@@ -25,6 +25,104 @@ function PromptSize({ tokens }) {
     <span className="shrink-0 text-[11px] tabular-nums" style={{ opacity: .6 }} data-prompt-tokens={tokens} title={`About ${tokens} tokens sent with every reply`}>
       ~{formatTokens(tokens)}
     </span>
+  );
+}
+
+const FEATURE_ICONS = { regex: Regex, tracker: ListChecks, hover: MousePointerClick, html: Code, post: ArrowDownToLine, depth: Layers };
+
+/* Small icons beside a prompt's name for what it brings; hovering one says "<it> included". */
+function Features({ list }) {
+  if (!list.length) return null;
+  return (
+    <span className="inline-flex items-center gap-1 shrink-0" style={{ opacity: .6 }}>
+      {list.map((f) => {
+        const Icon = FEATURE_ICONS[f.id];
+        return <span key={f.id} role="img" title={`${f.label} included`} aria-label={`${f.label} included`} className="inline-flex"><Icon size={12} /></span>;
+      })}
+    </span>
+  );
+}
+
+/* Nova's own mark, in the colour of the row's text, beside the built-in Default */
+function NovaGlyph() {
+  const url = `url(${import.meta.env?.BASE_URL || "/"}logo.png)`;
+  return (
+    <span role="img" aria-label="Nova's own prompt" title="Nova's own prompt" className="inline-block shrink-0"
+      style={{ width: 15, height: 15, background: "currentColor", WebkitMaskImage: url, maskImage: url, WebkitMaskSize: "contain", maskSize: "contain", WebkitMaskRepeat: "no-repeat", maskRepeat: "no-repeat", WebkitMaskPosition: "center", maskPosition: "center" }} />
+  );
+}
+
+const byName = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
+const SCRIPT_KINDS = { regex: "sent", display: "shown", saved: "saved" };
+
+/* The selected prompt's parts and scripts, open, in order, each with its
+   switch. Saved straight away through save(item). */
+function PresetParts({ c, save }) {
+  const blocks = (c.st?.blocks || []).map((b, i) => ({ b, i })).filter((x) => !x.b.marker);
+  const scripts = Object.keys(SCRIPT_KINDS)
+    .flatMap((k) => (Array.isArray(c[k]) ? c[k] : []).map((r, i) => ({ k, i, r })))
+    .sort((a, b) => byName(a.r, b.r));
+  if (!blocks.length && !scripts.length) return null;
+  const row = (key, label, tag, on, flip, num) => (
+    <li key={key} className="flex items-center gap-2 min-h-9">
+      {num != null && <span className="text-[10px] tabular-nums text-zinc-600 w-4 shrink-0 text-right">{num}</span>}
+      <span className={`text-[13px] truncate min-w-0 flex-1 ${on ? "text-zinc-200" : "text-zinc-500"}`}>{label}</span>
+      {tag && <span className="text-[10px] text-zinc-600 shrink-0">{tag}</span>}
+      <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={flip} className="p-1 rounded-full shrink-0"><Toggle on={on} /></button>
+    </li>
+  );
+  const head = (t, n) => <p className="nv-label pt-1 flex justify-between"><span>{t}</span><span className="opacity-60">{n}</span></p>;
+  return (
+    <div className="px-3.5 pb-1 space-y-0.5" data-preset-parts>
+      {blocks.length > 0 && head("Parts", `${blocks.filter((x) => x.b.on).length} of ${blocks.length} on`)}
+      <ul>{blocks.map(({ b, i }, n) => row(`b${i}`, b.name, null, !!b.on, () => save({ ...c, st: { ...c.st, blocks: c.st.blocks.map((x, j) => (j === i ? { ...x, on: !x.on } : x)) } }), n + 1))}</ul>
+      {scripts.length > 0 && head("Scripts", `${scripts.filter((x) => !x.r.disabled).length} of ${scripts.length} on`)}
+      <ul>{scripts.map(({ k, i, r }) => row(`${k}${i}`, r.name, SCRIPT_KINDS[k], !r.disabled, () => save({ ...c, [k]: c[k].map((x, j) => (j === i ? { ...x, disabled: !x.disabled } : x)) })))}</ul>
+    </div>
+  );
+}
+
+/* runs once as it appears: the Prompt tab opening its editor */
+function OnShow({ run }) {
+  useEffect(() => { run(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+/* One folded card for the selected prompt, with a switch between its parts
+   and scripts, the generation settings it sends, and fine tuning. */
+function PresetSettings({ c, save, settings, onChange, styleId, prompt = null, editing = false }) {
+  const [open, setOpen] = useState(false);
+  const hasParts = !!c && ((c.st?.blocks || []).some((b) => !b.marker) || Object.keys(SCRIPT_KINDS).some((k) => Array.isArray(c[k]) && c[k].length));
+  const [tab, setTab] = useState(prompt ? "prompt" : hasParts ? "parts" : "gen");
+  /* opening the editor brings up its tab */
+  useEffect(() => { if (editing) { setOpen(true); setTab("prompt"); } }, [editing]);
+  const tabs = [...(prompt ? [{ id: "prompt", label: "Prompt" }] : []), ...(hasParts ? [{ id: "parts", label: "Toggles" }] : []), { id: "gen", label: "Generation" }];
+  const now = tabs.some((t) => t.id === tab) ? tab : tabs[0].id;
+  return (
+    /* a drawer hanging off the preset above (indented, a rule down its side, no card), so it never reads as another preset */
+    <div className="ml-4 pl-3 border-l border-[var(--nv-line)]">
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex items-center gap-1.5 min-h-[44px] -my-1.5 text-xs text-[var(--nv-muted)] hover:text-[var(--nv-ink)] text-left">
+        <SlidersHorizontal size={13} strokeWidth={1.6} className="shrink-0" aria-hidden />
+        <span>Preset settings</span>
+        <ChevronRight size={13} className="shrink-0 nv-chevron" data-angle="90" data-open={open ? "1" : "0"} aria-hidden />
+      </button>
+      <Disclosure open={open}>
+        <div>
+          <div className="pt-2 pb-1 space-y-2">
+            {tabs.length > 1 && <div className="px-3.5"><Segmented options={tabs} value={now} onChange={setTab} /></div>}
+            {/* only while open: the prompt tab opens its editor as it appears */}
+            {open && now === "prompt" && <div className="px-3.5">{prompt}</div>}
+            {now === "parts" && <PresetParts c={c} save={save} />}
+            {now === "gen" && (
+              <>
+                <GenSettings settings={settings} styleId={styleId} />
+                <StyleTuner bare settings={settings} preset={samplerPreset(settings)} onChange={onChange} />
+              </>
+            )}
+          </div>
+        </div>
+      </Disclosure>
+    </div>
   );
 }
 
@@ -237,21 +335,21 @@ export function AdvancedSamplersSection({ values = {}, onChange, disabled = fals
   );
 }
 
-export function StyleTuner({ settings, preset, onChange }) {
+export function StyleTuner({ settings, preset, onChange, bare = false }) {
   const tune = styleTuning(settings, preset);
   const { src } = endpointFor(settings);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(bare);
   const model = activeModel(settings);
   const save = (patch) => onChange(withTuning(settings, preset.id, { ...tune, ...patch }), false);
   return (
-    <div className="rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)]">
+    <div className={bare ? "" : "rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)]"}>
       <div className="flex items-center gap-2 pl-3.5 pr-2 py-2">
         <button
-          onClick={() => setOpen((v) => !v)}
+          onClick={() => !bare && setOpen((v) => !v)}
           className="flex-1 min-w-0 flex items-center gap-2 py-1.5 text-left"
           aria-expanded={open}
         >
-          <ChevronRight size={15} className="text-zinc-500 shrink-0 nv-chevron" data-angle="90" data-open={open ? "1" : "0"} />
+          {!bare && <ChevronRight size={15} className="text-zinc-500 shrink-0 nv-chevron" data-angle="90" data-open={open ? "1" : "0"} />}
           <span className="min-w-0">
             <span className="block text-sm text-zinc-100 truncate">Fine tune {preset.name}</span>
             {model && <span className="block text-[11px] text-zinc-500 truncate">for {model.split("/").pop()}</span>}
@@ -269,7 +367,7 @@ export function StyleTuner({ settings, preset, onChange }) {
           <Toggle on={!!tune.on} />
         </button>
       </div>
-      <Disclosure open={open}>
+      <Disclosure open={bare ? !!tune.on : open}>
         <div>
           <div className={`px-3.5 pb-3.5 space-y-3 border-t border-[var(--nv-line)] pt-3 ${tune.on ? "" : "opacity-40 pointer-events-none"}`}>
             {STYLE_TUNING.map((f) => (
@@ -312,7 +410,6 @@ const NEUTRAL = { top_p: 1, top_k: 0, min_p: 0, frequency_penalty: 0, presence_p
    from sentSampler, the function the request itself is built from, so a
    value a service does not take shows as not sent rather than as set. */
 export function GenSettings({ settings, styleId }) {
-  const [open, setOpen] = useState(false);
   const { style, ep, sent } = sentSampler({ ...settings, stylePreset: styleId });
   const wanted = style.tuned || { temperature: style.temperature, max_tokens: style.max_tokens };
   const source = style.tuned?.on ? "fine tune" : style.tuned ? "preset" : "style defaults";
@@ -331,20 +428,12 @@ export function GenSettings({ settings, styleId }) {
     sent.max_tokens != null ? `${fmt(sent.max_tokens)} tokens` : "",
   ].filter(Boolean).join(" · ");
   return (
-    <div className="rounded-xl border border-[var(--nv-line)] bg-[var(--nv-control)]">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center gap-2 px-3 py-1.5 text-left"
-        aria-expanded={open}
-      >
-        <ChevronRight size={13} className="text-zinc-600 shrink-0 nv-chevron" data-angle="90" data-open={open ? "1" : "0"} />
-        <span className="text-[11px] text-zinc-400 shrink-0">Gen settings</span>
-        <span className="text-[11px] text-zinc-600 truncate min-w-0 flex-1">{summary}</span>
-        <span className="text-[10px] shrink-0" style={{ color: style.tuned?.on ? "var(--acc)" : "var(--color-zinc-600)" }}>{source}</span>
-      </button>
-      <Disclosure open={open}>
-        <div>
-          <div className="px-3 pb-2.5 pt-2 border-t border-[var(--nv-line)] space-y-1">
+    <div className="px-3.5 pb-2">
+      <p className="flex justify-between gap-2 text-[11px] pb-1.5">
+        <span className="text-zinc-500 truncate min-w-0">{summary}</span>
+        <span className="shrink-0" style={{ color: style.tuned?.on ? "var(--acc)" : "var(--color-zinc-600)" }}>{source}</span>
+      </p>
+      <div className="space-y-1">
             {rows.map(({ f, text, sent: on, note }) => (
               <div key={f.key} className="flex items-baseline justify-between gap-3 text-[11px]">
                 <span className="text-zinc-500 min-w-0 truncate">{f.label}</span>
@@ -364,9 +453,7 @@ export function GenSettings({ settings, styleId }) {
               {" "}{style.tuned?.on ? "From this style's fine tuning." : style.tuned ? "The preset's own settings; fine tuning is off." : "This style's own settings; fine tuning is off."}
               {thinkingOn(settings) ? " The cap gets extra room while thinking is on." : ""}
             </p>
-          </div>
-        </div>
-      </Disclosure>
+      </div>
     </div>
   );
 }
@@ -377,34 +464,9 @@ export function GenSettings({ settings, styleId }) {
    open sheet open, so flipping the thinking switch does not dismiss it. */
 export function StyleChips({ settings, onChange }) {
   const think = thinkingOn(settings);
-  const preset = activePreset(settings);
-  const current = preset.id;
   return (
     <div className="space-y-2">
-      {STYLE_PRESETS.map((p) => {
-        const on = current === p.id;
-        return (
-          <React.Fragment key={p.id}>
-          <PickRow
-            /* Custom keeps an open sheet open: the pick happens in the list */
-            on={on}
-            onPick={() => onChange({ ...settings, stylePreset: p.id }, !p.custom)}
-            leading={<span className="w-2 h-2 rounded-full shrink-0" style={{ background: "var(--acc)", opacity: on ? 1 : 0.35 }} />}
-            title={<>
-              <span className="min-w-0 truncate">{p.name}</span>
-              {/* Your prompts, closed: the size of the one it would use */}
-              <PromptSize tokens={p.custom ? (on ? 0 : sizeOf(activeCustomStyle(settings))) : estimateTokens(stylePrompt(p))} />
-              <span className="flex-1" />
-              {p.id === DEFAULT_STYLE && <span className="text-[10px] shrink-0" style={{ opacity: .7 }}>default</span>}
-              {savedTuning(settings, p.id)?.on && <span className="text-[10px] shrink-0">tuned</span>}
-            </>}
-            sub={on && p.desc ? p.desc : null}
-          />
-          {on && !p.custom && <GenSettings settings={settings} styleId={p.id} />}
-          {p.custom && on && <CustomStyles settings={settings} onChange={onChange} />}
-          </React.Fragment>
-        );
-      })}
+      <CustomStyles settings={settings} onChange={onChange} />
 
       <button
         onClick={() => onChange(withThinking(settings, !think), false)}
@@ -417,40 +479,8 @@ export function StyleChips({ settings, onChange }) {
         <Toggle on={think} />
       </button>
 
-      <StyleTuner settings={settings} preset={samplerPreset(settings)} onChange={onChange} />
     </div>
   );
-}
-
-/* What an imported SillyTavern preset brought besides its text, as the
-   plain list the editor shows: what it is, and where it goes. */
-const SECTION_NAMES = { worldInfoBefore: "World info", worldInfoAfter: "World info", personaDescription: "Your persona", charDescription: "Character", charPersonality: "Personality", scenario: "Scenario", dialogueExamples: "Examples" };
-function draftExtras(d) {
-  const n = (k) => (Array.isArray(d[k]) ? d[k].length : 0);
-  const sections = [...new Set((d.layout || []).filter((x) => x.marker).map((x) => SECTION_NAMES[x.marker]).filter(Boolean))];
-  return [
-    d.text?.trim() ? "Prompt blocks · system prompt" : "",
-    sections.length ? `Section order · ${sections.join(", ")}` : "",
-    d.post?.trim() ? "Post-history block · after the newest message" : "",
-    n("inject") ? `${n("inject")} in-chat block${n("inject") > 1 ? "s" : ""} · inserted by depth` : "",
-    d.modes?.impersonate ? "Impersonate prompt · when writing your message" : "",
-    d.modes?.continue ? "Continue blocks · when continuing a reply" : "",
-  ].filter(Boolean);
-}
-
-/* the draft's three regex lists as one, for RegexList */
-const REGEX_KINDS = { regex: "sent", display: "shown", saved: "saved" };
-const regexItems = (d) => Object.keys(REGEX_KINDS).flatMap((k) =>
-  (Array.isArray(d[k]) ? d[k] : []).map((r, i) => ({ k, i, name: r.name, kind: REGEX_KINDS[k], off: !!r.disabled })));
-
-/* The settings an editor draft carries, as one line, or "" */
-function draftSettings(d) {
-  if (d.sampler) {
-    return STYLE_TUNING.filter((f) => d.sampler[f.key] != null && d.sampler[f.key] !== NEUTRAL[f.key])
-      .map((f) => `${f.label} ${fmt(d.sampler[f.key])}`).join(" · ");
-  }
-  return [d.temperature != null ? `Temperature ${fmt(d.temperature)}` : "", d.maxTokens != null ? `Max reply length ${d.maxTokens}` : ""]
-    .filter(Boolean).join(" · ");
 }
 
 /* The list behind Custom: pick a prompt, add one by pasting text or loading
@@ -459,6 +489,9 @@ function draftSettings(d) {
 export function CustomStyles({ settings, onChange }) {
   const list = customStyleList(settings);
   const selected = list.find((x) => x.id === settings.customStyleId) || list[0];
+  const isCustom = activePreset(settings).custom;
+  const none = STYLE_PRESETS.find((p) => !p.custom);
+  const noneOn = activePreset(settings).id === none.id;
   const usable = activeCustomStyle(settings);
   /* the editor: null when closed, otherwise the draft being written */
   const [draft, setDraft] = useState(null);
@@ -469,6 +502,8 @@ export function CustomStyles({ settings, onChange }) {
   const newId = () => `imp-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
   const open = (d) => { setErr(""); setDraft(d); };
+  /* picking another prompt closes the one being edited, unsaved changes and all */
+  const leave = (id) => { if (draft?.id && draft.id !== id) { setErr(""); setDraft(null); } };
 
   /* Upserts each item by id; the last one becomes the selected prompt. */
   const commit = (items) => {
@@ -483,6 +518,7 @@ export function CustomStyles({ settings, onChange }) {
     setErr("");
   };
 
+  /* The box holds the raw text (a SillyTavern preset as its JSON) and is read again on save. */
   const save = () => {
     try {
       const fallback = draft.name.trim() || "Imported prompt";
@@ -498,9 +534,11 @@ export function CustomStyles({ settings, onChange }) {
       const sampler = found ? x.sampler : draft.sampler;
       const temperature = found ? x.temperature : draft.temperature;
       const maxTokens = found ? x.maxTokens : draft.maxTokens;
-      /* A SillyTavern preset pasted in brings its own after-chat blocks and
-         regex; plain text keeps the ones this prompt already has. */
-      const st = x.post || x.inject || x.regex || x.display || x.saved || x.layout || x.modes ? x : draft;
+      /* A SillyTavern preset pasted in brings its own blocks; plain text keeps
+         a plain prompt's after-chat block and drops a replaced preset's. */
+      const st = x.st || x.post || x.inject || x.layout || x.modes ? x : draft.st ? {} : draft;
+      /* regex scripts live beside the text (the preset's JSON leaves them out), so they are kept */
+      const scripts = (k) => mergeRegex(draft[k], x[k] || []);
       commit([{
         id: draft.id || newId(),
         /* a name typed in the box wins over one found in the JSON */
@@ -511,12 +549,11 @@ export function CustomStyles({ settings, onChange }) {
         ...(!sampler && maxTokens != null ? { maxTokens } : {}),
         ...(st.post?.trim() ? { post: st.post } : {}),
         ...(st.inject?.length ? { inject: st.inject } : {}),
-        ...(st.regex?.length ? { regex: st.regex } : {}),
-        ...(st.display?.length ? { display: st.display } : {}),
-        ...(st.saved?.length ? { saved: st.saved } : {}),
+        ...Object.fromEntries(["regex", "display", "saved"].map((k) => [k, scripts(k)]).filter(([, v]) => v.length)),
         ...(st.layout?.length ? { layout: st.layout } : {}),
         ...(st.modes ? { modes: st.modes } : {}),
         ...(st.formats ? { formats: st.formats } : {}),
+        ...(x.st ? { st: x.st } : {}),
         importedAt: Date.now(),
       }]);
     } catch (e) {
@@ -548,18 +585,11 @@ export function CustomStyles({ settings, onChange }) {
       }
       const x = parsed[0];
       setErr("");
-      setDraft((d) => ({
-        ...(d || {}),
-        id: d?.id,
-        name: !x.text ? d.name : x.name,
-        text: x.text || d.text,
-        /* a new prompt replaces the old one's after-chat blocks and regex */
-        ...(x.text ? { post: x.post, inject: x.inject, regex: x.regex, display: x.display, saved: x.saved, layout: x.layout, modes: x.modes, formats: x.formats } : {}),
-        /* a file with no settings leaves the open prompt's own in place */
-        ...(x.sampler || x.temperature != null || x.maxTokens != null
-          ? { sampler: x.sampler, temperature: x.temperature, maxTokens: x.maxTokens }
-          : {}),
-      }));
+      setDraft((d) => (!x.text && !x.st
+        /* settings only: the open prompt takes them, its text stays */
+        ? { ...d, sampler: x.sampler, temperature: x.temperature, maxTokens: x.maxTokens }
+        /* a new prompt: the file's raw text replaces the old one and its parts; the open prompt's settings stay */
+        : { id: d?.id, name: x.name, text: raw.replace(/^﻿/, "").trim(), sampler: d?.sampler, temperature: d?.temperature, maxTokens: d?.maxTokens }));
     } catch (e) {
       setErr(`${file.name}: ${e.message || e}`);
     }
@@ -587,11 +617,12 @@ export function CustomStyles({ settings, onChange }) {
         <TextArea
           rows={16}
           value={draft.text}
+          spellCheck={false}
           onChange={(e) => setDraft({ ...draft, text: e.target.value })}
           placeholder={"Paste the prompt as plain text, or paste JSON.\n{{char}} and {{user}} are filled in."}
         />
       </Field>
-      {draft.post != null && (
+      {draft.post != null && !draft.st && (
         <Field label="After the chat">
           <TextArea
             rows={6}
@@ -600,22 +631,6 @@ export function CustomStyles({ settings, onChange }) {
             placeholder="Sent after the newest message, the last thing the model reads."
           />
         </Field>
-      )}
-      {draftExtras(draft).length > 0 && (
-        <div className="text-[11px] text-zinc-500 leading-snug">
-          <p className="nv-label mb-1">Imported</p>
-          <ul className="space-y-0.5">
-            {draftExtras(draft).map((line) => <li key={line}>{line}</li>)}
-          </ul>
-        </div>
-      )}
-      <RegexList
-        items={regexItems(draft)}
-        onToggle={(x) => setDraft((d) => ({ ...d, [x.k]: d[x.k].map((r, j) => (j === x.i ? { ...r, disabled: !r.disabled } : r)) }))}
-        onRemove={(x) => setDraft((d) => ({ ...d, [x.k]: d[x.k].filter((_, j) => j !== x.i) }))}
-      />
-      {draftSettings(draft) && (
-        <p className="text-[11px] text-zinc-500 leading-snug">Generation settings: {draftSettings(draft)}</p>
       )}
       {err && <p className="text-[11px] text-zinc-100 leading-snug">{err}</p>}
       <div className="flex items-center gap-2">
@@ -632,46 +647,58 @@ export function CustomStyles({ settings, onChange }) {
   );
 
   return (
-    <div className="pl-3 space-y-2">
+    <div className="space-y-2">
       {!usable && (
         <p className="text-[11px] leading-snug px-1" style={{ color: "var(--nv-ink)" }}>
           {selected?.name || "This prompt"} is empty; replies use {STYLE_PRESETS.find((p) => p.id === DEFAULT_STYLE).name} for now.
         </p>
       )}
 
+      <PickRow
+        compact
+        on={noneOn}
+        glow
+        onPick={() => { leave(null); onChange({ ...settings, stylePreset: none.id }, false); }}
+        leading={<span className="w-2 h-2 rounded-full shrink-0" style={{ background: "var(--acc)", opacity: noneOn ? 1 : 0.35 }} />}
+        title={<><span className="min-w-0 truncate">{none.name}</span><span className="flex-1" />{savedTuning(settings, none.id)?.on && <span className="text-[10px] shrink-0">tuned</span>}</>}
+      />
+      {noneOn && <PresetSettings settings={settings} onChange={onChange} styleId={none.id} />}
+
       <MotionList className="space-y-2">{list.map((c) => {
-        const on = selected?.id === c.id;
-        const empty = !c.text?.trim();
-        const temp = c.sampler?.temperature ?? c.temperature;
-        const cap = c.sampler?.max_tokens ?? c.maxTokens;
-        const meta = [
-          temp != null ? `temp ${temp}` : "",
-          c.sampler ? `top P ${c.sampler.top_p}` : "",
-          cap != null ? `${cap} tokens` : "",
-          c.thinking ? "thinking on" : "",
-        ].filter(Boolean).join(" · ");
+        const on = isCustom && selected?.id === c.id;
+        const empty = !c.text?.trim() && !c.st;
+        const features = presetFeatures(c);
+        const builtIn = c.id === DEFAULT_PRESET_ID;
+        const edit = () => open({ id: c.id, name: c.name, text: c.st ? stPresetJson(c) : c.text || "", sampler: c.sampler, temperature: c.temperature, maxTokens: c.maxTokens, post: c.post, inject: c.inject, regex: c.regex, display: c.display, saved: c.saved, layout: c.layout, modes: c.modes, formats: c.formats, st: c.st });
+        const editing = draft?.id === c.id;
         return (
           <React.Fragment key={c.id}>
           <PickRow
             on={on}
-            onPick={() =>
-              empty
-                ? (onChange({ ...settings, customStyleId: c.id }, false), open({ id: c.id, name: c.name, text: "" }))
-                : onChange(withThinking({ ...settings, stylePreset: "custom", customStyleId: c.id }, c.thinking || thinkingOn(settings)))
-            }
+            glow={builtIn}
+            className="shadow-[inset_3px_0_0_var(--acc)]"
+            onPick={() => {
+              leave(c.id);
+              if (empty) { onChange({ ...settings, customStyleId: c.id }, false); open({ id: c.id, name: c.name, text: "" }); }
+              else onChange(withThinking({ ...settings, stylePreset: "custom", customStyleId: c.id }, c.thinking || thinkingOn(settings)), false);
+            }}
             title={<>
+              {builtIn && <NovaGlyph />}
               <span className="min-w-0 truncate">{c.name}</span>
+              {!builtIn && <Features list={features} />}
+              <span className="flex-1" />
               <PromptSize tokens={sizeOf(c)} />
             </>}
-            sub={empty ? "Empty · tap to add text" : c.text.trim().slice(0, 160)}
-            editLabel={c.name}
-            onEdit={() => open({ id: c.id, name: c.name, text: c.text || "", sampler: c.sampler, temperature: c.temperature, maxTokens: c.maxTokens, post: c.post, inject: c.inject, regex: c.regex, display: c.display, saved: c.saved, layout: c.layout, modes: c.modes, formats: c.formats })}
-            onRemove={() => remove(c.id)}
+            onRemove={builtIn ? undefined : () => remove(c.id)}
+            removeLabel={c.name}
           >
-            {meta && <span className="block text-[10px] mt-0.5" style={{ opacity: .7 }}>{meta}</span>}
+            {on && !builtIn && features.length > 0 && <span className="block text-[10px] mt-0.5" style={{ opacity: .75 }}>{features.map((f) => f.label).join(", ")} included</span>}
           </PickRow>
-          {on && !draft && usable && <GenSettings settings={settings} styleId="custom" />}
-          {draft?.id === c.id && editor()}
+          {on && usable && (
+            <PresetSettings c={c} save={(item) => commit([item])} settings={settings} onChange={onChange} styleId="custom" editing={editing}
+              prompt={builtIn ? null : editing ? editor() : <OnShow run={edit} />} />
+          )}
+          {editing && !(on && usable) && editor()}
           </React.Fragment>
         );
       })}</MotionList>

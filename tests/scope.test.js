@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  CONTINUE_MARK, NOT_A_PERSON, cardCastText, cardScanRequest, describeRequest, dropCharacter, ensembleOf, ensembleTitle, linkedCards, newFromCard, parseCardCast, findSideCharacters, scopeCandidates, scopeNote, scopeOf, takeContinue,
+  NOT_A_PERSON, cardCastText, cardScanRequest, describeRequest, dropCharacter, ensembleOf, ensembleTitle, linkedCards, newFromCard, parseCardCast, findSideCharacters, scopeCandidates, scopeNote, scopeOf,
 } from "../src/lib/scope.js";
 
 const msg = (content, role = "assistant") => ({ role, content });
@@ -67,7 +67,7 @@ describe("scope settings", () => {
 });
 
 describe("the scope prompt", () => {
-  const scope = scopeOf({ scope: { mode: "auto", carry: true, cast: [{ id: "a", name: "Elena", description: "The bartender." }] } });
+  const scope = scopeOf({ scope: { mode: "auto", cast: [{ id: "a", name: "Elena", description: "The bartender." }] } });
 
   it("lists the cast, keeps people where they are, and keeps the user out", () => {
     const n = scopeNote({ scope, character: { name: "Mira" }, userName: "Ana" });
@@ -75,17 +75,9 @@ describe("the scope prompt", () => {
     expect(n).toContain("physically present");
     expect(n).toContain("Nobody butts in");
     expect(n).toContain("Never write Ana's words");
-    expect(n).toContain(CONTINUE_MARK);
-  });
-
-  it("says nothing about playing on when that is off", () => {
-    const n = scopeNote({ scope: { ...scope, carry: false }, character: { name: "Mira" }, userName: "Ana" });
-    expect(n).not.toContain(CONTINUE_MARK);
-  });
-
-  it("takes the continue mark out of a reply", () => {
-    expect(takeContinue("Fine.\n[[continue]]")).toEqual({ text: "Fine.", cont: true });
-    expect(takeContinue("Fine.")).toEqual({ text: "Fine.", cont: false });
+    /* one request per reply: the people present keep going inside it */
+    expect(n).toContain("keep going among themselves");
+    expect(n).not.toContain("[[continue]]");
   });
 
   it("asks for a description that can say the name is not a person", () => {
@@ -97,7 +89,7 @@ describe("the scope prompt", () => {
 });
 
 describe("Scope with several of your characters, and in universes", () => {
-  const scope = { mode: "auto", carry: true, turns: 3, cast: [{ id: "t", name: "Tom", characterId: "tom", description: "" }, { id: "r", name: "Rook", description: "A guard." }] };
+  const scope = { mode: "auto", cast: [{ id: "t", name: "Tom", characterId: "tom", description: "" }, { id: "r", name: "Rook", description: "A guard." }] };
   const tom = { id: "tom", name: "Tom", description: "A smith." };
   it("lists linked members as having their card above, and voices them with the host", () => {
     const n = scopeNote({ scope, character: { id: "mira", name: "Mira" }, ensemble: [tom], userName: "Ana" });
@@ -106,10 +98,8 @@ describe("Scope with several of your characters, and in universes", () => {
     expect(n).toContain("- Tom (card above)");
     expect(n).not.toContain("A smith.");
     expect(n).toContain("- Rook: A guard.");
-    expect(n).toContain("begin each one's part with **Name:** on its own line");
+    expect(n).toContain("Begin every person's part with **Name:** on its own line, the first one included, even when only one person speaks.");
     expect(n).not.toContain("Each part holds only that person");
-    expect(n).not.toContain("turns of their own");
-    expect(n).toContain(CONTINUE_MARK);
   });
   it("names who leads this reply, once, and leaves the others free to react", () => {
     const n = scopeNote({ scope, character: { name: "Mira" }, ensemble: [tom], userName: "Ana", lead: { name: "Tom" } });
@@ -157,11 +147,12 @@ describe("linked members", () => {
     expect(linkedCards({}, library)).toEqual([]);
   });
 
-  it("sends them only with Scope on, and never in a universe", () => {
+  it("sends them only with Scope on, in a card chat or a universe alike", () => {
     const chat = { kind: "character", characterId: "mira", scope: { mode: "manual", cast } };
     expect(ensembleOf(chat, library)).toEqual([tom, ivy]);
     expect(ensembleOf({ ...chat, scope: { ...chat.scope, mode: "off" } }, library)).toEqual([]);
-    expect(ensembleOf({ ...chat, kind: "universe" }, library)).toEqual([]);
+    /* a universe has no host: every linked card is sent */
+    expect(ensembleOf({ kind: "universe", scope: { mode: "auto", cast } }, library)).toEqual([tom, ivy, mira]);
   });
 
   it("names a chat after its people", () => {

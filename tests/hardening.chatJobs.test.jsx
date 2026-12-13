@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /* Task 4A · chat: background reply jobs under navigation, remounts,
-   concurrent chats, provider errors and the Scope play-on chain. The model is
+   concurrent chats, provider errors and Scope replies. The model is
    replaced by hand-driven streams so each test decides when tokens land. */
 import React, { Profiler, act } from "react";
 import { createRoot } from "react-dom/client";
@@ -293,62 +293,20 @@ describe("provider errors after a remount", () => {
   });
 });
 
-describe("Scope play-on chain", () => {
-  const playOn = (turns = 3) => patchChat("a", c => ({ ...c, scope: { mode: "manual", carry: true, turns, cardScanned: true, cast: [] } }));
+describe("Scope replies", () => {
+  const scoped = () => patchChat("a", c => ({ ...c, scope: { mode: "manual", cardScanned: true, cast: [] } }));
 
-  it("plays the next turn on its own with a continue-scene instruction", async () => {
-    playOn(); await show("a");
-    await act(async () => { void run(); mocks.streams[0].finish("Turn one. [[continue]]"); }); await flush();
+  it("is one request: people talking among themselves never start another", async () => {
+    scoped(); await show("a");
+    await act(async () => { void run(); mocks.streams[0].finish("**Rook:** One.\n**Tom:** Two."); }); await flush();
     await wait(950);
-    expect(mocks.streams).toHaveLength(2);
-    expect(sent(mocks.streams[1])).toContain("Continue the scene naturally");
-    await act(async () => mocks.streams[1].finish("Turn two.")); await flush();
-    expect(contents("a")).toEqual(["Hello a.", "Question a", "Turn one.", "Turn two."]);
-    expect(runningReply("a")).toBeUndefined();
-  });
-
-  it("stops at the turn limit even when the model keeps asking to continue", async () => {
-    playOn(2); await show("a");
-    await act(async () => { void run(); mocks.streams[0].finish("One. [[continue]]"); }); await flush();
-    await wait(950);
-    await act(async () => mocks.streams[1].finish("Two. [[continue]]")); await flush();
-    await wait(950);
-    expect(mocks.streams).toHaveLength(2);
-    expect(contents("a").slice(2)).toEqual(["One.", "Two."]);
-  });
-
-  it("Step in during the pause ends the chain", async () => {
-    playOn(); await show("a");
-    await act(async () => { void run(); mocks.streams[0].finish("One. [[continue]]"); }); await flush();
-    await click("Step in"); await wait(950);
     expect(mocks.streams).toHaveLength(1);
     expect(runningReply("a")).toBeUndefined();
-    expect(contents("a").at(-1)).toBe("One.");
-  });
-
-  it("typing in the composer during the pause ends the chain", async () => {
-    playOn(); await show("a");
-    await act(async () => { void run(); mocks.streams[0].finish("One. [[continue]]"); }); await flush();
-    await type("I interrupt"); await wait(950);
-    expect(mocks.streams).toHaveLength(1);
-    expect(host.querySelector("textarea").value).toBe("I interrupt");
-  });
-
-  it("keeps playing while the chat is closed, and stopping the chat from outside ends it", async () => {
-    playOn(4); await show("a");
-    await act(async () => { void run(); mocks.streams[0].finish("One. [[continue]]"); }); await show(null);
-    await wait(950);
-    expect(mocks.streams).toHaveLength(2);
-    await act(async () => mocks.streams[1].finish("Two. [[continue]]")); await flush();
-    await act(async () => { cancelWhere(j => j.owner.chatId === "a"); }); await wait(950);
-    expect(mocks.streams).toHaveLength(2);
-    await show("a");
-    expect(contents("a").slice(2)).toEqual(["One.", "Two."]);
     expect(button("Step in")).toBeUndefined();
   });
 
   it("a message sent while a Scope reply streams stops and keeps that reply, then goes straight after it", async () => {
-    patchChat("a", c => ({ ...c, scope: { mode: "manual", carry: false, turns: 3, cardScanned: true, cast: [] } })); await show("a");
+    patchChat("a", c => ({ ...c, scope: { mode: "manual", cardScanned: true, cast: [] } })); await show("a");
     await act(async () => { void run(); mocks.streams[0].onToken("Cut short"); }); await flush();
     await type("Wait!"); await click("Send"); await flush();
     expect(mocks.streams).toHaveLength(2);
@@ -356,14 +314,6 @@ describe("Scope play-on chain", () => {
     expect(contents("a")).toEqual(["Hello a.", "Question a", "Cut short", "Wait!", "Answer to wait"]);
   });
 
-  it("a chain in one chat is not stopped by Stop in another", async () => {
-    playOn(); await show("a");
-    await act(async () => { void run("a"); mocks.streams[0].finish("One. [[continue]]"); }); await flush();
-    await show("b");
-    await act(async () => { void run("b"); }); await flush();
-    await click("Stop generating"); await wait(950);
-    expect(mocks.streams.filter(s => s.sessionId === "a")).toHaveLength(2);
-  });
 });
 
 describe("4B review fixes", () => {

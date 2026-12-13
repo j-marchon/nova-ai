@@ -276,6 +276,9 @@ export class GeminiWebSession {
     this.at = at[1];
     this.bl = html.match(/"cfb2h":"([^"]+)"/)?.[1] || "";
     this.sid = html.match(/"FdrFJe":"([^"]+)"/)?.[1] || "";
+    /* the signed-in Google account, shown in the Bridge window.
+       shortcut: "oPEP7c" is Google's page-data key for it, not checked on a live page; null if absent */
+    this.email = html.match(/"oPEP7c":"([^"@\s]+@[^"\s]+)"/)?.[1] || this.email || null;
     this.ready = true;
     return true;
   }
@@ -301,14 +304,16 @@ export class GeminiWebSession {
     return this._absorb(res.headers);
   }
 
-  /* One request body: a fresh conversation (context null) carrying `prompt`.
-     The model is not chosen here but by the header (see modelHeaders). */
-  _body(prompt) {
-    const inner = [[prompt, 0, null, null, null, null, 0], ["en"], null];
+  /* One request body carrying `prompt`: a fresh conversation (context null),
+     or the next turn of one, context [cid, rid, rcid] from its last reply (as
+     the app sends it, and gemini-webapi's chat metadata). The model is not
+     chosen here but by the header (see modelHeaders). */
+  _body(prompt, context = null) {
+    const inner = [[prompt, 0, null, null, null, null, 0], ["en"], context];
     return new URLSearchParams({ "f.req": JSON.stringify([null, JSON.stringify(inner)]), at: this.at }).toString();
   }
 
-  async _streamOnce({ prompt, header, signal, onSnapshot }) {
+  async _streamOnce({ prompt, header, context, signal, onSnapshot }) {
     const qs = new URLSearchParams({ bl: this.bl || FALLBACK_BL, _reqid: String(this.reqId), rt: "c", hl: "en" });
     if (this.sid) qs.set("f.sid", this.sid);
     this.reqId += 100000;
@@ -325,7 +330,7 @@ export class GeminiWebSession {
         "X-Same-Domain": "1",
         ...modelHeaders(header),
       }),
-      body: this._body(prompt),
+      body: this._body(prompt, context),
       signal,
       timeoutMs: 120000,
       onChunk: (chunk) => {
@@ -356,17 +361,17 @@ export class GeminiWebSession {
      (each a full snapshot, not a delta). Resolves to the final parse. The page
      token goes stale after some hours: when nothing has been shown yet, get a
      fresh token (and cookie) and try once more. */
-  async stream({ prompt, header = "", signal, onSnapshot }) {
+  async stream({ prompt, header = "", context = null, signal, onSnapshot }) {
     if (!this.ready) await this.init(signal);
     let shown = false;
     const relay = (p) => { shown = true; onSnapshot?.(p); };
     try {
-      return await this._streamOnce({ prompt, header, signal, onSnapshot: relay });
+      return await this._streamOnce({ prompt, header, context, signal, onSnapshot: relay });
     } catch (e) {
       if (shown || signal?.aborted || !e.retryable) throw e;
       await this.rotate(signal).catch(() => {});
       await this.init(signal);
-      return this._streamOnce({ prompt, header, signal, onSnapshot: relay });
+      return this._streamOnce({ prompt, header, context, signal, onSnapshot: relay });
     }
   }
 

@@ -21,6 +21,7 @@ export function BookmarksModal({
   onBranch,
   onAddBookmark,
   onDeleteBookmark,
+  bare = false,
 }) {
   const messages = Array.isArray(chat?.messages) ? chat.messages : [];
   const bookmarks = Array.isArray(chat?.bookmarks) ? chat.bookmarks : [];
@@ -51,15 +52,14 @@ export function BookmarksModal({
     return clean.length > 130 ? clean.slice(0, 127) + "..." : clean;
   };
 
-  return (
-    <Modal title="Bookmarks & Checkpoints" onClose={onClose}>
+  const body = (
       <div className="space-y-4">
         {/* Create Checkpoint Form */}
         <div className="p-3.5 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)] space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-zinc-200 flex items-center gap-1.5">
               <Plus size={14} className="text-[var(--acc)]" />
-              Save Checkpoint
+              Save checkpoint
             </span>
             {currentTargetMsg && (
               <span className="text-[11px] text-zinc-400">
@@ -69,7 +69,7 @@ export function BookmarksModal({
           </div>
 
           {messages.length === 0 ? (
-            <p className="text-xs text-zinc-500 italic">No messages in this chat to bookmark yet.</p>
+            <p className="text-xs text-zinc-500">No messages to bookmark yet.</p>
           ) : (
             <>
               {currentTargetMsg && (
@@ -86,7 +86,7 @@ export function BookmarksModal({
 
               <div className="flex items-center gap-2">
                 <TextInput
-                  placeholder="Checkpoint label (e.g., Before entering the tavern)..."
+                  placeholder="Label, e.g. Before the tavern"
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
                   onKeyDown={(e) => {
@@ -113,21 +113,18 @@ export function BookmarksModal({
         {/* Bookmarks List */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between px-1">
-            <h4 className="text-xs font-medium uppercase tracking-wider text-zinc-400">
-              Saved Checkpoints ({bookmarks.length})
+            <h4 className="text-sm font-medium text-zinc-100">
+              Saved checkpoints{bookmarks.length ? ` (${bookmarks.length})` : ""}
             </h4>
           </div>
 
           {bookmarks.length === 0 ? (
             <div className="text-center py-7 px-4 rounded-2xl border border-dashed border-[var(--nv-line)] bg-[var(--nv-control)]">
-              <BookMarked size={28} className="mx-auto text-zinc-600 mb-2 opacity-60" />
-              <p className="text-xs text-zinc-400 font-medium">No bookmarks saved yet</p>
-              <p className="text-[11px] text-zinc-500 max-w-xs mx-auto mt-1">
-                Save checkpoints above or long-press any message in the chat to bookmark important story turning points.
-              </p>
+              <BookMarked size={24} className="mx-auto text-zinc-600 mb-2 opacity-60" />
+              <p className="text-xs text-zinc-400">None yet</p>
             </div>
           ) : (
-            <MotionList className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+            <MotionList className="space-y-2">
               {bookmarks.map((bm) => {
                 const msg = messages.find((m) => m.id === bm.messageId);
                 const msgIdx = msg ? messages.findIndex((m) => m.id === msg.id) : -1;
@@ -178,7 +175,7 @@ export function BookmarksModal({
                           </p>
                         </>
                       ) : (
-                        <p className="text-zinc-500 italic text-[11px]">(Target message no longer in history)</p>
+                        <p className="text-zinc-500 text-[11px]">Message no longer in the chat</p>
                       )}
                     </div>
 
@@ -213,6 +210,6 @@ export function BookmarksModal({
           )}
         </div>
       </div>
-    </Modal>
   );
+  return bare ? body : <Modal title="Bookmarks & Checkpoints" onClose={onClose}>{body}</Modal>;
 }

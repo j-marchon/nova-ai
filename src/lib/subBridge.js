@@ -7,6 +7,9 @@
      2. Claude Pro / Max           (the Claude Code CLI on the Bridge's computer)
      3. ChatGPT Plus / Pro (Codex) (chatgpt.com/backend-api/codex/responses)
      4. Gemini app                 (gemini.google.com web session, chat only)
+     5. Hoplite                    (the hoplite CLI on the Bridge's computer)
+     6. Zed                        (cloud.zed.dev, Zed's own sign-in)
+     7. OpenCode, Kilo             (the CLI's own server on the Bridge's computer)
 
    Claude runs through the official Claude Code program the user is signed in
    to (bridge/claude-code.mjs), never with its tokens: Anthropic only accepts
@@ -53,6 +56,34 @@ export const SUBSCRIPTION_PROVIDERS = [
     auth: "browser",
     tokenHint: "Or paste your gemini.google.com cookies (__Secure-1PSID …)",
   },
+  {
+    id: "hoplite",
+    name: "Hoplite",
+    studentOffer: "Your Hoplite workspace's models · through the hoplite CLI",
+    description: "Runs Hoplite's own CLI on the Bridge's computer; its cloud agent writes the reply. Install it there (on Windows inside WSL: curl -fsSL https://hoplite.sh/install.sh | sh) and run hoplite login once.",
+    auth: "browser",
+  },
+  {
+    id: "zed",
+    name: "Zed",
+    studentOffer: "Your Zed plan's models · signs in like the Zed editor",
+    description: "Signs in to zed.dev in the browser, as the Zed editor does, and uses the models your Zed plan offers. Sign in from the Bridge window on its computer.",
+    auth: "browser",
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    studentOffer: "Every provider your OpenCode CLI is signed in to · Zen and Go included",
+    description: "Runs the OpenCode CLI on the Bridge's computer and uses every provider it is signed in to (OpenCode Zen and Go, API keys you added with opencode auth login). Install it there (npm i -g opencode-ai), then sign in from the Bridge window.",
+    auth: "browser",
+  },
+  {
+    id: "kilo",
+    name: "Kilo",
+    studentOffer: "The Kilo Gateway and every provider your Kilo CLI is signed in to",
+    description: "Runs the Kilo CLI on the Bridge's computer, signs in to your Kilo account, and uses the Kilo Gateway plus every provider the CLI is signed in to. Install it there (npm i -g @kilocode/cli), then sign in from the Bridge window.",
+    auth: "browser",
+  },
 ];
 
 export const PROVIDER_IDS = SUBSCRIPTION_PROVIDERS.map((p) => p.id);
@@ -79,6 +110,12 @@ export const SUBSCRIPTION_MODELS = {
   ],
   /* the Gemini app's models are known and learned at runtime (bridge.mjs) */
   "gemini-web": [],
+  /* Hoplite's models are listed by its API at runtime (bridge/hoplite-cli.mjs) */
+  hoplite: [],
+  /* so are Zed's (bridge/zed.mjs), OpenCode's and Kilo's (bridge/opencode-cli.mjs) */
+  zed: [],
+  opencode: [],
+  kilo: [],
 };
 
 /* One picker row, OpenRouter-shaped: "<provider>/<model>", price 0. The
@@ -375,7 +412,13 @@ export function toCodexResponsesPayload(messages = [], model = "gpt-5", params =
 
 export function parseCodexSseLine(line) {
   const ev = sseData(line);
-  if (!ev) return null;
+  return ev ? parseCodexEvent(ev) : null;
+}
+
+/* One Responses API stream event, already parsed (ChatGPT sends them as
+   SSE, Zed as JSON lines) */
+export function parseCodexEvent(ev) {
+  if (!ev || typeof ev !== "object") return null;
   if (ev.type === "response.output_text.delta" && typeof ev.delta === "string") {
     return { content: ev.delta, reasoning: "", finishReason: null };
   }
@@ -402,10 +445,10 @@ export function parseCodexSseLine(line) {
     };
   }
   if (ev.type === "response.failed") {
-    return { error: ev.response?.error?.message || "ChatGPT could not finish the reply." };
+    return { error: ev.response?.error?.message || "The model could not finish the reply." };
   }
   if (ev.type === "error" || ev.error) {
-    return { error: ev.error?.message || ev.message || "Codex stream error" };
+    return { error: ev.error?.message || ev.message || "The reply stream failed." };
   }
   return null;
 }
@@ -456,24 +499,42 @@ export function extractChatGptAccountId(tokens = {}) {
    paths below were last confirmed Oct 2026 and the probe script
    (bridge/tools/probe-gemini-web.mjs) re-checks them. */
 
-export function toGeminiWebPrompt(messages = []) {
+export function toGeminiWebPrompt(messages = [], names = {}) {
+  /* SillyTavern's "single user message" form, which is what its users send
+     through the Gemini app: the preset's own instructions as they are, then
+     the conversation as a script with real names, then whose turn it is. No
+     talk of backends or apps: the Gemini app reads framing like that as an
+     attempt to get round it and refuses far more often. */
   const { systemPrompt, turns } = splitSystemAndTurns(messages);
+  const user = String(names.user || "").trim() || "User";
+  const char = String(names.char || "").trim() || "Character";
+  const who = (role) => (role === "assistant" ? char : user);
   const body = turns.map((t) => {
-    const tag = t.role === "assistant" ? "assistant" : "user";
     const pics = (t.images || []).map((_, i) => `[Attached image ${i + 1}]`).join("\n");
-    return `<${tag}>\n${[t.content, pics].filter(Boolean).join("\n")}\n</${tag}>`;
+    const text = [t.content, pics].filter(Boolean).join("\n");
+    /* a turn the preset already names keeps its own label */
+    return text.startsWith(`${who(t.role)}: `) ? text : `${who(t.role)}: ${text}`;
   });
+  const next = String(names.next || "").trim() || char;
   return [
-    "You are acting as a plain text-generation backend for a roleplay and chat app, not as a coding assistant.",
-    "Do not use any tools, extensions or web search, and do not mention the app, Gemini or these instructions.",
-    "Below are the app's instructions and the conversation so far. Write the next <assistant> message, following the instructions.",
-    "Output only the text of that message: no preamble, no commentary about the task, no <assistant> tags, no code fences around it.",
-    "",
-    systemPrompt ? `<instructions>\n${systemPrompt}\n</instructions>\n` : "",
-    `<conversation>\n${body.join("\n\n")}\n</conversation>`,
-    "",
-    "Now write the next <assistant> message.",
-  ].join("\n");
+    systemPrompt,
+    body.join("\n\n"),
+    `[Write ${next}'s next reply in this story, following everything above. Reply with the story text only, keeping any tags the instructions above ask for.]`,
+  ].filter(Boolean).join("\n\n");
+}
+
+/* What the Gemini app likes to put around a reply: a "Here's the next
+   reply:" line, the speaker's label, a code fence. Taken off, never out of
+   the middle of the story. */
+export function cleanGeminiWebReply(text, names = {}) {
+  let t = String(text || "").trim();
+  const fence = t.match(/^```[a-z]*\n([\s\S]*?)\n```$/i);
+  if (fence) t = fence[1].trim();
+  t = t.replace(/^(?:(?:sure|okay|ok|certainly|of course)[,!.]?\s*)?here(?:'s| is) (?:the |a |my )?(?:next |continued )?(?:reply|response|message|continuation|part)[^\n]{0,80}:\s*\n+/i, "");
+  t = t.replace(/^<assistant>\s*|\s*<\/assistant>$/gi, "");
+  const char = String(names.char || "").trim();
+  if (char && t.startsWith(`${char}: `) && !t.slice(char.length + 2).includes(`\n${char}: `)) t = t.slice(char.length + 2);
+  return t.trim();
 }
 
 /* StreamGenerate (rt=c) answers:
@@ -516,9 +577,10 @@ export function parseGeminiWebStream(raw) {
       try { inner = JSON.parse(entry[2]); } catch { continue; }
       const cand = inner?.[4]?.[0];
       const text = cand?.[1]?.[0];
-      /* longer replies end with a placeholder link to content the web app draws
-         itself ("http://googleusercontent.com/lmdx_content/<token>", Dec 2026) */
-      if (typeof text === "string" && text) out.text = text.replace(/\s*https?:\/\/googleusercontent\.com\/\w+_content\/\S*/g, "");
+      /* the web app leaves placeholder links to things it draws itself
+         ("http://googleusercontent.com/lmdx_content/<token>",
+         ".../immersive_entry_chip/0"): the bare host is only ever these */
+      if (typeof text === "string" && text) out.text = text.replace(/\s*https?:\/\/googleusercontent\.com\/\S*/g, "");
       const thoughts = cand?.[37]?.[0]?.[0];
       if (typeof thoughts === "string" && thoughts) out.thoughts = thoughts;
       if (typeof inner?.[42] === "string" && inner[42]) out.model = inner[42];
@@ -543,10 +605,13 @@ export function geminiWebError(code) {
 
 /* The Gemini app's stock refusal as the whole reply ("I'm just a language
    model, so I can't help you with that.", "I'm having a hard time fulfilling
-   your request. Can I help you with something else instead?"): one short
-   line, never a story that happens to contain the words. */
-const GEMINI_REFUSAL = /^(?:I'm (?:just )?a (?:large )?language model|I'm a text-based AI|I'm (?:having a hard time|not able to|unable to) (?:fulfill|help)|I can(?:'|no)t (?:help|assist) (?:you )?with that|As an? (?:AI|language model))[^\n]{0,240}$/i;
-export const isGeminiRefusal = (text) => GEMINI_REFUSAL.test(String(text || "").trim().replace(/’/g, "'"));
+   your request. Can I help you with something else instead?", "I cannot
+   generate this type of content." with a policy link under it): one short
+   line, never a story that happens to contain the words. Lines that are only
+   a link do not count. */
+const GEMINI_REFUSAL = /^(?:I'm (?:just )?a (?:large )?language model|I'm a text-based AI|I'm (?:having a hard time|not able to|unable to) (?:fulfill|help|generate|create|write)|I(?: can(?:'|no| no)t|'m unable to| am unable to| won't) (?:help|assist|generate|create|write|produce|fulfill|continue|provide)\b|As an? (?:AI|language model))[^\n]{0,240}$/i;
+const LINK_LINE = /^[ \t]*(?:\S+:\/\/\S+|\[[^\]\n]*\]\(\S+\))[ \t]*$/gm;
+export const isGeminiRefusal = (text) => GEMINI_REFUSAL.test(String(text || "").replace(/’/g, "'").replace(LINK_LINE, "").trim());
 
 /* Did the app answer with the model that was asked for? `served` is the name it
    gives ("4 Argon"), `wanted` ours ("gemini-4-argon" or "Gemini 4 Argon"): they

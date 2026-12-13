@@ -166,7 +166,7 @@ export function LorebookForm({ initial, title, onSave, onClose, embeddedIn }) {
                 {open && (
                   <div className="nv-fade px-3.5 pb-3.5 space-y-3">
                     <Field label="Title">
-                      <TextInput value={e.comment} onChange={(ev) => setEntry(e.id, { comment: ev.target.value })} placeholder="Only for you — not sent" />
+                      <TextInput value={e.comment} onChange={(ev) => setEntry(e.id, { comment: ev.target.value })} placeholder="Only for you, not sent" />
                     </Field>
                     <Field label="Keywords">
                       <TextInput

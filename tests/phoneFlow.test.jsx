@@ -119,6 +119,13 @@ describe("setup by itself", () => {
     expect(requests()).toBeGreaterThan(0);
   });
 
+  it("switched off in Settings, no chat shows the phone button", async () => {
+    const d = seed(); d.settings.phoneOn = false;
+    await mount(d);
+    expect(byLabel("Open phone")).toBeNull();
+    expect(byLabel("Phone off. Turn on")).toBeNull();
+  });
+
   it("turning the phone on from Off shows the card, which sets the phone up", async () => {
     const d = notSetUp(); d.chats[0].handset.level = "off";
     await mount(d);

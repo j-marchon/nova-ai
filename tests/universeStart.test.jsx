@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /* New chats from Create (App.jsx startChat): a universe starts as a living
-   world (Scope Auto with play-on), and any chat starts with the phone level
+   world (Scope Auto), and any chat starts with the phone level
    chosen in settings. */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import React, { act } from "react";
@@ -72,16 +72,16 @@ async function startFromCreate(tab, settings = {}, name = "") {
   return (await loadData()).chats.at(-1);
 }
 
-it("a new universe chat starts with Scope Auto and play-on, and no phone by default", async () => {
+it("a new universe chat starts with Scope Auto, and no phone by default", async () => {
   const saved = await startFromCreate("Universes");
   expect(saved.kind).toBe("universe");
-  expect(saved.scope).toMatchObject({ mode: "auto", carry: true, turns: 3 });
+  expect(saved.scope).toEqual({ mode: "auto" });
   expect(saved.handset).toBeUndefined();
 });
 
 it("respects the Scope mode chosen for new chats, and starts the phone at the chosen level", async () => {
   const saved = await startFromCreate("Universes", { scopeDefault: "manual", phoneDefault: "lively" });
-  expect(saved.scope).toMatchObject({ mode: "manual", carry: true });
+  expect(saved.scope).toEqual({ mode: "manual" });
   expect(saved.handset).toMatchObject({ level: "lively", tick: { n: 0, lastMsgId: null, pending: false }, posts: [] });
 });
 

@@ -29,26 +29,35 @@ export function imageMime(b) {
   return "image/png";
 }
 
+/* Chub's Cloudflare answers 403 with a "Blocked" page (region, VPN, or
+   traffic that looks automated): said plainly instead of a bare number. */
+export function chubError(status, body = "") {
+  if (status === 403 && /blocked/i.test(body)) return "Chub blocked this connection (region, VPN or too many requests). Try again later.";
+  if (status === 429) return "Chub is busy. Try again in a minute.";
+  return `Chub answered ${status}.`;
+}
+
+/* The WebView's own fetch first, on every platform: Chub's API allows any
+   origin, and its Cloudflare blocks Android's Java HTTP client as a bot.
+   Native HTTP is only the fallback for a host without CORS (some pictures). */
 export async function chubGet(url, { binary = false } = {}) {
-  const http = window.Capacitor?.isNativePlatform?.() && window.Capacitor?.Plugins?.CapacitorHttp;
-  if (http) {
+  let res;
+  try {
+    res = await fetch(url, { headers: binary ? {} : { Accept: "application/json" } });
+  } catch {
+    const http = window.Capacitor?.isNativePlatform?.() && window.Capacitor?.Plugins?.CapacitorHttp;
+    if (!http) throw new Error("Could not reach Chub. Check your connection.");
     const r = await http.request({
       url,
       method: "GET",
       headers: { Accept: binary ? "*/*" : "application/json" },
       responseType: binary ? "arraybuffer" : "json",
     });
-    if (r.status >= 400) throw new Error(`Chub answered ${r.status}.`);
+    if (r.status >= 400) throw new Error(chubError(r.status, typeof r.data === "string" ? r.data : ""));
     if (binary) return typeof r.data === "string" ? b64ToBytes(r.data) : new Uint8Array(r.data);
     return typeof r.data === "string" ? JSON.parse(r.data) : r.data;
   }
-  let res;
-  try {
-    res = await fetch(url, { headers: binary ? {} : { Accept: "application/json" } });
-  } catch {
-    throw new Error("Could not reach Chub. Check your connection.");
-  }
-  if (!res.ok) throw new Error(`Chub answered ${res.status}.`);
+  if (!res.ok) throw new Error(chubError(res.status, await res.text().catch(() => "")));
   return binary ? new Uint8Array(await res.arrayBuffer()) : res.json();
 }
 

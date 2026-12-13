@@ -1,11 +1,19 @@
 /* Stands in for the agy CLI. FAKE_AGY_OUT=1: signed out. FAKE_AGY_LOG: every
-   run's arguments are appended there. FAKE_AGY_USAGE: what `agy usage` prints. */
+   run's arguments are appended there. FAKE_AGY_USAGE: what `agy usage` prints.
+   `signin` (the Bridge's sign-in window) writes FAKE_AGY_NEXT_CRED to the
+   keyring file, NOVA_BRIDGE_AGY_CRED_FILE. A reply fails on a used-up quota
+   while that file holds FAKE_AGY_LIMITED. */
 import fs from "node:fs";
 
 const args = process.argv.slice(2);
 if (process.env.FAKE_AGY_LOG) fs.appendFileSync(process.env.FAKE_AGY_LOG, `${JSON.stringify(args)}\n`);
 if (process.env.FAKE_AGY_OUT === "1") { console.error("error: not signed in"); process.exit(1); }
-if (args[0] === "models") {
+const cred = () => { try { return fs.readFileSync(process.env.NOVA_BRIDGE_AGY_CRED_FILE, "utf8"); } catch { return ""; } };
+if (args[0] === "signin") {
+  fs.writeFileSync(process.env.NOVA_BRIDGE_AGY_CRED_FILE, process.env.FAKE_AGY_NEXT_CRED);
+} else if (args[0]?.startsWith("-p=") && process.env.FAKE_AGY_LIMITED && cred() === process.env.FAKE_AGY_LIMITED) {
+  console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: "Quota exhausted for this account." } }));
+} else if (args[0] === "models") {
   console.log("Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)");
 } else if (args[0] === "usage") {
   console.log(process.env.FAKE_AGY_USAGE || "");

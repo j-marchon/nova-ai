@@ -85,14 +85,15 @@ export function NotesTab({ text = "", onText, presets, onPresets }) {
 
   return (
     <div className="space-y-4">
-      <Field label="Tweak">
+      <div>
         <TextArea
+          aria-label="Tweak"
           rows={5}
           value={text}
           onChange={(e) => onText(e.target.value)}
           placeholder="e.g. Slow the pace. {{char}} does not trust {{user}} yet."
         />
-      </Field>
+      </div>
 
       <div>
         {!naming && (

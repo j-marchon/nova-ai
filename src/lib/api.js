@@ -6,6 +6,10 @@ import { findBridgeOnce, pageHost } from "./bridgeFind.js";
 import { genParams, thinkingOn } from "./styles.js";
 import { makeThinkFilter, thinkDirective } from "./thinking.js";
 import { activityModelLabel, startActivity } from "./activity.js";
+import { postProcess, PROMPT_PROCESSING } from "./stPrompt.js";
+import { renderInstruct, templateOf } from "./instruct.js";
+import { candidateKey, clearCooling, coolingUntil, isExhausted, isRefusal, markExhausted, noteLimit, openFallbackCard, serviceKey, tally } from "./fallback.js";
+import { showToast } from "./toast.js";
 
 /* A supplied handle belongs to its caller, which may still need to save the result. */
 export async function withRequestActivity({ activity, signal, ...meta }, request) {
@@ -43,19 +47,125 @@ function modelActivityRequest(opts, request, maxTokens, model = activeModel(opts
     const expected = opts.expectedTokens > 0 ? opts.expectedTokens : maxTokens * 0.6;
     const writing = (value) => {
       if (!value) return;
+      wrote = true;
       chars = typeof value === "number" ? value : chars + value.length;
       setPhase("Writing");
       handle.progress(Math.min(95, chars / 3.5 / expected * 100));
     };
-    return request({
-      ...opts, signal,
-      onToken: (text) => { writing(text); opts.onToken?.(text); },
-      onProgress: (value) => { writing(value); opts.onProgress?.(value); },
-      onReasoning: (text) => { if (text) setPhase("Thinking"); opts.onReasoning?.(text); },
+    /* once anything of the reply has arrived, it is this service's reply */
+    let started = false;
+    let wrote = false;
+    const once = (settings) => request({
+      ...opts, settings, signal,
+      onToken: (text) => { if (text) started = true; writing(text); opts.onToken?.(text); },
+      onProgress: (value) => { if (value) started = true; writing(value); opts.onProgress?.(value); },
+      onReasoning: (text) => { if (text) { started = true; setPhase("Thinking"); } opts.onReasoning?.(text); },
       /* what Nova Bridge says it is waiting on ("Waiting for a free Gemini slot") */
       onStatus: (text) => { if (text) setPhase(text); opts.onStatus?.(text); },
     });
+    /* only the chat model has a fallback; the card writer's own model is counted */
+    if (model !== activeModel(opts.settings)) return counted(opts.settings, model, once);
+    return withFallback(opts.settings, once, { started: () => started, wrote: () => wrote, signal, onSwitch: (c) => handle.phase?.(`Trying ${c.provider}`) });
   });
+}
+
+/* ---------- auto fallback ----------
+
+   The user's list (fallback.js) minus the model in use, in order or shuffled. */
+const BRIDGE_SERVICE_NAMES = { antigravity: "Antigravity", hoplite: "Hoplite", zed: "Zed", opencode: "OpenCode", kilo: "Kilo", claude: "Claude", openai: "ChatGPT", "gemini-web": "Gemini app" };
+
+export function fallbackCandidates(settings, here = null) {
+  const out = [];
+  for (const e of settings?.fallbackList || []) {
+    const p = (settings.providers || []).find((x) => x.id === e.providerId);
+    if (!p || !e.model || (here && candidateKey(e) === candidateKey(here))) continue;
+    const bridge = p.preset === "nova-bridge";
+    out.push({ providerId: p.id, model: e.model, name: e.model.split("/").pop(), provider: bridge ? BRIDGE_SERVICE_NAMES[e.model.split("/")[0]] || "Nova Bridge" : p.name || presetOf(p.preset).name, bridge });
+  }
+  if (settings?.fallbackMode === "random") for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+  return out;
+}
+
+/* the settings a request uses to ask `c` instead: nothing is saved */
+export const settingsFor = (settings, c) => ({
+  ...settings,
+  activeProvider: c.providerId,
+  providers: (settings.providers || []).map((p) => (p.id === c.providerId ? { ...p, model: c.model } : p)),
+});
+
+const countKey = (settings, model) => serviceKey(providerOf(settings), model);
+
+async function counted(settings, model, once) {
+  try {
+    const r = await once(settings);
+    tally(countKey(settings, model), r);
+    return r;
+  } catch (e) {
+    if (isExhausted(e)) noteLimit(countKey(settings, model), e.message);
+    throw e;
+  }
+}
+
+/* one notice per switch, not one per reply */
+let lastNotice = { key: "", at: 0 };
+const WHY = { "ran out": "ran out", refused: "refused to answer", empty: "sent nothing" };
+function noticeSwitch(from, to, why) {
+  const key = `${from.provider}>${candidateKey(to)}>${why}`;
+  if (lastNotice.key === key && Date.now() - lastNotice.at < COOLDOWN_NOTICE_MS) return;
+  lastNotice = { key, at: Date.now() };
+  showToast(`${from.provider} ${WHY[why]}. Using ${to.name} on ${to.provider}.`, { action: { label: "Fallback", run: openFallbackCard }, ms: 9000 });
+}
+const COOLDOWN_NOTICE_MS = 5 * 60 * 1000;
+
+async function withFallback(settings, once, { started, wrote, signal, onSwitch }) {
+  const model = activeModel(settings);
+  const bridged = providerOf(settings).preset === "nova-bridge";
+  const here = { providerId: providerOf(settings).id, model, provider: bridged ? BRIDGE_SERVICE_NAMES[model.split("/")[0]] || "Nova Bridge" : endpointFor(settings).name };
+  const on = settings?.serviceFallback !== false;
+  const tried = new Set();
+  let at = here;
+  let current = settings;
+  const next = () => (on ? fallbackCandidates(settings, here).find((c) => !tried.has(candidateKey(c)) && !coolingUntil(candidateKey(c))) : undefined);
+  /* the service asked for ran out a moment ago: go straight to the next */
+  if (on && coolingUntil(candidateKey(here))) {
+    const c = next();
+    if (c) {
+      noticeSwitch(here, c, "ran out");
+      at = c;
+      current = settingsFor(settings, c);
+    }
+  }
+  for (;;) {
+    tried.add(candidateKey(at));
+    let why, failure;
+    try {
+      const r = await once(current);
+      /* nothing came back: a refusal by the model's own filter, or an empty reply */
+      if (!on || wrote() || r?.text) {
+        tally(countKey(current, at.model), r);
+        clearCooling(candidateKey(at));
+        return r;
+      }
+      why = r?.finishReason === "content_filter" ? "refused" : "empty";
+      const c = next();
+      if (!c) return r;
+      failure = c;
+    } catch (e) {
+      why = isExhausted(e) ? "ran out" : isRefusal(e) ? "refused" : null;
+      if (!why) throw e;
+      if (why === "ran out") {
+        noteLimit(countKey(current, at.model), e.message);
+        markExhausted(candidateKey(at), e.retryAfter);
+      }
+      if (!on || started() || wrote() || signal?.aborted) throw e;
+      failure = next();
+      if (!failure) throw e;
+    }
+    noticeSwitch(at, failure, why);
+    onSwitch?.(failure);
+    at = failure;
+    current = settingsFor(settings, failure);
+  }
 }
 
 /* ---------- where replies come from ----------
@@ -316,7 +426,7 @@ export async function fetchBridgeUsage(settings, { signal } = {}) {
   if (res.status === 401 || res.status === 403) throw new Error("The Bridge did not accept this device. Request access again in Settings → Nova Bridge.");
   if (res.status === 404) throw new Error("This Bridge does not report usage. Update Nova Bridge.");
   if (!res.ok) throw new Error(unwrapError(data)?.error?.message || `The Bridge answered with error ${res.status}.`);
-  return { providers: data?.providers && typeof data.providers === "object" ? data.providers : {} };
+  return { providers: data?.providers && typeof data.providers === "object" ? data.providers : {}, bridge: data?.bridge || null };
 }
 
 /* Gemini always thinks a little. The newer models cannot turn it off, only
@@ -551,33 +661,8 @@ export function servedElsewhere(asked, served) {
   return !(a === b || b.startsWith(`${a}-`) || a.startsWith(`${b}-`));
 }
 
-/* What the account is allowed to do, and what it has spent.
-
-   /key answers "did my $10 register?" — the only way to know whether free
-   models are capped at 50 a day or 1000 — and also carries the rolling spend
-   figures for this key. /credits carries the account-wide totals, from which
-   the balance is total_credits minus total_usage.
-
-   Both are asked for together and neither is allowed to sink the other: a key
-   without permission to read /credits still gets its spend figures back. */
-export async function fetchKeyStatus(apiKey) {
-  const res = await providerFetch("https://openrouter.ai/api/v1/key", {
-    headers: { Authorization: `Bearer ${apiKey}` },
-  });
-  if (!res.ok) throw new Error(res.status === 401 ? "That key was rejected." : "Could not read the key.");
-  const d = (await res.json())?.data || {};
-  return {
-    freeTier: !!d.is_free_tier,
-    usage: Number(d.usage || 0),
-    daily: d.usage_daily == null ? null : Number(d.usage_daily),
-    weekly: d.usage_weekly == null ? null : Number(d.usage_weekly),
-    monthly: d.usage_monthly == null ? null : Number(d.usage_monthly),
-    limit: d.limit == null ? null : Number(d.limit),
-    remaining: d.limit_remaining == null ? null : Number(d.limit_remaining),
-    dailyRequests: d.is_free_tier ? 50 : 1000,
-  };
-}
-
+/* The OpenRouter account's credit: total_credits bought, total_usage spent,
+   and the balance between them. Null when the key may not read it. */
 export async function fetchCredits(apiKey) {
   const res = await providerFetch("https://openrouter.ai/api/v1/credits", {
     headers: { Authorization: `Bearer ${apiKey}` },
@@ -587,15 +672,6 @@ export async function fetchCredits(apiKey) {
   const bought = Number(d.total_credits || 0);
   const spent = Number(d.total_usage || 0);
   return { bought, spent, balance: bought - spent };
-}
-
-/* Everything the account panel shows, in one call. */
-export async function fetchAccount(apiKey) {
-  const [key, credits] = await Promise.all([
-    fetchKeyStatus(apiKey),
-    fetchCredits(apiKey).catch(() => null),
-  ]);
-  return { key, credits };
 }
 
 export const money = (n) =>
@@ -784,10 +860,30 @@ export function streamChat(opts) {
   return modelActivityRequest(opts, streamChatRequest, cap);
 }
 
-async function streamChatRequest({ settings, messages, onToken, onReasoning, onStatus, signal, sessionId }) {
+/* ---------- prompt post-processing ----------
+
+   SillyTavern's per-connection fix-up (stPrompt.js postProcess), chosen in
+   Settings or left on Auto: Claude and Gemini have their own conversion;
+   Nova Bridge and everything else in OpenAI's format get the strict form,
+   since a local chat template (Gemma, Mistral) or a host behind OpenRouter
+   errors out on a system message mid-chat or a chat opening with the
+   character's greeting. */
+export function promptProcessingFor(settings, ep = endpointFor(settings)) {
+  /* the app-wide choice, else the active preset's own */
+  const picked = settings?.promptProcessing || genParams(settings).st?.options?.prompt_processing;
+  if (PROMPT_PROCESSING.includes(picked)) return picked;
+  if (ep.protocol === "anthropic" || ep.src === "google") return "none";
+  if (ep.src === "nova-bridge") return "semi";
+  return "strict";
+}
+
+async function streamChatRequest({ settings, messages, onToken, onReasoning, onStatus, signal, sessionId, names }) {
   const ep = endpointFor(settings);
   if (!activeModel(settings)) throw new Error(noModel(ep));
+  messages = postProcess(messages, promptProcessingFor(settings, ep));
   if (ep.protocol === "anthropic") return streamAnthropic({ settings, ep, messages, onToken, onReasoning, signal });
+  if (ep.src === "google") return streamGoogle({ settings, ep, messages, onToken, onReasoning, signal });
+  if (ep.protocol === "text") return streamTextCompletion({ settings, ep, messages, onToken, onReasoning, signal, names });
   const style = genParams(settings);
   const thinking = thinkingOn(settings);
   const { src, base, key } = ep;
@@ -890,6 +986,8 @@ async function streamChatRequest({ settings, messages, onToken, onReasoning, onS
   const strict = isOR && !!tuned?.strict;
   if (strict) body.provider = { ...(body.provider || {}), require_parameters: true };
 
+  /* Gemini behind OpenRouter: Google's filters off, as SillyTavern sends it */
+  if (isOR && /(^|\/)gemini|google\//i.test(body.model || "")) body.safety_settings = GEMINI_SAFETY;
   /* Google's switch for thinking, and usage on the last frame so the ledger
      still counts tokens. It has no price to report. */
   if (isGoogle) {
@@ -899,7 +997,13 @@ async function streamChatRequest({ settings, messages, onToken, onReasoning, onS
   /* the same token counts from the services known to accept the field */
   if (ep.preset.usage) body.stream_options = { include_usage: true };
   /* a reply someone is waiting on goes ahead of background requests in the Bridge's queue */
-  if (ep.preset.id === "nova-bridge") body.nova_priority = "reply";
+  if (ep.preset.id === "nova-bridge") {
+    body.nova_priority = "reply";
+    /* who is who, for a subscription that takes the chat as one script */
+    if (names?.user || names?.char) body.nova_names = names;
+    /* the chat a reply belongs to: the Bridge keeps one thread per chat on services that hold one */
+    if (sessionId) body.nova_chat = String(sessionId);
+  }
 
   const headers = { "Content-Type": "application/json" };
   if (key) headers.Authorization = `Bearer ${key}`;
@@ -1396,12 +1500,33 @@ export const modelsSeen = () => { try { return localStorage.getItem(SEEN_KEY) ==
 function markModelsSeen() {
   if (modelsSeen()) return;
   try { localStorage.setItem(SEEN_KEY, "1"); } catch { /* private mode */ }
-  window.dispatchEvent(new Event(SEEN_KEY));
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(SEEN_KEY));
 }
 
 /* Per provider, keyed on everything that changes the answer, so a new key or
    address asks again. */
 const MODEL_LISTS = new Map();
+
+/* The last list each provider gave, kept on the device, so the picker shows
+   it at once while the provider is asked again: the OpenRouter catalogue is
+   close to a megabyte and took seconds on a cold connection. One record per
+   provider and kind; it holds a hash of the address and key, never the key. */
+const SAVED_LIST = "nova-models:";
+const fingerprint = (provider, kind) => {
+  const t = `${provider.base}|${provider.key}|${provider.protocol}|${kind}|${(provider.models || []).join(",")}`;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+};
+export function savedProviderModels(provider, kind = "text") {
+  try {
+    const rec = JSON.parse(localStorage.getItem(`${SAVED_LIST}${provider.id}:${kind}`) || "null");
+    return rec?.fp === fingerprint(provider, kind) && Array.isArray(rec.list) ? Object.assign(rec.list, { syncedAt: rec.at }) : null;
+  } catch { return null; }
+}
+function saveProviderModels(provider, kind, list) {
+  try { localStorage.setItem(`${SAVED_LIST}${provider.id}:${kind}`, JSON.stringify({ fp: fingerprint(provider, kind), at: list.syncedAt, list })); } catch { /* full or private: the list is only a head start */ }
+}
 
 /* One provider's chat models, for the picker and for "Test connection".
    Custom providers add the ids typed in by hand, first, for servers whose
@@ -1444,7 +1569,7 @@ export function fetchProviderModels(provider, { fresh = false, kind = "text" } =
     return Object.assign([...typed.map((id) => ({ id, name: id, ctx: null, pricing: null, free: false })), ...list], { syncedAt: Date.now() });
   };
   const promise = load();
-  promise.then((l) => { if (l.length && kind === "text") markModelsSeen(); }, () => {});
+  promise.then((l) => { if (l.length) saveProviderModels(provider, kind, l); if (l.length && kind === "text") markModelsSeen(); }, () => {});
   MODEL_LISTS.set(cacheKey, { at: Date.now(), promise });
   promise.catch(() => MODEL_LISTS.delete(cacheKey));
   return promise;
@@ -1636,18 +1761,22 @@ const CLAUDE_NO_SAMPLING = /^claude-(fable|mythos|opus-(5|4-[78])|sonnet-5|haiku
    conversation lacks one — a chat usually opens on the character's greeting,
    and a trailing assistant turn would be read as a prefill, which current
    Claude models refuse. */
-export function toAnthropicMessages(messages, model) {
+export function toAnthropicMessages(messages, model, { prefill = false } = {}) {
   const system = [];
   const out = [];
   const visionSupported = !model || supportsVision(model);
 
+  /* the system messages that open the prompt are the system prompt; one
+     further down is an instruction at that point, sent as the user's */
+  let opening = true;
   for (const m of messages) {
     if (!m) continue;
-    if (m.role === "system") {
+    if (m.role === "system" && opening) {
       const text = typeof m.content === "string" ? m.content.trim() : "";
       if (text) system.push(text);
       continue;
     }
+    opening = false;
     const role = m.role === "assistant" ? "assistant" : "user";
     let content;
 
@@ -1689,7 +1818,9 @@ export function toAnthropicMessages(messages, model) {
     }
   }
   if (!out.length || out[0].role !== "user") out.unshift({ role: "user", content: "(The scene begins.)" });
-  if (out[out.length - 1].role !== "user") out.push({ role: "user", content: "(Continue.)" });
+  /* A closing assistant turn is a prefill, which the model carries on from;
+     the newest models refuse one, so there it waits behind a user turn. */
+  if (out[out.length - 1].role !== "user" && (!prefill || CLAUDE_ADAPTIVE.test(model || ""))) out.push({ role: "user", content: "(Continue.)" });
   return { system: system.join("\n\n"), messages: out };
 }
 
@@ -1708,8 +1839,8 @@ function anthropicSampling(model, { temperature, topP, topK }) {
 
 /* One streamed request in Anthropic's format. Text and thinking are handed
    out as they arrive; the result has the same shape streamChat returns. */
-export async function anthropicRequest({ ep, model, system = "", messages, maxTokens, temperature, topP, topK, thinking, signal, onText, onThinking, cacheSystem = false }) {
-  const conv = toAnthropicMessages(messages, model);
+export async function anthropicRequest({ ep, model, system = "", messages, maxTokens, temperature, topP, topK, thinking, signal, onText, onThinking, cacheSystem = false, prefill = false }) {
+  const conv = toAnthropicMessages(messages, model, { prefill: prefill && !thinking });
   const sys = [system, conv.system].filter(Boolean).join("\n\n");
   const adaptive = CLAUDE_ADAPTIVE.test(model);
   const body = {
@@ -1818,5 +1949,209 @@ function streamAnthropic({ settings, ep, messages, onToken, onReasoning, signal 
     signal,
     onText: onToken,
     onThinking: onReasoning,
+    prefill: true,
+    cacheSystem: true,
   });
+}
+
+/* ---------- Gemini, in Google's own format ----------
+
+   The way SillyTavern talks to AI Studio: the native streamGenerateContent,
+   not the OpenAI-style endpoint, because only here can Google's safety
+   filters be switched off. Left on, they end a roleplay reply halfway or
+   send back nothing at all. The opening system messages are the system
+   instruction (Gemma has none: they lead the first turn), the rest turns of
+   "user" and "model", neighbours of one role joined. */
+export const GEMINI_SAFETY = ["HARASSMENT", "HATE_SPEECH", "SEXUALLY_EXPLICIT", "DANGEROUS_CONTENT", "CIVIC_INTEGRITY"]
+  .map((c) => ({ category: `HARM_CATEGORY_${c}`, threshold: "OFF" }));
+
+export function toGoogleContents(messages, model = "") {
+  const sys = [];
+  const contents = [];
+  const gemma = /gemma/i.test(model);
+  let opening = !gemma;
+  for (const m of messages) {
+    const text = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((p) => p?.text || "").join("") : String(m.content ?? "");
+    if (m.role === "system" && opening) { if (text.trim()) sys.push(text.trim()); continue; }
+    opening = false;
+    const role = m.role === "assistant" ? "model" : "user";
+    const parts = text.trim() ? [{ text }] : [];
+    for (const img of m.images || []) {
+      const hit = String(typeof img === "string" ? img : img?.url || "").match(/^data:([^;]+);base64,(.+)$/);
+      if (hit) parts.push({ inlineData: { mimeType: hit[1], data: hit[2] } });
+    }
+    if (!parts.length) continue;
+    const prev = contents.at(-1);
+    if (prev?.role === role) {
+      const t = parts[0].text != null ? prev.parts.find((p) => typeof p.text === "string") : null;
+      if (t) { t.text += `\n\n${parts[0].text}`; prev.parts.push(...parts.slice(1)); } else prev.parts.push(...parts);
+    } else contents.push({ role, parts });
+  }
+  if (!contents.length) contents.push({ role: "user", parts: [{ text: "[Start a new chat]" }] });
+  return { contents, system: sys.join("\n\n") };
+}
+
+/* Thinking, as SillyTavern sets it: only for the models known to take the
+   setting, the lowest it goes when off, the model's own choice when on. */
+export function googleThinkingConfig(model, on) {
+  const m = String(model || "");
+  const known = /^gemini-2\.5-(flash|pro)/.test(m) && !/-image/.test(m) || /^gemini-3[.\d]*-(flash|pro)/.test(m);
+  if (!known) return /gemini-(\d|flash|pro)/.test(m) && !/gemini-(1|2\.0)/.test(m) && on ? { includeThoughts: true } : null;
+  if (on) return { includeThoughts: true };
+  if (/gemini-3[.\d]*-pro/.test(m)) return { includeThoughts: false, thinkingLevel: "low" };
+  if (/gemini-3[.\d]*-flash/.test(m)) return { includeThoughts: false, thinkingLevel: /gemini-3\.7-flash/.test(m) ? "low" : "minimal" };
+  if (/pro/.test(m)) return { includeThoughts: false, thinkingBudget: 128 };
+  return { includeThoughts: false, thinkingBudget: 0 };
+}
+
+const GOOGLE_STOP = { STOP: "stop", MAX_TOKENS: "length", SAFETY: "content_filter", PROHIBITED_CONTENT: "content_filter", BLOCKLIST: "content_filter", SPII: "content_filter", RECITATION: "content_filter", OTHER: "content_filter" };
+
+async function streamGoogle({ settings, ep, messages, onToken, onReasoning, signal }) {
+  const style = genParams(settings);
+  const tuned = style.tuned;
+  const model = activeModel(settings).replace(/^models\//, "");
+  const thinking = thinkingOn(settings);
+  const { contents, system } = toGoogleContents(messages, model);
+  const generationConfig = { candidateCount: 1, maxOutputTokens: style.max_tokens + googleThinkingRoom(thinking) };
+  if (!/gemini-3\.[67]-flash|gemini-3\.5-flash-lite/.test(model)) {
+    generationConfig.temperature = style.temperature;
+    if (tuned) {
+      generationConfig.topP = tuned.top_p;
+      if (tuned.top_k > 0) generationConfig.topK = Math.round(tuned.top_k);
+    }
+  }
+  const tc = googleThinkingConfig(model, thinking);
+  if (tc) generationConfig.thinkingConfig = tc;
+  const body = { contents, safetySettings: GEMINI_SAFETY, generationConfig };
+  if (system) body.systemInstruction = { parts: [{ text: system }] };
+
+  const base = ep.base.replace(/\/openai$/, "");
+  const t0 = Date.now();
+  let ttfb = null, ttft = null;
+  let res;
+  try {
+    res = await send(`${base}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+      method: "POST", signal,
+      headers: { "Content-Type": "application/json", "x-goog-api-key": ep.key },
+      body: JSON.stringify(body),
+    });
+  } catch (e) {
+    if (e.name === "AbortError" || e instanceof ProviderAddressError) throw e;
+    throw new Error(unreachable(ep));
+  }
+  if (!res.ok) {
+    const raw = await res.text().catch(() => "");
+    let payload = null;
+    try { payload = JSON.parse(raw); } catch {}
+    throw googleError(res, payload, model);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finishReason = null, blocked = null, sawThinking = false, servedBy = null, usage = null;
+  const read = (line) => {
+    const t = line.trim();
+    if (!t.startsWith("data:")) return;
+    let f;
+    try { f = JSON.parse(t.slice(5).trim()); } catch { return; }
+    if (ttfb === null) ttfb = Date.now() - t0;
+    if (f.modelVersion) servedBy = f.modelVersion;
+    if (f.usageMetadata) usage = f.usageMetadata;
+    if (f.promptFeedback?.blockReason) blocked = f.promptFeedback.blockReason;
+    const c = f.candidates?.[0];
+    if (!c) return;
+    if (c.finishReason) finishReason = GOOGLE_STOP[c.finishReason] || c.finishReason;
+    for (const p of c.content?.parts || []) {
+      if (typeof p.text !== "string" || !p.text) continue;
+      if (p.thought) { sawThinking = true; onReasoning?.(p.text); continue; }
+      if (ttft === null) ttft = Date.now() - t0;
+      onToken(p.text);
+    }
+  };
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop();
+    lines.forEach(read);
+  }
+  if (buffer) read(buffer);
+  if (blocked) throw new Error(`Google blocked the prompt (${blocked}) before the model saw it. Something in the chat or the preset tripped its filter; edit it out, or use another model.`);
+  return {
+    finishReason, sawThinking, servedBy, ttft, ttfb, cost: null,
+    tokensIn: usage ? Number(usage.promptTokenCount || 0) : null,
+    tokensOut: usage ? Number(usage.candidatesTokenCount || 0) + Number(usage.thoughtsTokenCount || 0) : null,
+  };
+}
+
+/* ---------- text completion ----------
+
+   A local server picked as "Text completion" gets one string written with
+   the provider's instruct template (instruct.js) at /completions, the way
+   SillyTavern's Text Completion connection sends it. The sampler is the
+   same as the chat path's, local names included. */
+async function streamTextCompletion({ settings, ep, messages, onToken, onReasoning, signal, names }) {
+  const style = genParams(settings);
+  const model = activeModel(settings);
+  const { prompt, stop } = renderInstruct(postProcess(messages, "merge"), templateOf(ep.provider), names || {});
+  const body = { model, prompt, stream: true, ...samplerBody(style, ep) };
+  if (stop.length) body.stop = stop;
+  const headers = { "Content-Type": "application/json" };
+  if (ep.key) headers.Authorization = `Bearer ${ep.key}`;
+  const t0 = Date.now();
+  let ttfb = null, ttft = null;
+  let res;
+  try {
+    res = await sendTo(ep, settings, "/completions", { method: "POST", signal, headers, body: JSON.stringify(body) });
+  } catch (e) {
+    if (e.name === "AbortError" || e instanceof ProviderAddressError) throw e;
+    throw new Error(unreachable(ep));
+  }
+  if (!res.ok) {
+    const raw = await res.text().catch(() => "");
+    let payload = null;
+    try { payload = JSON.parse(raw); } catch {}
+    throw apiError(res, payload, { isLocal: ep.src === "local", model, other: ep.src === "local" ? null : ep.name });
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const think = makeThinkFilter();
+  let buffer = "", finishReason = null, sawThinking = false, usage = null;
+  const emit = (t) => {
+    const out = think.push(t);
+    if (out.reasoning) { sawThinking = true; onReasoning?.(out.reasoning); }
+    if (out.text) { if (ttft === null) ttft = Date.now() - t0; onToken(out.text); }
+  };
+  const read = (line) => {
+    const t = line.trim();
+    if (!t.startsWith("data:")) return;
+    const data = t.slice(5).trim();
+    if (data === "[DONE]") return;
+    let f;
+    try { f = JSON.parse(data); } catch { return; }
+    if (ttfb === null) ttfb = Date.now() - t0;
+    if (f.usage) usage = f.usage;
+    const c = f.choices?.[0];
+    if (c?.finish_reason) finishReason = c.finish_reason;
+    const text = c?.text ?? c?.delta?.content ?? f.content ?? "";
+    if (text) emit(text);
+  };
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop();
+    lines.forEach(read);
+  }
+  if (buffer) read(buffer);
+  const tail = think.flush();
+  if (tail.reasoning) { sawThinking = true; onReasoning?.(tail.reasoning); }
+  if (tail.text) onToken(tail.text);
+  return {
+    finishReason, sawThinking, servedBy: null, ttft, ttfb, cost: null,
+    tokensIn: usage ? Number(usage.prompt_tokens || 0) : null,
+    tokensOut: usage ? Number(usage.completion_tokens || 0) : null,
+  };
 }

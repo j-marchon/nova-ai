@@ -1,4 +1,4 @@
-import { emptyData, migrateLegacy, normalizeData } from "./data.js";
+import { migrateLegacy, normalizeData } from "./data.js";
 
 /* ---------- where everything lives ----------
 
@@ -455,7 +455,8 @@ export async function loadData() {
     throw new StorageReadError("Nova could not read its saved data.", { cause: failure });
   }
   readFailed = false;
-  return JSON.parse(JSON.stringify(emptyData));
+  /* a fresh install: normalised like any save, so it starts on Nova's Default prompt */
+  return normalizeData({});
 }
 
 /* For tests: forget the open database and what was saved. */

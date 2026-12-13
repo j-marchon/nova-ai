@@ -4,6 +4,7 @@ import { PHONE_COST, REPLY_MINUTES, STORY_MINUTES, cleanClock, clockNowOf, empty
 import { birthStats, dmReply, followersAfter, newPot, replyPot, rng, statsOf as shownOf } from "./phoneStats.js";
 import { scopeOf } from "./scope.js";
 import { uid } from "./util.js";
+import { hideGameCode } from "./play.js";
 
 /* ---------- the phone ----------
 
@@ -906,7 +907,7 @@ function latestLines(messages, names, { count = 8, max = 2500 } = {}) {
   for (const m of (messages || []).filter((x) => x && String(x.content || "").trim()).slice(-count).reverse()) {
     const room = max - used;
     if (room < 80) break;
-    let line = `${speakerOf(m, names)}: ${String(m.content).replace(/\s+/g, " ").trim()}`;
+    let line = `${speakerOf(m, names)}: ${hideGameCode(m.content).replace(/\s+/g, " ").trim()}`;
     if (line.length > room) line = `…${line.slice(line.length - room + 1)}`;
     out.unshift(line);
     used += line.length + 1;

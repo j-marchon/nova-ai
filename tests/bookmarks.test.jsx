@@ -224,7 +224,7 @@ describe("BookmarksModal Component", () => {
     );
     await flush();
 
-    expect(host.textContent).toContain("Saved Checkpoints (2)");
+    expect(host.textContent).toContain("Saved checkpoints (2)");
     expect(host.textContent).toContain("Rainy Evening");
     expect(host.textContent).toContain("Tome Discovered");
     expect(host.textContent).toContain("Rain poured against the window panes");
@@ -246,7 +246,7 @@ describe("BookmarksModal Component", () => {
     );
     await flush();
 
-    const input = host.querySelector("input[placeholder*='Checkpoint label']");
+    const input = host.querySelector("input[placeholder*='Label']");
     expect(input).not.toBeNull();
     await type(input, "Before Opening Tome");
 
@@ -342,8 +342,6 @@ const fromChatMenu = async (text) => {
   expect(row).not.toBeUndefined();
   await act(async () => row.click());
   await flush();
-  await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Open bookmarks")).click());
-  await flush();
 };
 
 describe("ChatPage Bookmarks & Story Branching Integration", () => {
@@ -385,7 +383,7 @@ describe("ChatPage Bookmarks & Story Branching Integration", () => {
     const row = Array.from(document.body.querySelectorAll("button")).find((b) => b.textContent.includes("Bookmarks"));
     await act(async () => row.click());
     await flush();
-    expect(host.textContent).toContain("Open bookmarks (1)");
+    expect(host.textContent).toContain("Saved checkpoints (1)");
   });
 
   it("the menu's Bookmarks row opens BookmarksModal", async () => {
@@ -403,7 +401,7 @@ describe("ChatPage Bookmarks & Story Branching Integration", () => {
 
     await fromChatMenu("Bookmarks");
 
-    expect(document.body.textContent).toContain("Bookmarks & Checkpoints");
+    expect(document.body.textContent).toContain("Saved checkpoints");
     expect(document.body.textContent).toContain("Midnight Bell");
   });
 

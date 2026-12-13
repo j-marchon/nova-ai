@@ -19,6 +19,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const { randomBytes } = require("node:crypto");
 const { pathToFileURL, fileURLToPath } = require("node:url");
+const { installedBrowsers, openIn } = require("./browsers.cjs");
 
 /* the skins the Bridge window can wear; any other falls back to Nova's own */
 const SKINS = ["nova", "minimal", "aero", "holo"];
@@ -141,6 +142,28 @@ function createBridgeHost({
     }
   }
 
+  /* ---------- the browser sign-in pages open in ----------
+     None chosen: the system's default (shell.openExternal). A chosen one
+     that no longer starts falls back to the default. */
+  const BROWSER_FILE = path.join(HOME, "browser.json");
+  const chosenBrowser = () => {
+    try { const b = JSON.parse(fs.readFileSync(BROWSER_FILE, "utf8")); return b?.exe && b?.name ? b : null; } catch { return null; }
+  };
+  async function setBrowser(exe) {
+    /* only a browser from the list, never a path the page made up */
+    const pick = exe ? (await installedBrowsers()).find((b) => b.exe === exe) : null;
+    if (exe && !pick) throw new Error("That browser is no longer installed.");
+    fs.mkdirSync(HOME, { recursive: true });
+    if (pick) fs.writeFileSync(BROWSER_FILE, JSON.stringify(pick));
+    else fs.rmSync(BROWSER_FILE, { force: true });
+  }
+  async function openLink(url) {
+    if (!/^https?:\/\//.test(url)) return;
+    const b = chosenBrowser();
+    if (b) { try { return await openIn(b, url); } catch (e) { console.warn(`Nova Bridge: could not start ${b.name} (${e.message}); using the default browser.`); } }
+    await shell.openExternal(url);
+  }
+
   let bridge = null;
   let win = null;
   let wanted = false;      /* the user wants it running: the watchdog restarts it if it drops */
@@ -155,8 +178,8 @@ function createBridgeHost({
     if (!bridge) {
       connectionKey();
       bridge = await import(pathToFileURL(bridgeFile).href);
-      /* sign-in pages open the way the desktop opens links */
-      bridge.bridgeSetOpener?.((url) => shell.openExternal(url));
+      /* sign-in pages open in the browser chosen in the window, or the desktop's default */
+      bridge.bridgeSetOpener?.(openLink);
     }
     return bridge;
   }
@@ -202,14 +225,18 @@ function createBridgeHost({
   handle("info", () => snapshot());
   handle("autostart", (on) => (typeof on === "boolean" ? setStartsAtLogin(on) : startsAtLogin()));
   handle("tray", (on) => (typeof on === "boolean" ? setTray(on) : trayWanted()));
+  handle("browser", async (exe) => {
+    if (typeof exe === "string") await setBrowser(exe);
+    return { list: await installedBrowsers(), chosen: chosenBrowser()?.exe || "" };
+  });
   handle("start", async () => { await start(); return snapshot(); });
   handle("stop", async () => { await stop(); return snapshot(); });
-  handle("signin", async (id) => {
+  handle("signin", async (id, opts) => {
     if (typeof id !== "string") return { error: "Unknown subscription." };
-    try { return (await (await lib()).bridgeSignIn(id)) || {}; } catch (error) { return { error: error.message }; }
+    try { return (await (await lib()).bridgeSignIn(id, { consent: opts?.consent === true, reserve: opts?.reserve === true })) || {}; } catch (error) { return { error: error.message }; }
   });
   handle("signout", async (id) => {
-    try { (await lib()).bridgeSignOut(id); return {}; } catch (error) { return { error: error.message }; }
+    try { await (await lib()).bridgeSignOut(id); return {}; } catch (error) { return { error: error.message }; }
   });
   handle("device", async (id, action) => {
     if (typeof id !== "string" || !["approve", "reject", "block", "unblock", "revoke"].includes(action)) throw new Error("Invalid device action");
@@ -250,7 +277,7 @@ function createBridgeHost({
       webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true },
     });
     win.loadFile(path.join(__dirname, "index.html"));
-    win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: "deny" }; });
+    win.webContents.setWindowOpenHandler(({ url }) => { openLink(url).catch(() => {}); return { action: "deny" }; });
     win.webContents.on("will-navigate", (e) => e.preventDefault());
 
     win.on("close", (e) => {

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Check, Plus, Sparkles } from "lucide-react";
+import { Check, Palette, Plus } from "lucide-react";
 import { AccBtn, Button, Modal, SwapIcon } from "./ui.jsx";
 import { ACCENT_GOOD, ACCENT_MIN, accentContrast, fixContrast, hexToHsv, hsvToHex, readableOn } from "../lib/colors.js";
 
@@ -139,7 +139,7 @@ export function ContrastGuard({ hex, light, onLift }) {
     >
       <p className={`text-[11px] leading-relaxed ${usable ? "text-zinc-100" : "text-zinc-100"}`}>
         {usable
-          ? "Dark for an accent — small labels in this colour will be hard to read."
+          ? "Dark for an accent: small labels in this colour are hard to read."
           : "Too dark to use. Text and icons in this colour would disappear into the background."}
       </p>
       <Button
@@ -191,7 +191,7 @@ export function Swatches({ options, value, onChange, size = "w-8 h-8", allowCust
               title={c === "accent" ? "Matches your accent colour" : c}
             >
               {on ? <Check size={14} style={{ color: c === "accent" ? "var(--on-acc)" : readableOn(c) }} />
-                : c === "accent" && <Sparkles size={13} className="mx-auto" style={{ color: "var(--on-acc)" }} />}
+                : c === "accent" && <Palette size={13} className="mx-auto" style={{ color: "var(--on-acc)" }} />}
             </button>
           );
         })}

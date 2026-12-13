@@ -2,7 +2,7 @@ import { useSelectionMarker, useWheelScroll } from "../components/motion/navigat
 import { MOTION, enter, motionMode, pop, set, stop, tween } from "../components/motion/runtime.js";
 import { MotionList } from "../components/motion/MotionList.jsx";
 import { Suspense, lazy, memo, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlignLeft, BookMarked, BookOpen, FilePlus2, Globe, Grid2x2, MessageSquarePlus, MoreHorizontal, MoreVertical, Pencil, Play, Plus, Rows3, Search, Sparkles, Trash2, Upload, User, Users, X } from "lucide-react";
+import { AlignLeft, BookMarked, BookOpen, FilePlus2, Globe, Grid2x2, MessageSquarePlus, MoreHorizontal, MoreVertical, Pencil, Play, Plus, Rows3, Search, Trash2, Upload, User, Users, X } from "lucide-react";
 import { NamePrompt, PersonaPicker } from "../components/PersonaPicker.jsx";
 import { AccBtn, ActionMenu, Avatar, Button, EmptyState, Field, Modal, MoreBtn, Segmented, Skeleton, TextInput, TopBar, selStyle } from "../components/ui.jsx";
 import { Media } from "../components/media.jsx";
@@ -379,7 +379,7 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
 
       {tab === "characters" && charView === "mine" && (
         chars.length === 0 ? (
-          <EmptyState icon={Sparkles} title={q ? "Nothing matched" : "No characters yet"}  />
+          <EmptyState icon={Users} title={q ? "Nothing matched" : "No characters yet"}  />
         ) : (
           /* A fixed count per size rather than responsive: the count is the
              thing being chosen, and letting it climb on a wide screen would
@@ -484,7 +484,7 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-[15px] font-medium text-zinc-100 truncate">{item.name}</p>
-                  <p className="text-xs text-zinc-500 line-clamp-2 leading-snug mt-0.5">
+                  <p className={`text-xs text-zinc-500 leading-snug mt-0.5 ${kind === "character" ? "line-clamp-2" : "line-clamp-1"}`}>
                     {clip(kind === "universe" ? item.tagline || item.story : kind === "story" ? item.tagline || item.premise || item.text || "Blank story" : kind === "lorebook" ? `${item.entries.length} entries` : item.description || "No description")}
                   </p>
                   {chatty && (
@@ -755,7 +755,7 @@ function Row({ icon, avatar, name, sub, onEditClick, onMenu, label, i = 0 }) {
       )}
       <div className="min-w-0 flex-1">
         <p className="text-[15px] font-medium text-zinc-100 truncate tracking-tight">{name}</p>
-        {sub && <p className="text-xs text-zinc-500 truncate mt-0.5">{clip(sub, 160)}</p>}
+        {sub && <p className="text-xs text-zinc-500 truncate mt-0.5">{clip(sub, 70)}</p>}
       </div>
       <MoreBtn onClick={onMenu} label={`${label} options`}><MoreHorizontal size={18} /></MoreBtn>
     </div>

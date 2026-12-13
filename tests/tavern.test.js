@@ -137,20 +137,39 @@ describe("an imported preset, sent", () => {
     msg("assistant", "Reply <stats>new</stats>"), msg("user", "three"),
   ];
 
-  it("runs the macros, places the blocks and trims the history", () => {
+  it("runs the macros, lays the blocks out as SillyTavern does and trims the history", () => {
     const vars = {};
     const msgs = buildApiMessages({ character: { name: "Mira", description: "A thief." }, username: "Ana", history, settings, vars });
     const all = msgs.map((m) => m.content).join("\n");
     expect(all).not.toMatch(/\{\{(setvar|getvar|roll|trim|\/\/)/);
     expect(vars.d).toMatch(/^[1-6]$/);
-    expect(msgs[msgs.length - 1].content).toContain(`<dice>${vars.d}</dice>`);
-    expect(msgs[msgs.length - 1].content).toContain("Last-mile gate.");
-    expect(msgs[0].content).toContain("Dice engine.");
-    expect(all).not.toContain("<stats>old</stats>");
-    expect(all).toContain("<stats>new</stats>");
-    /* two up from the newest: joined to "two", the user turn before it */
-    expect(msgs.find((m) => m.content.startsWith("two")).content).toBe("two\n\nTwo up.");
+    expect(msgs.map((m) => [m.role, m.content])).toEqual([
+      ["system", "Main rules."],
+      ["system", "Dice engine."],
+      ["system", "A thief."],
+      ["system", "[Start a new Chat]"],
+      ["user", "one"],
+      ["assistant", "Reply "],
+      ["user", "two"],
+      /* two up from the newest, in its own role */
+      ["system", "Two up."],
+      ["assistant", "Reply <stats>new</stats>"],
+      ["user", "three"],
+      /* depth 0: one message per role, assistant first and system last */
+      ["assistant", "Think first."],
+      ["system", `Last-mile gate.\n<dice>${vars.d}</dice>`],
+      /* what follows the Chat History marker */
+      ["system", "After history."],
+    ]);
     expect(all).not.toContain("Write as Ana");
+  });
+
+  it("leaves out a block switched off, and sends it once switched on", () => {
+    const on = { ...x, st: { ...x.st, blocks: x.st.blocks.map((b) => (b.id === "off" ? { ...b, on: true } : b)) } };
+    const s2 = { ...settings, customStyles: [{ ...on, id: "imp-1" }] };
+    const text = (s) => buildApiMessages({ character: { name: "Mira" }, username: "Ana", history, settings: s, vars: {} }).map((m) => m.content).join("\n");
+    expect(text(settings)).not.toContain("Switched off.");
+    expect(text(s2)).toContain("Switched off.");
   });
 });
 
@@ -179,13 +198,8 @@ describe("a preset that places its own sections", () => {
   const build = (extra = {}) => buildApiMessages({ character: { name: "Mira", description: "A thief." }, persona: { name: "Ana", description: "A pilot." }, username: "Ana", history: [msg("assistant", "Hi"), msg("user", "Hello")], settings, ...extra });
 
   it("sends each label right before what it labels, and the sections in the preset's order", () => {
-    const sys = build()[0].content;
-    expect(sys.indexOf("Rules.")).toBeLessThan(sys.indexOf("[Ana's persona]"));
-    expect(sys).toMatch(/\[Ana's persona\]\n\nA pilot\.\n\n\[Mira's sheet\]\n\nA thief\./);
-  });
-
-  it("drops a label with nothing under it", () => {
-    expect(build()[0].content).not.toContain("[World]");
+    /* as SillyTavern sends them: each its own message, labels kept */
+    expect(build().map((m) => m.content).slice(0, 6)).toEqual(["Rules.", "[World]", "[Ana's persona]", "A pilot.", "[Mira's sheet]", "A thief."]);
   });
 
   it("keeps Impersonate's text for Impersonate only", () => {

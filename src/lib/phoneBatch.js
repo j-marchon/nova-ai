@@ -10,6 +10,7 @@ import { sceneHead } from "./memory.js";
 import { applyEvent, birthStats, clampModelNumber, newPot, ownPostPot, ownReplySlots, responseChance, rng, statsOf } from "./phoneStats.js";
 import { scopeOf } from "./scope.js";
 import { PHONE_VOICE, TYPING_FIELD, typed } from "./phoneVoice.js";
+import { hideGameCode } from "./play.js";
 
 /* ---------- the phone's model requests ----------
 
@@ -1307,7 +1308,7 @@ function latestLines(messages, u, charLabel, count, max) {
   for (const m of (messages || []).filter((x) => x && str(x.content).trim()).slice(-count).reverse()) {
     const room = max - used;
     if (room < 80) break;
-    let line = `${speakerOf(m, u, charLabel)}: ${str(m.content).replace(/\s+/g, " ").trim()}`;
+    let line = `${speakerOf(m, u, charLabel)}: ${hideGameCode(m.content).replace(/\s+/g, " ").trim()}`;
     if (line.length > room) line = `…${line.slice(line.length - room + 1)}`;
     out.unshift(line);
     used += line.length + 1;

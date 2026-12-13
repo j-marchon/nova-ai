@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { BadgeCheck, BarChart2, Heart, Image as ImageIcon, Link2, MessageCircle, Play, Quote, Repeat2, Sparkles } from "lucide-react";
+import { BadgeCheck, BarChart2, Heart, Image as ImageIcon, Link2, MessageCircle, Play, PenLine, Quote, Repeat2 } from "lucide-react";
 import { ActionMenu, Button, Skeleton } from "../ui.jsx";
 import { pop } from "../motion/runtime.js";
 import { compactCount } from "../../lib/phone.js";
@@ -67,7 +67,7 @@ export function Photo({ ctx, post, compact = false }) {
       </div>
       {can && (
         <div className="mt-2 flex justify-end">
-          <Button type="button" icon={Sparkles} onClick={() => develop(post, ctx)} className="px-3.5 text-xs [--nv-btn-icon:14px] border border-[var(--nv-line)]" data-develop="">
+          <Button type="button" icon={PenLine} onClick={() => develop(post, ctx)} className="px-3.5 text-xs [--nv-btn-icon:14px] border border-[var(--nv-line)]" data-develop="">
             Develop
           </Button>
         </div>
@@ -80,7 +80,7 @@ export function Photo({ ctx, post, compact = false }) {
 
    `post.media`: { kind: "gif" | "video" | "photo" | "poll" | "link", text,
    dur? (a video's length), options? (a poll's) }. Nothing is a real file:
-   each kind is drawn as its embed (a GIF badge on a looping sheen, a play
+   each kind is drawn as its embed (a still with a GIF badge, a play
    button and the length, a poll's bars, a link card) around the words. */
 export const MEDIA_KINDS = ["gif", "video", "photo", "poll", "link"];
 const words = (v, max = 300) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -104,7 +104,7 @@ function Frame({ id, compact, children, label }) {
     <div
       role="img"
       aria-label={label}
-      className={`relative mt-2 w-full max-w-full overflow-hidden rounded-2xl border border-[var(--nv-line)] ${compact ? "aspect-[16/7]" : "aspect-[16/10]"}`}
+      className={`relative mt-2 w-full max-w-full overflow-hidden rounded-2xl ${compact ? "aspect-[16/7]" : "aspect-[16/10]"}`}
       style={{ backgroundImage: `radial-gradient(120% 90% at 20% 15%, hsl(${h} 55% 38%), transparent 60%), radial-gradient(100% 100% at 85% 90%, hsl(${(h + 70) % 360} 50% 30%), transparent 65%), linear-gradient(160deg, hsl(${(h + 200) % 360} 30% 16%), #0b0b0d)` }}
     >
       {children}
@@ -149,7 +149,7 @@ export function Media({ post, compact = false }) {
         <span aria-hidden className="shrink-0 w-[88px] flex items-center justify-center" style={{ background: `linear-gradient(150deg, hsl(${hashOf(id) % 360} 45% 32%), #0b0b0d)` }}><Link2 size={22} className="text-white/80" /></span>
         <span className="flex-1 min-w-0 px-3 py-2.5">
           {domain && <span className="block text-[13px] text-zinc-500 truncate">{domain}</span>}
-          <span className="block text-[15px] leading-snug text-zinc-100 line-clamp-2">{title}</span>
+          <span className="text-[15px] leading-snug text-zinc-100 line-clamp-2">{title}</span>
         </span>
       </div>
     );
@@ -159,7 +159,6 @@ export function Media({ post, compact = false }) {
     return (
       <div data-media="gif">
         <Frame id={id} compact={compact} label={`GIF: ${text}`}>
-          <span aria-hidden className="nv-gif-sheen absolute inset-0" />
           {caption}
           <Pill className="left-2.5 top-2.5">GIF</Pill>
         </Frame>
@@ -215,7 +214,7 @@ function StoryEmbed({ ctx, story }) {
       </span>
       {story.image
         ? <img src={story.image} alt={story.photo || "Story"} className="block mt-2 w-full max-h-40 object-cover" loading="lazy" />
-        : <span className="block px-3 pb-3 pt-1 text-[13px] leading-snug text-zinc-200 whitespace-pre-wrap break-words line-clamp-4">{story.text || story.photo}</span>}
+        : <span className="px-3 pb-3 pt-1 text-[13px] leading-snug text-zinc-200 whitespace-pre-wrap break-words line-clamp-4">{story.text || story.photo}</span>}
     </button>
   );
 }

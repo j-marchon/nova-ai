@@ -584,7 +584,7 @@ describe("writer model on every provider, no Gemma", () => {
       expect(picker, preset).toBeTruthy();
       expect(picker.disabled, preset).toBe(false);
     }
-  });
+  }, 30000); /* one mount per provider: past 5s on Windows */
 
   it("sends the writer model, not the chat model, on non-OpenRouter providers", async () => {
     vi.stubGlobal("fetch", route(() => ({ reply: sample.personas })));

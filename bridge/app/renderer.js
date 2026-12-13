@@ -69,11 +69,15 @@ function render(i) {
 
   paint("subs", i.subscriptions.map((p) => {
     const pending = !p.connected && p.flow?.status === "pending";
-    const note = p.problem || (p.connected ? p.note || "Connected" : p.flow?.message || p.unavailable || "Not connected");
+    const accounts = p.reserves ? ` · ${p.reserves + 1} accounts` : "";
+    /* the account in use, by name, however many there are */
+    const note = p.problem || (p.connected ? `${p.account ? `Signed in as ${p.account}` : p.note || "Connected"}${accounts}` : p.flow?.message || p.unavailable || "Not connected");
     return `<div class="row" data-key="sub-${esc(p.id)}"><span class="dot ${p.connected ? (p.problem ? "bad" : "on") : ""}"></span>
       <div class="grow">${esc(p.name)}<small>${esc(note)}</small></div>
       ${pending && p.flow?.url ? `<button class="btn sm" data-open="${esc(p.flow.url)}">Open</button>` : ""}
-      ${p.connected ? `<button class="btn sm" data-out="${esc(p.id)}">Disconnect</button>` : p.unavailable ? "" : `<button class="btn sm primary" data-in="${esc(p.id)}" ${pending ? "disabled" : ""}>${pending ? "Signing in…" : "Sign in"}</button>`}</div>`;
+      ${p.connected && p.accounts?.length ? `<button class="btn sm icon" data-accounts="${esc(p.id)}" title="Show the accounts signed in" aria-label="Show the ${esc(p.name)} accounts (${p.accounts.length})">${PEOPLE}<span aria-hidden="true">${p.accounts.length}</span></button>` : ""}
+      ${p.connected ? `<button class="btn sm" data-out="${esc(p.id)}" ${p.reserves ? 'title="Remove this account; the next one takes over"' : ""}>Disconnect</button>` : p.unavailable ? "" : `<button class="btn sm primary" data-in="${esc(p.id)}" ${pending ? "disabled" : ""}>${pending ? "Signing in…" : "Sign in"}</button>`}
+      ${p.connected && p.reserves !== undefined ? `<button class="btn sm" data-add="${esc(p.id)}" title="Add a reserve account, used when this one runs out" aria-label="Add a reserve ${esc(p.name)} account" ${p.flow?.status === "pending" ? "disabled" : ""}>+</button>` : ""}</div>`;
   }).join(""));
 
   paint("sessions", i.sessions.length ? i.sessions.map((d) => `
@@ -85,6 +89,20 @@ function render(i) {
     <div class="row" data-key="blk-${esc(d.id)}"><div class="grow">${esc(d.name)}<small>Blocked · ${esc(d.address)}</small></div>
       <button class="btn sm" data-device="${esc(d.id)}" data-action="unblock">Unblock</button></div>`).join(""));
 }
+
+const PEOPLE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.8c1.7.8 2.7 2.6 3 5.2"/></svg>';
+
+/* every account a service is signed in to: the one in use, then its reserves in the order they take over */
+const accountsDialog = $("accounts-dialog");
+function showAccounts(id) {
+  const p = info?.subscriptions?.find((x) => x.id === id);
+  if (!p?.accounts?.length) return;
+  $("accounts-title").textContent = `${p.name} accounts`;
+  $("accounts-list").innerHTML = p.accounts.map((a, i) => `<li>${esc(a)}<small>${i === 0 ? "In use" : i === 1 ? "Reserve · next to take over" : "Reserve"}</small></li>`).join("");
+  BridgeMotion.open(accountsDialog);
+}
+$("accounts-close").onclick = () => BridgeMotion.close(accountsDialog);
+accountsDialog.addEventListener("cancel", (e) => { e.preventDefault(); BridgeMotion.close(accountsDialog); });
 
 const say = (text) => { $("sub-status").hidden = !text; $("sub-status").textContent = text || ""; };
 
@@ -109,6 +127,17 @@ $("tray").onclick = async () => {
   const want = $("tray").getAttribute("aria-checked") !== "true";
   try { showTray(await bridge.tray(want)); } catch (e) { say(e.message); }
 };
+/* Open sign-ins in: the default browser, or one installed here */
+const showBrowsers = ({ list, chosen }) => {
+  const sel = $("browser");
+  sel.replaceChildren(new Option("Default browser", ""), ...list.map((b) => new Option(b.name, b.exe)));
+  sel.value = chosen;
+  $("browser-row").hidden = false;
+};
+if (bridge.browser) bridge.browser().then(showBrowsers).catch(() => {});
+$("browser").onchange = async () => {
+  try { showBrowsers(await bridge.browser($("browser").value)); } catch (e) { say(e.message); bridge.browser().then(showBrowsers).catch(() => {}); }
+};
 $("wifi-copy").onclick = async () => {
   const b = $("wifi-copy");
   try { await navigator.clipboard.writeText($("wifi-addr").textContent); b.textContent = "Copied"; }
@@ -117,32 +146,89 @@ $("wifi-copy").onclick = async () => {
 };
 $("close").onclick = () => bridge.window("close");
 
-async function signIn(id, button) {
-  button.disabled = true;
-  button.textContent = "Opening…";
+async function signIn(id, button, opts) {
+  if (button) { button.disabled = true; button.textContent = "Opening…"; }
   say("");
+  flowFor = id;
   try {
-    const r = await bridge.signin(id);
-    if (r.error) say(r.error);
-  } catch (error) { say(error.message); }
+    const r = await bridge.signin(id, opts);
+    if (r.error) popup({ id, title: `${nameOf(id)} did not connect`, text: r.error, ok: "OK" });
+  } catch (error) { popup({ id, title: `${nameOf(id)} did not connect`, text: error.message, ok: "OK" }); }
   finally { $("subs")._markup = null; await tick(); }
 }
+
+/* ---------- the sign-in popup ----------
+
+   Whatever a sign-in the user started needs of them shows here, not only in
+   its row: agreeing to an install, approving in the browser, a code to
+   enter, a step that failed. It follows the sign-in until it connects
+   (then closes by itself) or fails; Hide leaves it running. */
+let flowFor = null, flowShown = "", flowDone = 0;
+const flowDialog = $("flow-dialog");
+const nameOf = (id) => info?.subscriptions?.find((p) => p.id === id)?.name || id;
+function popup(v) {
+  const key = JSON.stringify(v);
+  if (key === flowShown && flowDialog.open) return;
+  flowShown = key;
+  $("flow-title").textContent = v.title;
+  $("flow-text").textContent = v.text || "";
+  $("flow-code").hidden = !v.code;
+  $("flow-code").textContent = v.code || "";
+  $("flow-open").hidden = !v.url;
+  $("flow-open").dataset.url = v.url || "";
+  $("flow-ok").hidden = !v.ok;
+  $("flow-ok").textContent = v.ok || "";
+  $("flow-ok").dataset.kind = v.consent ? "consent" : "close";
+  $("flow-cancel").textContent = v.consent ? "Cancel" : v.ok ? "Close" : "Hide";
+  $("flow-cancel").hidden = !!v.ok && !v.consent;
+  flowDialog.classList.toggle("warn", !!v.error);
+  if (!flowDialog.open) BridgeMotion.open(flowDialog);
+}
+const closeFlow = (forget = true) => { if (forget) flowFor = null; flowShown = ""; if (flowDialog.open) BridgeMotion.close(flowDialog); };
+function followFlow(i) {
+  if (!flowFor) return;
+  const p = i.subscriptions.find((x) => x.id === flowFor);
+  if (!p) return closeFlow();
+  const f = p.flow;
+  if (p.connected && !["pending", "consent", "error"].includes(f?.status)) {
+    popup({ id: p.id, title: `${p.name} is connected`, text: f?.message || p.note || "Ready to use in Nova.", ok: "Done" });
+    if (!flowDone) flowDone = setTimeout(() => { flowDone = 0; closeFlow(); }, 2500);
+  } else if (f?.status === "error") popup({ id: p.id, title: `${p.name} did not connect`, text: f.message, ok: "OK", error: true });
+  else if (f?.status === "consent") popup({ id: p.id, title: `Set up ${p.name}?`, text: f.message, ok: "Install and sign in", consent: true });
+  else if (f?.status === "pending") popup({ id: p.id, title: `Connecting ${p.name}`, text: f.message, url: f.url, code: f.code });
+}
+$("flow-open").onclick = () => { const url = $("flow-open").dataset.url; if (/^https:\/\//.test(url)) window.open(url); };
+/* Hide stops following it here; the row keeps its state and Open button */
+$("flow-cancel").onclick = () => closeFlow();
+$("flow-ok").onclick = () => {
+  const id = flowFor;
+  if ($("flow-ok").dataset.kind === "consent" && id) { closeFlow(false); signIn(id, null, { consent: true }); }
+  else closeFlow();
+};
+flowDialog.addEventListener("cancel", (e) => { e.preventDefault(); $("flow-cancel").click(); });
 
 /* A service whose terms the Bridge's way in breaks gets a warning first, its
    button held for three seconds. A service not listed signs in with none. */
 const RISKS = {
+  zed: ["Zed", "Zed's plan is meant for its models inside the Zed editor. Using them through Nova Bridge may break Zed's terms, and Zed can limit or close your account. Connect only if you accept that risk."],
   claude: ["Claude", "Anthropic's terms only allow a Claude Pro or Max plan inside Claude Code and claude.ai. Using it through Nova Bridge breaks those terms, and Anthropic can limit or permanently ban your account. Connect only if you accept that risk."],
+};
+/* the same for adding a reserve account where that touches more than the Bridge */
+const ADD_RISKS = {
+  antigravity: ["Antigravity", "agy keeps one sign-in for this whole computer, and the Bridge switches it. While you add the account, agy is signed out for a minute. After that, whenever an account runs out and the Bridge moves to the next, the agy you use yourself, and the Antigravity app, move to that account too. If you use agy outside Nova, your session can change account under you."],
 };
 const claudeDialog = $("risk-dialog");
 let claudeTimer = 0, claudeButton = null;
 function warnRisk(button) {
   claudeButton = button;
-  const [name, text] = RISKS[button.dataset.in];
-  $("risk-title").textContent = `Before connecting ${name}`;
+  const add = button.dataset.add;
+  const [name, text] = add ? ADD_RISKS[add] : RISKS[button.dataset.in];
+  $("risk-title").textContent = add ? `Before adding another ${name} account` : `Before connecting ${name}`;
   $("risk-text").textContent = text;
   const ok = $("risk-ok");
+  const verb = add ? "Add anyway" : "Connect anyway";
   let left = 3;
-  const label = () => { ok.innerHTML = left ? `Connect anyway<span class="count">${left}</span>` : "Connect anyway"; ok.disabled = left > 0; };
+  const label = () => { ok.innerHTML = left ? `${verb}<span class="count">${left}</span>` : verb; ok.disabled = left > 0; };
   label();
   clearInterval(claudeTimer);
   claudeTimer = setInterval(() => { left--; label(); if (!left) clearInterval(claudeTimer); }, 1000);
@@ -151,13 +237,25 @@ function warnRisk(button) {
 const closeClaude = () => { clearInterval(claudeTimer); BridgeMotion.close(claudeDialog); };
 $("risk-cancel").onclick = closeClaude;
 claudeDialog.addEventListener("cancel", (e) => { e.preventDefault(); closeClaude(); });
-$("risk-ok").onclick = () => { if ($("risk-ok").disabled) return; closeClaude(); signIn(claudeButton.dataset.in, claudeButton); };
+$("risk-ok").onclick = () => {
+  if ($("risk-ok").disabled) return;
+  closeClaude();
+  if (claudeButton.dataset.add) signIn(claudeButton.dataset.add, null, { reserve: true });
+  else signIn(claudeButton.dataset.in, claudeButton);
+};
 
 document.addEventListener("click", async (e) => {
   const link = e.target.closest("[data-open]");
   /* a sign-in page the Bridge started (Google, Claude): opened in the browser
      by the host's window-open handler, for when it did not open by itself */
   if (link && /^https:\/\//.test(link.dataset.open)) window.open(link.dataset.open);
+  const list = e.target.closest("[data-accounts]");
+  if (list) showAccounts(list.dataset.accounts);
+  const add = e.target.closest("[data-add]");
+  if (add) {
+    if (ADD_RISKS[add.dataset.add]) warnRisk(add);
+    else signIn(add.dataset.add, null, { reserve: true });
+  }
   const s = e.target.closest("[data-in]");
   if (s) {
     if (RISKS[s.dataset.in]) warnRisk(s);
@@ -197,5 +295,5 @@ $("stop-close").onclick = async () => {
   $("stop-close").textContent = "Closing…";
   await bridge.closeConfirmed();
 };
-const tick = async () => { try { render(await bridge.info()); } catch {} };
+const tick = async () => { try { const i = await bridge.info(); render(i); followFlow(i); } catch {} };
 tick(); setInterval(tick, 1000);

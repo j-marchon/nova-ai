@@ -6,6 +6,7 @@ import { AccBtn, Button, ConfirmDelete, Field, Modal, Segmented, TextArea, TextI
 import { fetchProviderModels } from "../lib/api.js";
 import { findBridgeOnce, healthOf, pageHost, probe } from "../lib/bridgeFind.js";
 import { SUBSCRIPTION_PROVIDERS } from "../lib/subBridge.js";
+import { INSTRUCT_TEMPLATES, instructFrom, templateOf } from "../lib/instruct.js";
 import {
   CUSTOM, LOCAL_PRESETS, PROVIDERS, TAG_ORDER, activeProvider, bridgeTrusted, bridgeUrl, isLoopbackBase, isPrivateBase, learnBridge,
   newProvider, patchProvider, presetForKey, presetForUrl, presetOf,
@@ -55,7 +56,7 @@ export function ProvidersPanel({ settings, onChange, bridgeCard = true }) {
           const pre = presetOf(p.preset);
           const isBridge = p.preset === "nova-bridge";
           const sub = p.preset === "custom"
-            ? `${hostOf(p.base)} · ${p.protocol === "anthropic" ? "Anthropic format" : "OpenAI format"}`
+            ? `${hostOf(p.base)} · ${p.protocol === "anthropic" ? "Anthropic format" : p.protocol === "text" ? `Text completion · ${templateOf(p).name}` : "OpenAI format"}`
             : isBridge
             ? hostOf(p.base)
             : p.key ? maskKey(p.key) : "No key yet";
@@ -146,7 +147,7 @@ function AddProvider({ list, bridgeLan, onSave, onClose }) {
           })}
           <div className="space-y-2">
             <p className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">Anything else</p>
-            <ServiceRow name="Custom address" sub="Any OpenAI- or Anthropic-compatible server" added={count("custom")} onClick={() => pick("custom")} />
+            <ServiceRow name="Custom address" sub="Any chat, text-completion or Anthropic-compatible server" added={count("custom")} onClick={() => pick("custom")} />
           </div>
         </div>
       ) : (
@@ -239,7 +240,7 @@ function ProviderForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, 
                 key={l.name}
                 size="sm"
                 icon={Server}
-                onClick={() => set({ base: l.base, name: draft.name && draft.name !== "Custom" ? draft.name : l.name, protocol: "openai", local: true })}
+                onClick={() => set({ base: l.base, name: draft.name && draft.name !== "Custom" ? draft.name : l.name, protocol: draft.protocol === "text" ? "text" : "openai", local: true })}
               >
                 {l.name}
               </Button>
@@ -262,9 +263,10 @@ function ProviderForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, 
             <Segmented
               value={draft.protocol}
               onChange={(v) => set({ protocol: v })}
-              options={[{ id: "openai", label: "OpenAI-compatible" }, { id: "anthropic", label: "Anthropic-compatible" }]}
+              options={[{ id: "openai", label: "Chat completion" }, { id: "text", label: "Text completion" }, { id: "anthropic", label: "Anthropic" }]}
             />
           </Field>
+          {draft.protocol === "text" && <InstructPicker value={templateOf(draft)} onChange={(instruct) => set({ instruct })} />}
         </>
       )}
 
@@ -332,7 +334,7 @@ function ProviderForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, 
       {test && (
         <p className={`text-[11px] leading-relaxed ${test.status === "fail" ? "text-zinc-100" : "text-zinc-400"}`}>
           {test.status === "loading" ? "Connecting…"
-            : test.status === "ok" ? `Connected — ${test.count} model${test.count === 1 ? "" : "s"} available.`
+            : test.status === "ok" ? `Connected: ${test.count} model${test.count === 1 ? "" : "s"} available.`
             : test.msg}
         </p>
       )}
@@ -600,9 +602,6 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
             </Button>
           )}
           {status === "missing" && !desktop && <Hint>Open Nova Bridge on your computer, on the same Wi-Fi as this device.</Hint>}
-          {status === "found" && health?.name && (
-            <p className="text-[11px] text-zinc-500 truncate">Running on {health.name}</p>
-          )}
 
           {status === "found" && locked && (
             <div className="space-y-2">
@@ -621,7 +620,6 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
 
           {status === "found" && !locked && (
             <div className="grid gap-2">
-              {!canManage && <Hint>Manage subscription connections in the Nova Bridge window on your computer.</Hint>}
               {SUBSCRIPTION_PROVIDERS.map((p) => {
                 const st = health?.providers?.[p.id] || {};
                 const flow = st.flow;
@@ -633,7 +631,7 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-medium text-zinc-100 truncate">{p.name}</p>
                         <p data-motion-state={st.connected ? "connected" : "disconnected"} className={`text-[10px] truncate ${st.connected ? "text-zinc-100" : "text-zinc-500"}`}>
-                          {st.connected ? `Connected${st.source ? ` · ${st.source}` : ""}` : p.studentOffer}
+                          {st.connected ? `Connected${st.source ? ` · ${st.source}` : ""}` : ""}
                         </p>
                       </div>
                       {canManage && p.auth !== "bridge" && <Button
@@ -732,7 +730,7 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
                 Add Nova Bridge
               </Button>
             ) : (
-              <p className="text-[11px] text-zinc-400 flex items-start gap-1"><Check size={12} className="text-zinc-100 shrink-0 mt-0.5" /> {inUse ? "In use." : "Added."} Pick it and a subscription model in the Model tab.</p>
+              <p className="text-[11px] text-zinc-400 flex items-start gap-1"><Check size={12} className="text-zinc-100 shrink-0 mt-0.5" /> {inUse ? "In use" : "Added"}</p>
             )
           )}
 
@@ -803,6 +801,34 @@ function ManualAddress({ onFound }) {
         <AccBtn disabled={!bridgeUrl(text) || state === "trying"} onClick={tryIt} className="shrink-0">Connect</AccBtn>
       </div>
       {state === "fail" && <p className="text-[11px] text-zinc-100">Nothing answered at {hostOf(bridgeUrl(text))}.</p>}
+    </div>
+  );
+}
+
+/* The instruct template a text-completion server is written to: the
+   families SillyTavern ships, or an instruct file exported from it. */
+function InstructPicker({ value, onChange }) {
+  const fileRef = useRef(null);
+  const [err, setErr] = useState("");
+  const load = async (file) => {
+    const t = instructFrom(await file.text());
+    if (!t) { setErr(`${file.name} is not an instruct template.`); return; }
+    setErr("");
+    onChange(t);
+  };
+  const imported = !INSTRUCT_TEMPLATES.some((t) => t.name === value.name);
+  return (
+    <div>
+      <span className="nv-label block mb-2">Instruct template</span>
+      <div className="flex flex-wrap gap-1.5">
+        {INSTRUCT_TEMPLATES.map((t) => (
+          <Button key={t.name} size="sm" selected={value.name === t.name} onClick={() => onChange(t)}>{t.name}</Button>
+        ))}
+        {imported && <Button size="sm" selected>{value.name}</Button>}
+        <Button size="sm" icon={Plus} onClick={() => fileRef.current?.click()}>Load</Button>
+      </div>
+      {err && <p className="text-[11px] mt-2" style={{ color: "var(--nv-ink)" }}>{err}</p>}
+      <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) load(f); }} />
     </div>
   );
 }

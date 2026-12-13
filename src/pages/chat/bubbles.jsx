@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, X } from "lucide-react";
-import { Button } from "../../components/ui.jsx";
+import { Check, Plus, X } from "lucide-react";
+import { Avatar, Button, ZoomAvatar } from "../../components/ui.jsx";
 import { keyboardGlide } from "../../components/motion/runtime.js";
 import { layoutRect, layoutViewport, toLayout, uiScale } from "../../lib/uiScale.js";
 import { RP_SPAN, hideNotes, notesOf, tidyRP } from "../../lib/text.js";
@@ -14,6 +14,36 @@ export const SpeakerName = ({ bare, style, children }) => (
     {children}
   </span>
 );
+
+const NAME_STYLE = { background: "transparent", color: "var(--nv-ink)" };
+
+/* The head over one bubble: whoever says it, picture then name (the user's
+   own mirrored). `onPick`: someone without a picture who can be given one
+   (a cast member), tapping the initials. `children`: marks after the name. */
+export function VoiceHead({ src, name, label, mine = false, onPick, onOpen, children }) {
+  const SIZE = "w-8 h-8";
+  const said = <SpeakerName bare={!mine && !src} style={NAME_STYLE}>{label ?? name}</SpeakerName>;
+  /* the picture: tap to see it big; with none, the empty circle gives them one */
+  const pic = src ? <ZoomAvatar src={src} name={name} size={SIZE} />
+    : onPick ? (
+      <button type="button" onClick={(e) => { e.stopPropagation(); onPick(); }} aria-label={`Add a picture for ${name}`} className="group/pic relative shrink-0 rounded-full after:absolute after:-inset-1.5 after:content-['']">
+        <Avatar src={null} name={name} size={SIZE} />
+        <Plus size={14} className="absolute inset-0 m-auto text-[var(--nv-muted)]" aria-hidden />
+      </button>
+    ) : null;
+  return (
+    <div className={`nv-msg-head flex items-center gap-2.5 mb-1.5 px-0.5 w-full ${mine ? "flex-row-reverse" : ""}`}>
+      {pic}
+      {/* a played universe: the name opens their numbers, apart from the picture (a 44px target each) */}
+      {onOpen ? (
+        <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} aria-label={`${label ?? name}: stats`} className="relative min-w-0 rounded-full after:absolute after:-inset-y-2.5 after:-inset-x-2 after:content-['']" data-testid="voice-stats">
+          {said}
+        </button>
+      ) : said}
+      {children}
+    </div>
+  );
+}
 
 export function MessageImages({ images, onPreview }) {
   if (!images || !images.length) return null;

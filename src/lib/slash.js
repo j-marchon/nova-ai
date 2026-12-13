@@ -139,17 +139,17 @@ export function suggestSlashCommands(prefix) {
 export function getHelpText() {
   return [
     "Available slash commands:",
-    "• /help — List all available commands",
-    "• /roll <dice> — Roll dice (e.g. /roll 1d20+5, /roll 2d6, /roll d100)",
-    "• /sendas <speaker> <message> — Send a message as a specific speaker",
-    "• /impersonate [guidance] — Generate the next reply as your persona",
-    "• /continue — Continue scene or assistant reply",
-    "• /note <text> — Update the chat's Author's Note",
-    "• /setvar <name> <val> — Set a chat variable",
-    "• /getvar <name> — Get value of a chat variable",
-    "• /think <on|off> — Toggle model thinking visibility",
-    "• /clear — Clear conversation messages",
-    "• /branch <name> — Create a story branch checkpoint",
+    "• /help: List all available commands",
+    "• /roll <dice>: Roll dice (e.g. /roll 1d20+5, /roll 2d6, /roll d100)",
+    "• /sendas <speaker> <message>: Send a message as a specific speaker",
+    "• /impersonate [guidance]: Generate the next reply as your persona",
+    "• /continue: Continue scene or assistant reply",
+    "• /note <text>: Update the chat's Author's Note",
+    "• /setvar <name> <val>: Set a chat variable",
+    "• /getvar <name>: Get value of a chat variable",
+    "• /think <on|off>: Toggle model thinking visibility",
+    "• /clear: Clear conversation messages",
+    "• /branch <name>: Create a story branch checkpoint",
   ].join("\n");
 }
 

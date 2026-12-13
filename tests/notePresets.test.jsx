@@ -40,10 +40,10 @@ const click = async (el) => { await act(async () => el.click()); await flush(); 
 const btn = (text, scope = document) => [...scope.querySelectorAll("button")].find((b) => b.textContent.includes(text));
 
 describe("tab order", () => {
-  it("Settings tabs open with About and end with Backup and Update", async () => {
+  it("Settings tabs open with Info and end with Backup and Update", async () => {
     await mount(<SettingsPage data={emptyData} update={() => {}} />);
     const labels = [...host.querySelectorAll("[aria-label='Settings tabs'] button")].map((b) => b.textContent.trim());
-    expect(labels).toEqual(["About", "Nova Bridge", "Model", "Replies", "Memory", "Look", "Usage", "Backup", "Update"]);
+    expect(labels).toEqual(["Info", "Nova Bridge", "Model", "Replies", "Memory", "Look", "Usage", "Backup", "Update"]);
   });
 
   it("Create tabs run characters, universes, personas, lorebooks, with no Social tab", async () => {
@@ -181,7 +181,7 @@ describe("Notes tab", () => {
     cur = withPresets([]);
     await openNote();
     const labels = [...host.querySelectorAll("[aria-label='Chat settings sections'] button")].map((b) => b.textContent.trim());
-    expect(labels).toEqual(["Persona", "Look", "Memory", "Quick tweaks", "Bookmarks", "Tokens", "Export"]);
+    expect(labels).toEqual(["Persona", "Look", "Memory", "Quick tweaks", "Bookmarks", "Tokens"]);
     const body = document.querySelector(".nv-sheet-body");
     expect(body.textContent).not.toContain("Sent as");
     expect(body.textContent).not.toContain("Placed");

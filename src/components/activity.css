@@ -5,6 +5,9 @@
 html[data-phone="1"] .nv-top { top: calc(var(--sa-t) + 3.5rem); }
 .nv-activity { position: relative; width: 100%; display: flex; justify-content: center; pointer-events: none; }
 .nv-toasts { width: min(100%, 22rem); pointer-events: none; }
+/* in an open chat: above the message box, as wide as it */
+.nv-toasts-dock { width: 100%; margin-bottom: 8px; }
+.nv-toasts-dock .nv-toast-deck { margin-bottom: 0; }
 /* the deck: the top toast in the flow, the older ones in its box behind it */
 .nv-toast-deck { position: relative; padding-bottom: 14px; margin-bottom: -14px; }
 .nv-toast-layer { position: relative; }

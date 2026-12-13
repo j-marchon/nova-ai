@@ -103,9 +103,6 @@ export function SyncPanel({ data, update }) {
       <div className="flex items-start gap-3">
         <div className="flex-1 min-w-0">
           <p className="text-sm text-zinc-100">Sync with Nova Bridge</p>
-          <p className="text-[11px] text-zinc-500 leading-snug mt-0.5">
-            Send puts this device's backup on the Bridge; Get brings it here.
-          </p>
         </div>
         {hasBridge && <Button size="sm" icon={RefreshCw} aria-label="Check the Bridge again" onClick={() => check()} disabled={!!busy} />}
       </div>

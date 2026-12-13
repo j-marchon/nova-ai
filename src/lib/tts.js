@@ -26,6 +26,9 @@ export function cleanTextForSpeech(text, { dialogueOnly = false } = {}) {
   // 1. Strip think/reasoning tags (closed or open-ended at tail)
   clean = clean.replace(/<\s*(think|thinking|thought|reason|reasoning)\b[^>]*>[\s\S]*?(?:<\/\s*\1\s*>|$)/gi, "");
 
+  // 1b. A game's code is never read aloud (play.js)
+  clean = clean.replace(/<game\b[\s\S]*?(?:<\/game\s*>|$)/gi, "");
+
   // 2. Strip hidden notes <!-- ... -->
   clean = hideNotes(clean);
 

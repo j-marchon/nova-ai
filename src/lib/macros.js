@@ -199,6 +199,10 @@ const FIELD = {
   greeting: "greeting", charfirstmessage: "greeting",
   lastmessage: "lastMessage", lastusermessage: "lastUserMessage", lastcharmessage: "lastCharMessage",
   model: "model", input: "input", summary: "summary",
+  lastchatmessage: "lastChatMessage",
+  /* a text-completion story string's slots */
+  system: "system", wibefore: "wiBefore", lorebefore: "wiBefore", wiafter: "wiAfter", loreafter: "wiAfter",
+  anchorbefore: "anchorBefore", anchorafter: "anchorAfter",
 };
 
 /* FNV-1a, for {{pick}}: the same text at the same place picks the same */

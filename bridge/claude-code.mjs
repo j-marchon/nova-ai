@@ -50,17 +50,26 @@ export function claudeBinary(env = process.env) {
    pick up a session's settings: those variables are left out. So are the
    ANTHROPIC_* ones (an API key, a Foundry or Bedrock setup): they override
    the claude.ai sign-in, and the Bridge only ever uses the subscription. */
-function cleanEnv() {
+function cleanEnv(config) {
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (k === "CLAUDECODE" || k.startsWith("CLAUDE_CODE_") || k.startsWith("ANTHROPIC_")) delete env[k];
+  if (config) env.CLAUDE_CONFIG_DIR = config;
   return env;
 }
 
-function run(args, { input, signal, timeout = 0, onLine } = {}) {
+/* A reserve account is Claude Code signed in with its own config folder
+   (CLAUDE_CONFIG_DIR); null is the user's own Claude Code. */
+let active = null;
+export function claudeUseConfig(dir) {
+  active = dir || null;
+  statusCache = null;
+}
+
+function run(args, { input, signal, timeout = 0, onLine, config = active } = {}) {
   const bin = claudeBinary();
   if (!bin) return Promise.reject(Object.assign(new Error("Claude Code is not installed on this computer."), { status: 503 }));
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { cwd: scratch(), env: cleanEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const child = spawn(bin, args, { cwd: scratch(), env: cleanEnv(config), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     let out = "", err = "", buf = "", done = false;
     const finish = (fn) => { if (!done) { done = true; clearTimeout(timer); signal?.removeEventListener?.("abort", stop); fn(); } };
     const stop = () => { try { child.kill(); } catch {} finish(() => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))); };
@@ -96,30 +105,33 @@ function scratch() {
 }
 
 let statusCache = null;
-/* { installed, loggedIn, plan, email }; cached for a minute */
-export async function claudeStatus({ fresh = false } = {}) {
+/* { installed, loggedIn, plan, email }; cached for a minute. `config` asks
+   about another config folder (uncached). */
+export async function claudeStatus({ fresh = false, config } = {}) {
+  if (config !== undefined) fresh = true;
   if (!fresh && statusCache && Date.now() - statusCache.at < 60000) return statusCache.value;
   let value;
   if (!claudeBinary()) value = { installed: false, loggedIn: false };
   else {
     try {
-      const { out } = await run(["auth", "status"], { timeout: 15000 });
+      const { out } = await run(["auth", "status"], { timeout: 15000, ...(config !== undefined ? { config } : {}) });
       const s = JSON.parse(out);
       value = { installed: true, loggedIn: !!s.loggedIn && s.authMethod === "claude.ai", plan: s.subscriptionType || s.planTier || "", email: s.email || "" };
     } catch {
       value = { installed: true, loggedIn: false };
     }
   }
-  statusCache = { at: Date.now(), value };
+  if (config === undefined) statusCache = { at: Date.now(), value };
   return value;
 }
 
 /* Claude Code's saved claude.ai sign-in, read only: ~/.claude/.credentials.json,
    or the keychain on a Mac. { accessToken, expiresAt } or null. */
 function claudeCredential() {
-  const file = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), ".credentials.json");
+  const file = path.join(active || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), ".credentials.json");
   const parse = (text) => { try { return JSON.parse(text).claudeAiOauth || null; } catch { return null; } };
   if (fs.existsSync(file)) return Promise.resolve(parse(fs.readFileSync(file, "utf8")));
+  /* shortcut: on a Mac a reserve account's token sits under a keychain name Claude Code derives from its folder; this reads the main one's, so the model list is the main account's until that name is worked out */
   if (process.platform !== "darwin") return Promise.resolve(null);
   return new Promise((resolve) => execFile("security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"], { timeout: 15000 }, (err, out) => resolve(err ? null : parse(out))));
 }
@@ -147,9 +159,11 @@ export async function claudeModels() {
 let login = null;
 /* `onUrl` gets the sign-in address Claude Code prints, for when the browser
    it opens does not come up */
-export function claudeLogin({ onUrl } = {}) {
+export function claudeLogin({ onUrl, config } = {}) {
   if (login) return login;
+  const where = config !== undefined ? { config } : {};
   login = run(["auth", "login", "--claudeai"], {
+    ...where,
     timeout: 10 * 60000,
     onLine(line) {
       const url = line.match(/https:\/\/claude\.(ai|com)\/\S+/)?.[0];
@@ -157,7 +171,7 @@ export function claudeLogin({ onUrl } = {}) {
     },
   })
     .then(async ({ code, err }) => {
-      const s = await claudeStatus({ fresh: true });
+      const s = await claudeStatus({ fresh: true, ...where });
       if (!s.loggedIn) throw new Error(code ? (err.trim().split("\n").pop() || "Claude sign-in did not finish.") : "Claude sign-in did not finish.");
       return s;
     })

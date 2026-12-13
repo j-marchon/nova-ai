@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { StorageReadError, loadData, resetStorageForTests, saveData, storageReadFailed } from "../src/lib/storage.js";
-import { emptyData } from "../src/lib/data.js";
+import { emptyData, normalizeData } from "../src/lib/data.js";
 
 const img = (c) => `data:image/jpeg;base64,${c.repeat(2000)}`;
 const state = () => ({
@@ -32,7 +32,9 @@ const breakReads = () => {
 describe("a failed load never becomes an overwrite", () => {
   it("starts a fresh install with empty data and saves normally", async () => {
     const d = await loadData();
-    expect(d).toEqual(JSON.parse(JSON.stringify(emptyData)));
+    expect(d).toEqual(normalizeData({}));
+    /* on Nova's Default prompt, not on No prompt */
+    expect(d.settings).toMatchObject({ stylePreset: "custom", customStyleId: "nova-default" });
     expect(storageReadFailed()).toBe(false);
     await expect(saveData({ ...d, username: "New" })).resolves.toBeUndefined();
   });

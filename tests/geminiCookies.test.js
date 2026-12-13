@@ -85,7 +85,7 @@ describe("Firefox", () => {
   it("knows where Firefox keeps profiles on each system", () => {
     expect(firefoxRoots({ platform: "linux", home: "/h" })).toContain("/h/.mozilla/firefox");
     expect(firefoxRoots({ platform: "linux", home: "/h" })).toContain("/h/snap/firefox/common/.mozilla/firefox");
-    expect(firefoxRoots({ platform: "linux", home: "/h", env: {} })).toContain(path.join("/h", ".config", "mozilla", "firefox"));
+    expect(firefoxRoots({ platform: "linux", home: "/h", env: {} })).toContain(path.posix.join("/h", ".config", "mozilla", "firefox"));
     expect(firefoxRoots({ platform: "win32", home: "C:\\Users\\a", env: { APPDATA: "C:\\Users\\a\\AppData\\Roaming" } })[0]).toMatch(/Mozilla.Firefox.Profiles$/);
     expect(firefoxRoots({ platform: "darwin", home: "/Users/a" })[0]).toBe("/Users/a/Library/Application Support/Firefox/Profiles");
   });

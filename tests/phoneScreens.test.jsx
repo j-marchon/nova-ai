@@ -570,13 +570,12 @@ describe("PhoneAvatar", () => {
     expect(a.style.backgroundColor).toBe(b.style.backgroundColor);
     expect(a.style.backgroundColor).toBeTruthy();
     expect(c.dataset.avatarHue).not.toBe(a.dataset.avatarHue);
-    expect(a.textContent).not.toBe("B");
     expect(a.dataset.avatarKind).toBe(avatarLook("Bea").kind);
     expect(a.dataset.avatarKind).toBe(b.dataset.avatarKind);
     expect(a.innerHTML).toBe(b.innerHTML);
     /* the names spread over every kind */
     const kinds = new Set(Array.from({ length: 200 }, (_, i) => avatarLook(`user${i}`).kind));
-    expect(kinds.size).toBeGreaterThanOrEqual(7);
+    expect([...kinds].sort()).toEqual(["emoji", "gradient", "initials", "person"]);
   });
 });
 

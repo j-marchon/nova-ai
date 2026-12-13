@@ -12,18 +12,18 @@
   <a href="https://github.com/j-marchon/nova-releases/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/j-marchon/nova-releases?label=release&color=blue"></a>
   <a href="https://github.com/j-marchon/nova-releases/releases/latest"><img alt="Downloads" src="https://img.shields.io/github/downloads/j-marchon/nova-releases/total?label=downloads&color=brightgreen"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue"></a>
-  <a href="https://ko-fi.com/bjmar"><img alt="Support on Ko-fi" src="https://img.shields.io/badge/Ko--fi-support%20Nova-FF5E5B?logo=ko-fi&logoColor=white"></a>
 </p>
 
 ---
 
-Nova is a roleplay chat app that connects to your own AI providers (OpenRouter, Google Gemini, a local server, or Nova Bridge) and keeps every character, chat and setting on the device. It runs three ways from one codebase: **the browser**, an **Android app** (Capacitor) and a **desktop shell** (Electron for Windows and Linux).
+Nova is a browser-first roleplay chat app that connects to your own AI providers (OpenRouter, Google Gemini, a local server, or Nova Bridge) and keeps every character, chat and setting on the device. It runs three ways from one codebase: **the browser**, an **Android app** (Capacitor) and a **desktop shell** (Electron for Windows and Linux).
 
 ## ✨ Features
 
 | | |
 |---|---|
 | 🎭 **Roleplay chat** | One-on-one, groups (Nova Scope) and whole worlds (Universes) with a World sheet |
+| 📱 **Phone-first** | Smooth on a Galaxy A14; works just as well on desktop with a full side-panel layout |
 | 🔌 **Bring your own provider** | OpenRouter, Google AI Studio, Gemini Web (via Nova Bridge), local/self-hosted, or any OpenAI-compatible endpoint |
 | 🌉 **Nova Bridge** | A local gateway that lets Nova use a Gemini account's models with no API key — runs as its own desktop app or alongside the desktop shell |
 | 🃏 **SillyTavern compatible** | Import and export character cards (PNG & JSON), presets, lorebooks, and chat files |

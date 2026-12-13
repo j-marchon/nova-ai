@@ -7,17 +7,17 @@ import { shortVersion } from "../lib/updates.js";
 import { useEffect, useRef, useState } from "react";
 import {
   Brain, Check, Cpu, Activity, Download, HardDrive, Info, Lock, MessageCircle, MessagesSquare, Monitor, Moon,
-  Palette, Pause, RectangleHorizontal, Sparkles, Sun, Waves, Zap,
+  Palette, Pause, RectangleHorizontal, Sun, Waves, Zap,
 } from "lucide-react";
-import { AccountPanel, fmtNum } from "../components/AccountPanel.jsx";
 import { BackupPanel } from "../components/BackupPanel.jsx";
 import { ChangelogList, UpdatePanel } from "../components/UpdatePanel.jsx";
 import { AboutPanel } from "../components/AboutPanel.jsx";
 import { SyncPanel } from "../components/SyncPanel.jsx";
-import { BridgeUsage } from "../components/BridgeUsage.jsx";
+import { UsageTab } from "../components/UsageTab.jsx";
 import { StyleChips } from "../components/StylePicker.jsx";
 import { ModelList, useEndpointLabel } from "../components/models.jsx";
 import { ModelRoles } from "../components/ModelRoles.jsx";
+import { FallbackCard } from "../components/FallbackEditor.jsx";
 import { NovaBridgeCard, ProvidersPanel } from "../components/ProvidersPanel.jsx";
 import { VoiceSection } from "../components/VoiceSection.jsx";
 import { Button, Field, ScrollTabs, Segmented, Slider, TextArea, ToggleRow, TopBar, inputCls, selStyle, useNeedsSetup } from "../components/ui.jsx";
@@ -225,7 +225,7 @@ function IconPicker({ ap, onChange }) {
 }
 
 /* ---------- appearance ---------- */
-export function AppearancePanel({ ap, onChange }) {
+export function AppearancePanel({ ap, onChange, settings, onSettings }) {
   const pref = ap.scheme || "dark";
 
   const setScheme = (next) => onChange({ scheme: next });
@@ -247,6 +247,12 @@ export function AppearancePanel({ ap, onChange }) {
           onClick={() => onChange({ skinInChat: ap.skinInChat !== true })}
           title="Skin background in chats"
           sub="Off: a plain black or white page behind the chat. Bubbles, bar and buttons keep the skin"
+        />
+        <ToggleRow
+          on={ap.replyActivity !== false}
+          onClick={() => onChange({ replyActivity: ap.replyActivity === false })}
+          title="Show what the AI is doing"
+          sub="Off: only the thinking animation"
         />
         {!isIOS() && <IconPicker ap={ap} onChange={onChange} />}
       </Block>
@@ -306,6 +312,12 @@ export function AppearancePanel({ ap, onChange }) {
           ]}
         />
       </Block>
+
+      {onSettings && (
+        <Block label="Phone" i={2}>
+          <ToggleRow title="Phone in chats" on={settings?.phoneOn !== false} onClick={() => onSettings({ phoneOn: settings?.phoneOn === false })} />
+        </Block>
+      )}
       </div>
 
     </div>
@@ -319,7 +331,7 @@ export function AppearancePanel({ ap, onChange }) {
 /* Nova Bridge: the Bridge itself, its sync and backups. Model: the
    providers and their keys, then the model to use. */
 const TABS = [
-  { id: "about", label: "About", icon: Info },
+  { id: "about", label: "Info", icon: Info },
   { id: "bridge", label: "Nova Bridge", icon: Zap },
   { id: "model", label: "Model", icon: Cpu },
   { id: "replies", label: "Replies", icon: MessageCircle },
@@ -330,7 +342,7 @@ const TABS = [
   { id: "update", label: "Update", icon: Download },
 ];
 
-export function SettingsPage({ data, update }) {
+export function SettingsPage({ data, update, goPage }) {
   const s = data.settings;
   const needsSetup = useNeedsSetup(s);
   const ap = data.appearance;
@@ -375,18 +387,23 @@ export function SettingsPage({ data, update }) {
         )}
 
         {tab === "model" && (
-          /* two columns, each stacked, so the roles sit under the providers
-             instead of below the tall model list */
-          <div className="nv-settings-stage space-y-3 xl:space-y-0">
-            <div className="space-y-3 min-w-0">
+          /* One grid, so no column is left short beside the tall model list:
+             providers and fallback top left, the models used right under
+             them, the list spanning both rows on the right. On a phone they
+             stack, models used last. */
+          <div className="nv-settings-stage space-y-3 xl:space-y-0 xl:grid-rows-[auto_1fr]">
+            <div className="space-y-3 min-w-0 xl:col-start-1 xl:row-start-1">
               <ProvidersPanel settings={s} onChange={setS} bridgeCard={false} />
-              {(s.providers || []).length > 0 && <ModelRoles settings={s} onChange={setS} />}
+              {(s.providers || []).length > 0 && <FallbackCard settings={s} setS={setS} />}
             </div>
             {(s.providers || []).length > 0 && (
-              <div className="space-y-3 p-4 sm:p-5 nv-block min-w-0">
-                {!hasKey(s) && <p className="text-sm text-zinc-100">Add your {endpoint.provider} key first.</p>}
-                <ModelList settings={s} onChange={setS} />
-              </div>
+              <>
+                <div className="space-y-3 p-4 sm:p-5 nv-block min-w-0 xl:col-start-2 xl:row-start-1 xl:row-span-2">
+                  {!hasKey(s) && <p className="text-sm text-zinc-100">Add your {endpoint.provider} key first.</p>}
+                  <ModelList settings={s} onChange={setS} />
+                </div>
+                <div className="min-w-0 xl:col-start-1 xl:row-start-2"><ModelRoles settings={s} onChange={setS} /></div>
+              </>
             )}
           </div>
         )}
@@ -428,6 +445,7 @@ export function SettingsPage({ data, update }) {
             <Block label="Read aloud" i={3}>
               <VoiceSection voiceSettings={s.voice} providers={s.providers || []} onChange={(voice) => setS({ voice })} />
             </Block>
+
           </div>
         )}
 
@@ -515,31 +533,11 @@ export function SettingsPage({ data, update }) {
           </div>
         )}
 
-        {tab === "look" && <AppearancePanel ap={ap} onChange={(patch) => update(d => ({ ...d, appearance: { ...d.appearance, ...patch } }))} />}
+        {tab === "look" && <AppearancePanel ap={ap} settings={s} onSettings={setS} onChange={(patch) => update(d => ({ ...d, appearance: { ...d.appearance, ...patch } }))} />}
 
-        {tab === "usage" && endpoint.src === "nova-bridge" && <BridgeUsage settings={s} />}
+        {tab === "usage" && <UsageTab data={data} />}
 
-        {tab === "usage" && (endpoint.src !== "openrouter" ? (
-          <div className="p-4 sm:p-5 nv-block space-y-2">
-            {endpoint.isGoogle && (
-              <p className="text-[11px] text-zinc-500 leading-relaxed">
-                <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noreferrer" className="underline underline-offset-2" style={{ color: "var(--acc)" }}>Rate limits</a>
-                {" · "}
-                <a href="https://aistudio.google.com/usage" target="_blank" rel="noreferrer" className="underline underline-offset-2" style={{ color: "var(--acc)" }}>Usage</a>
-              </p>
-            )}
-            {!endpoint.isGoogle && endpoint.src !== "nova-bridge" && (
-              <p className="text-[11px] text-zinc-500 leading-relaxed">{endpoint.provider} does not report spend to apps.</p>
-            )}
-            <p className="text-[11px] text-zinc-600">
-              {fmtNum(data.ledger?.tokensIn)} tokens in · {fmtNum(data.ledger?.tokensOut)} out
-            </p>
-          </div>
-        ) : (
-          <AccountPanel settings={s} ledger={data.ledger} />
-        ))}
-
-        {tab === "about" && <AboutPanel />}
+        {tab === "about" && <AboutPanel settings={s} onSettings={setS} onGo={(g) => (g.tab ? setTab(g.tab) : goPage?.(g.page))} />}
 
         {tab === "backup" && <BackupPanel data={data} update={update} />}
 

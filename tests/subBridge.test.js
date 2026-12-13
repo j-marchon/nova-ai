@@ -17,6 +17,7 @@ import {
   toCodexResponsesPayload,
   toClaudeCodePrompt,
   toGeminiWebPrompt,
+  cleanGeminiWebReply,
   toGoogleCodeAssistPayload,
 } from "../src/lib/subBridge.js";
 
@@ -31,7 +32,7 @@ const chat = [
 
 describe("Subscription Gateway (subBridge)", () => {
   it("offers Claude where GitHub Copilot was, and the Gemini app, but not the discontinued Gemini CLI sign-in", () => {
-    expect(SUBSCRIPTION_PROVIDERS.map((p) => p.id)).toEqual(["antigravity", "claude", "openai", "gemini-web"]);
+    expect(SUBSCRIPTION_PROVIDERS.map((p) => p.id)).toEqual(["antigravity", "claude", "openai", "gemini-web", "hoplite", "zed", "opencode", "kilo"]);
     /* Claude connects in the Bridge window only, behind its warning */
     expect(SUBSCRIPTION_PROVIDERS.find((p) => p.id === "claude").auth).toBe("bridge");
   });
@@ -183,12 +184,21 @@ describe("Subscription Gateway (subBridge)", () => {
     const snap = (text, thoughts) => frame([null, ["c_9", "r_9"], null, null, [["rc_9", [text], ...Array(35).fill(null), ...(thoughts ? [[[thoughts]]] : [])]]]);
     const wire = (...frames) => `)]}'\n\n${frames.map((f) => `${f.length}\n${f}\n`).join("")}`;
 
-    it("frames the system prompt and the turns as text, since the web app has no system field", () => {
-      const p = toGeminiWebPrompt(chat);
-      expect(p).toContain("<instructions>\nYou are Mira, a sharp-tongued ship's engineer.\n\nNever write the user's actions.\n</instructions>");
-      expect(p).toContain("<assistant>\n*The hatch hisses open.*\n</assistant>");
-      expect(p).toContain("<user>\nHello\n\nAnyone here?\n</user>");
-      expect(p.trim().endsWith("Now write the next <assistant> message.")).toBe(true);
+    it("sends the instructions, then the chat as a script with real names, then whose turn it is", () => {
+      const p = toGeminiWebPrompt(chat, { user: "Ana", char: "Mira" });
+      expect(p).toBe([
+        "You are Mira, a sharp-tongued ship's engineer.\n\nNever write the user's actions.",
+        "Mira: *The hatch hisses open.*",
+        "Ana: Hello\n\nAnyone here?",
+        "[Write Mira's next reply in this story, following everything above. Reply with the story text only, keeping any tags the instructions above ask for.]",
+      ].join("\n\n"));
+      expect(toGeminiWebPrompt(chat, { user: "Ana", char: "Mira", next: "Ana" })).toMatch(/\[Write Ana's next reply/);
+    });
+
+    it("takes the app's wrapping off a reply, never the story", () => {
+      expect(cleanGeminiWebReply("Here's the next reply:\n\nMira: *She grins.*", { char: "Mira" })).toBe("*She grins.*");
+      expect(cleanGeminiWebReply("```\nRain.\n```")).toBe("Rain.");
+      expect(cleanGeminiWebReply("Mira: Hi.\n\nMira: Again.", { char: "Mira" })).toBe("Mira: Hi.\n\nMira: Again.");
     });
 
     it("notes pictures as placeholders", () => {
@@ -263,4 +273,10 @@ describe("Subscription Gateway (subBridge)", () => {
       expect(nextPacificMidnight(Date.parse("2026-11-18T08:00:00Z"))).toBe(Date.parse("2026-11-19T08:00:00Z"));
     });
   });
+});
+
+it("routes a Zed model to Zed", () => {
+  expect(resolveSubscriptionModel("zed/gpt-6-luna")).toEqual({ provider: "zed", upstreamModel: "gpt-6-luna" });
+  /* OpenCode and Kilo: the CLI's own provider/model id, slashes and all */
+  expect(resolveSubscriptionModel("kilo/openrouter/vendor/model-a")).toEqual({ provider: "kilo", upstreamModel: "openrouter/vendor/model-a" });
 });

@@ -42,14 +42,15 @@ export class BrowserSignInError extends Error {}
 /* ---------- 1. Firefox ---------- */
 
 export function firefoxRoots({ env = process.env, home = os.homedir(), platform = process.platform } = {}) {
-  if (platform === "win32") return [path.join(env.APPDATA || path.join(home, "AppData", "Roaming"), "Mozilla", "Firefox", "Profiles")];
-  if (platform === "darwin") return [path.join(home, "Library", "Application Support", "Firefox", "Profiles")];
+  const p = platform === "win32" ? path.win32 : path.posix;
+  if (platform === "win32") return [p.join(env.APPDATA || p.join(home, "AppData", "Roaming"), "Mozilla", "Firefox", "Profiles")];
+  if (platform === "darwin") return [p.join(home, "Library", "Application Support", "Firefox", "Profiles")];
   return [
-    path.join(home, ".mozilla", "firefox"),
+    p.join(home, ".mozilla", "firefox"),
     /* new installs since Firefox moved to the XDG folders */
-    path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "mozilla", "firefox"),
-    path.join(home, "snap", "firefox", "common", ".mozilla", "firefox"),
-    path.join(home, ".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"),
+    p.join(env.XDG_CONFIG_HOME || p.join(home, ".config"), "mozilla", "firefox"),
+    p.join(home, "snap", "firefox", "common", ".mozilla", "firefox"),
+    p.join(home, ".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"),
   ];
 }
 
@@ -119,6 +120,7 @@ export async function firefoxCookies({ roots = firefoxRoots() } = {}) {
 
 export function chromiumCandidates({ env = process.env, platform = process.platform } = {}) {
   if (env.NOVA_BRIDGE_BROWSER) return [{ name: "your browser", path: env.NOVA_BRIDGE_BROWSER }];
+  const p = platform === "win32" ? path.win32 : path.posix;
   if (platform === "win32") {
     const bases = [env.LOCALAPPDATA, env.PROGRAMFILES, env["PROGRAMFILES(X86)"]].filter(Boolean);
     const rel = [
@@ -127,7 +129,7 @@ export function chromiumCandidates({ env = process.env, platform = process.platf
       ["Brave", "BraveSoftware\\Brave-Browser\\Application\\brave.exe"],
       ["Chromium", "Chromium\\Application\\chrome.exe"],
     ];
-    return rel.flatMap(([name, r]) => bases.map((b) => ({ name, path: path.join(b, r) })));
+    return rel.flatMap(([name, r]) => bases.map((b) => ({ name, path: p.join(b, r) })));
   }
   if (platform === "darwin") {
     return [
@@ -138,8 +140,8 @@ export function chromiumCandidates({ env = process.env, platform = process.platf
     ].map(([name, p]) => ({ name, path: p }));
   }
   const names = [["Chrome", "google-chrome"], ["Chrome", "google-chrome-stable"], ["Chromium", "chromium"], ["Chromium", "chromium-browser"], ["Edge", "microsoft-edge"], ["Brave", "brave-browser"]];
-  const dirs = String(env.PATH || "").split(path.delimiter).filter(Boolean);
-  return names.flatMap(([name, bin]) => dirs.map((d) => ({ name, path: path.join(d, bin) })));
+  const dirs = String(env.PATH || "").split(p.delimiter).filter(Boolean);
+  return names.flatMap(([name, bin]) => dirs.map((d) => ({ name, path: p.join(d, bin) })));
 }
 
 export function findChromium(opts) {

@@ -1,4 +1,5 @@
-import { activeModel } from "./api.js";
+import { activeModel, endpointFor } from "./api.js";
+import { buildStMessages } from "./stPrompt.js";
 import { DEFAULT_HISTORY_TOKENS } from "./data.js";
 import { genParams, thinkingOn } from "./styles.js";
 import { thinkDirective } from "./thinking.js";
@@ -6,7 +7,7 @@ import { trimHistory } from "./window.js";
 import { activeSummary, memoryCovered } from "./memory.js";
 import { DEFAULT_LORE_BUDGET, DEFAULT_SCAN_DEPTH, selectLore } from "./lore.js";
 import { runMacros } from "./macros.js";
-import { PLAY_RULES, playOf } from "./play.js";
+import { PLAY_RULES, compactGames, playOf } from "./play.js";
 import { SCENE_VOICE } from "./storyVoice.js";
 import { applyPromptRegex, chatRegex, depthPromptOf } from "./tavern.js";
 import { searchRelevantContext } from "./rag.js";
@@ -219,6 +220,15 @@ export function buildApiMessages({
       ? `\n\n[${heading}]\n${fill(cardText(c.systemPrompt), c.name)}`
       : "";
 
+  /* one card in full, for a cast of several (an ensemble, or your own
+     characters joined to a universe through Nova Scope) */
+  const cardBlock = (c) =>
+    `\n\n[Character: ${c.name}]\n${fill(c.description, c.name) || c.name}` +
+    (c.personality ? `\n\n[${c.name}'s personality]\n${fill(c.personality, c.name)}` : "") +
+    (c.scenario ? `\n\n[${c.name}'s scenario]\n${fill(c.scenario, c.name)}` : "") +
+    examples(c, `${c.name}'s example dialogue`) +
+    instructions(c, `${c.name}: instructions from the card's author`);
+
   let sys;
   if (universe) {
     sys = `You are running ${frame} set in the world of "${universe.name}" with ${userName}. You play the world, the narration and every listed character. Always stay inside the fiction and never break the fourth wall.`;
@@ -230,6 +240,8 @@ export function buildApiMessages({
       sys += `\n\n[Characters]\n` + universe.characters.map((c) =>
         `- ${fill(c.name, c.name)}${c.description ? `: ${fill(c.description, c.name)}` : ""}${c.personality ? ` (personality: ${fill(c.personality, c.name)})` : ""}${Object.entries(c).filter(([key, value]) => !["id", "name", "avatar", "description", "personality"].includes(key) && typeof value === "string" && value).map(([key, value]) => `\n  [${key}] ${fill(value, c.name)}`).join("")}`
       ).join("\n");
+    /* your own characters in its Nova Scope cast, sent whole (scope.js ensembleOf) */
+    for (const c of Array.isArray(ensemble) ? ensemble.filter(Boolean) : []) sys += cardBlock(c);
     /* What makes a universe a world rather than a group chat. Static, so the
        cached block holds; what is going on right now rides in the tail (the
        world tracker and [Elsewhere lately], memory.js). */
@@ -239,7 +251,7 @@ export function buildApiMessages({
       `- Characters who are elsewhere stay elsewhere. What they do reaches this scene only in plausible ways: arriving, calling, a message, rumours, consequences.\n` +
       `- When the private tracker or [Elsewhere lately] mentions something happening elsewhere, let it surface when it would naturally reach this place, never all at once and never as a summary.\n` +
       `- Stay consistent with the world's rules and places. Never write ${userName}'s words, actions or thoughts.`;
-    sys += `\n\nSeveral characters may appear in the same reply when it makes sense. When more than one speaks, begin each of their spoken blocks with **Name:** on its own line. That is the only place double asterisks are allowed.`;
+    sys += `\n\nSeveral characters may appear in the same reply when it makes sense. Begin each character's part with **Name:** on its own line, even when only one speaks; narration that belongs to nobody in particular needs no label. That is the only place double asterisks are allowed.`;
     /* the scene rules Nova Scope uses (storyVoice.js), here with or without Scope */
     sys += `\n\n[How a scene with several people reads]\n${SCENE_VOICE(userName).join("\n")}`;
     /* played like a story game (play.js): the rules here, the state in the tail */
@@ -250,13 +262,7 @@ export function buildApiMessages({
        reply is said at the end of the prompt (scope.js scopeNote). */
     const cast = [character, ...linked];
     sys = `You are ${listNames(cast.map((c) => c.name))}, and you voice everyone else in ${frame} with ${userName}. Always stay in character and never break the fourth wall.`;
-    for (const c of cast) {
-      sys += `\n\n[Character: ${c.name}]\n${fill(c.description, c.name) || c.name}`;
-      if (c.personality) sys += `\n\n[${c.name}'s personality]\n${fill(c.personality, c.name)}`;
-      if (c.scenario) sys += `\n\n[${c.name}'s scenario]\n${fill(c.scenario, c.name)}`;
-      sys += examples(c, `${c.name}'s example dialogue`);
-      sys += instructions(c, `${c.name}: instructions from the card's author`);
-    }
+    for (const c of cast) sys += cardBlock(c);
     sys += `\n\nWhen more than one of them speaks or acts, begin each one's part with **Name:** on its own line. That is the only place double asterisks are allowed.`;
   } else {
     sys = `You are ${character.name} in ${frame} with ${userName}. Always stay in character and never break the fourth wall.`;
@@ -294,6 +300,86 @@ export function buildApiMessages({
   /* {{summary}}, as SillyTavern's Summarize fills it */
   fields.summary = summary;
   if (summary) sys += `\n\n[Story so far]\nWhat happened earlier in this story, before the conversation below:\n${summary}`;
+
+  /* An imported SillyTavern preset kept whole is built its own way
+     (stPrompt.js), with nothing of Nova's wording around it. */
+  if (style.st) {
+    const covered = memoryOn ? memoryCovered(history, memory) : Infinity;
+    /* a game's code is read back only for the newest game (play.js compactGames) */
+    const inWindow = trimHistory(compactGames(history), settings.historyTokens || DEFAULT_HISTORY_TOKENS, covered);
+    const kept = applyPromptRegex(inWindow.filter((m) => !m.hidden), chatRegex(style, universe ? null : character, "prompt"), { user: userName, char: charName });
+    const cast = universe ? [] : [character, ...linked];
+    const fmt = (f, value, c) => (f && value ? fill(f.replace(/\{\{(scenario|personality)\}\}|\{0\}/gi, () => value), c?.name) : value);
+    const named = (c, t) => (cast.length > 1 && t ? `[${c.name}]\n${t}` : t);
+    const opt = style.st.options || {};
+    const wi = lore.constant.concat(lore.triggered).map((e) => fill(e.content.trim())).filter(Boolean).join("\n");
+    const sections = {
+      worldInfoBefore: wi ? fmt(opt.wi_format && opt.wi_format !== "{0}" ? opt.wi_format : "", wi) || wi : "",
+      worldInfoAfter: "",
+      personaDescription: persona?.description ? fill(String(persona.description)).trim() : "",
+      charDescription: universe ? baseSys : cast.map((c) => named(c, fill(c.description, c.name))).filter(Boolean).join("\n\n"),
+      charPersonality: cast.map((c) => named(c, fmt(opt.personality_format, fill(c.personality, c.name), c))).filter(Boolean).join("\n\n"),
+      scenario: cast.map((c) => named(c, fmt(opt.scenario_format, fill(c.scenario, c.name), c))).filter(Boolean).join("\n\n"),
+      dialogueExamples: cast.map((c) => fill(c.exampleDialogs, c.name)).filter(Boolean).join("\n<START>\n"),
+    };
+    /* Nova's own context, as SillyTavern's extensions add theirs: the
+       author's note and the card's note at their depth, notes on the scene
+       just above the newest message, Nova Scope right under it */
+    const inject = [];
+    if (authorsNote?.text?.trim()) inject.push({ depth: 4, role: "system", content: fill(authorsNote.text) });
+    for (const c of useCard ? cast : []) {
+      const note = depthPromptOf(c?.depthPrompt);
+      if (note) inject.push({ depth: note.depth, role: note.role, content: fill(note.prompt.trim(), c.name) });
+    }
+    const context = [];
+    const cut = history.length - inWindow.length;
+    let recalled = recalledContext;
+    if (!recalled && settings?.ragOn && cut > 0) {
+      const query = history.findLast((m) => !m.hidden)?.content || "";
+      const hits = query.trim() ? searchRelevantContext(query, history.slice(0, cut).filter((m) => !m.hidden), { topK: 3, threshold: 0.25 }) : [];
+      if (hits.length) recalled = hits;
+    }
+    if (recalled) {
+      const t = Array.isArray(recalled)
+        ? recalled.map((m) => (typeof m === "string" ? m : m ? `${m.speaker || (m.role === "assistant" ? charName : m.role === "user" ? userName : "Narrator")}: ${m.content}` : "")).filter(Boolean).join("\n")
+        : String(recalled).trim();
+      if (t) context.push(t.startsWith("[Recalled") ? t : `[Recalled Context:\n${t}]`);
+    }
+    if (universe && Array.isArray(world)) {
+      const lines = world.slice(-3).map((e) => String(typeof e === "string" ? e : e?.text || "").trim()).filter(Boolean);
+      if (lines.length) context.push(`[Elsewhere lately (off-screen; known here only once it plausibly reaches this place):\n${lines.map((t) => `- ${t}`).join("\n")}]`);
+    }
+    if (typeof phone === "string" && phone.trim()) context.push(phone.trim());
+    if (typeof play === "string" && play.trim()) context.push(play.trim());
+    if ((settings.sceneEvery > 0 || universe) && scene?.text?.trim()) {
+      context.push(`(Private scene tracker, for continuity only. Stay consistent with it, but never write, repeat, update or summarise it in the reply.)\n${scene.text.trim()}\n(End of private tracker.)`);
+    }
+    if (context.length) inject.push({ depth: 1, role: "system", content: context.join("\n\n") });
+    if (scope && mode !== "impersonate") inject.push({ depth: 0, order: 50, role: "system", content: scope });
+    const out = buildStMessages({
+      st: style.st,
+      fill,
+      sections,
+      history: kept.map((m) => ({
+        role: m.role,
+        content: m.content,
+        name: m.role === "assistant" ? m.speaker || charName : m.role === "user" ? userName : undefined,
+        ...(m.images?.length ? { images: m.images } : {}),
+      })),
+      inject,
+      summary: summary ? `[Story so far]\nWhat happened earlier in this story, before the conversation below:\n${summary}` : "",
+      card: useCard && cast.length === 1 ? { system: cardText(character?.systemPrompt), post: cardText(character?.postHistoryInstructions) } : {},
+      mode,
+      extra: mode && mode !== "normal" ? "" : extra,
+      direction,
+      group: !!universe || isEnsemble,
+      names: { user: userName, char: charName },
+      prefill: endpointFor(settings).protocol === "anthropic",
+    });
+    const directive = thinkDirective(activeModel(settings), thinkingOn(settings));
+    if (directive) out.unshift({ role: "system", content: directive });
+    return out;
+  }
 
   /* [Style] sits last of the content blocks, so it is the most recent thing
      read before the conversation, and the shape line below closes the prompt.
@@ -368,7 +454,7 @@ export function buildApiMessages({
      prefix and reprocessed the whole prompt on the busiest turns. */
   const covered = memoryOn ? memoryCovered(history, memory) : Infinity;
   /* a message hidden from the AI stays in the chat and is never sent */
-  const inWindow = trimHistory(history, settings.historyTokens || DEFAULT_HISTORY_TOKENS, covered);
+  const inWindow = trimHistory(compactGames(history), settings.historyTokens || DEFAULT_HISTORY_TOKENS, covered);
   const kept = inWindow.filter((m) => !m.hidden);
   /* In a multi-character chat the model has to know who said what, and an
      assistant turn carries no name of its own, so one spoken by anyone but

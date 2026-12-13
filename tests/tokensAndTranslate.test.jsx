@@ -371,7 +371,7 @@ describe("UI Integration: Token Pill and Breakdown Sheet in ChatPage", () => {
     expect(host.textContent).toContain("Instructions");
     expect(host.textContent).toContain("Card");
     expect(host.textContent).toContain("Conversation");
-    expect(host.textContent).toContain("of its 8.0k allowance");
+    expect(host.textContent).toContain("of 8.0k");
     expect(host.querySelector("div[aria-label='Token usage by part']")).not.toBeNull();
   });
 

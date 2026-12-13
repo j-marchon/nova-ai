@@ -167,9 +167,14 @@ describe("conversation window", () => {
 });
 
 describe("user prompts", () => {
-  it("ships no prompt library and preserves the user's exact instructions", async () => {
-    const { customStyleList, genParams } = await import("../src/lib/styles.js");
-    expect(customStyleList(emptyData.settings)).toEqual([]);
+  it("ships only the Default preset, and preserves the user's exact instructions", async () => {
+    const { customStyleList, genParams, presetFeatures } = await import("../src/lib/styles.js");
+    /* Default leads, in order, and an edited copy of it replaces the original */
+    expect(customStyleList(emptyData.settings).map((x) => x.id)).toEqual(["nova-default"]);
+    expect(customStyleList({ customStyles: [{ id: "a" }, { id: "nova-default", name: "Mine" }] }).map((x) => x.name || x.id)).toEqual(["Mine", "a"]);
+    const feats = presetFeatures(customStyleList(emptyData.settings)[0]).map((f) => f.id);
+    expect(feats).toEqual(expect.arrayContaining(["regex", "hover", "post"]));
+    expect(feats).not.toContain("tracker");
     expect(genParams(settings()).prompt).toBe("");
     expect(genParams(settings({ stylePreset: "custom", customStyles: [{ id: "mine", text: "Write my way." }], customStyleId: "mine" })).prompt).toBe("Write my way.");
   });

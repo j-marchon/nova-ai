@@ -5,6 +5,11 @@
   X-Frame-Options: DENY
 /index.html
   Cache-Control: no-cache
+/game.html
+  ! Content-Security-Policy
+  ! X-Frame-Options
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+  Cache-Control: no-cache
 /sw.js
   Cache-Control: no-cache
 /assets/*

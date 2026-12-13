@@ -15,7 +15,7 @@ delete process.env.NOVA_GOOGLE_CLIENT_ID;
 delete process.env.NOVA_GOOGLE_CLIENT_SECRET;
 process.env.NOVA_BRIDGE_KEY = "test-bridge-key";
 /* Claude is a stand-in Claude Code program that answers from a scenario */
-const FAKE_CLAUDE = path.join(path.dirname(new URL(import.meta.url).pathname), "fixtures", "fake-claude.mjs");
+const FAKE_CLAUDE = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "fixtures", "fake-claude.mjs");
 process.env.NOVA_BRIDGE_CLAUDE_BIN = FAKE_CLAUDE;
 process.env.FAKE_CLAUDE_LOG = path.join(TMP, "claude.log");
 process.env.FAKE_CLAUDE_SCENARIO = path.join(TMP, "claude.json");
@@ -156,7 +156,9 @@ it("rejects a manually changed paired endpoint before sending a credential", asy
 
 /* ---------- the server, with Claude through a stand-in Claude Code ---------- */
 
-describe("Nova Bridge server", () => {
+/* the stand-in is a shebang script; Windows cannot spawn one (EFTYPE), so this
+   group runs where the Bridge's real target does: Linux, in CI */
+describe.skipIf(process.platform === "win32")("Nova Bridge server", () => {
   let base;
   const realFetch = globalThis.fetch;
   const KEY = { Authorization: "Bearer test-bridge-key" };

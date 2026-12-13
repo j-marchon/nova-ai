@@ -1,4 +1,4 @@
-import { emptyData, migrateLegacy, normalizeData } from "./data.js";
+import { migrateLegacy, normalizeData } from "./data.js";
 import { CHATS, CORE_KEY, DB_NAME, FORMAT, IMAGES, LEGACY_KEY, STATE, STORAGE_KEY, joinState, referencedIds } from "./storage.js";
 
 const result = request => new Promise((resolve, reject) => {
@@ -71,5 +71,5 @@ export async function readLegacyState() {
   if (current) return { found: true, data: normalizeData(legacyRecord(JSON.parse(current))) };
   const old = localStorage.getItem(LEGACY_KEY);
   if (old) return { found: true, data: migrateLegacy(legacyRecord(JSON.parse(old))) };
-  return { found: false, data: structuredClone(emptyData) };
+  return { found: false, data: normalizeData({}) };
 }

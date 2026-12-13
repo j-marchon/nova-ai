@@ -1,8 +1,9 @@
 import { MOTION, gsap, motionMode, set, stop, tween } from "./motion/runtime.js";
 import { useSwipeAway } from "./motion/useSwipeAway.js";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { RotateCcw } from "lucide-react";
-import { dismissToast, leaveToasts, toasts } from "../lib/toast.js";
+import { dismissToast, leaveToasts, toastHome, toasts } from "../lib/toast.js";
 import { Button } from "./ui.jsx";
 import "./activity.css";
 
@@ -17,7 +18,9 @@ import "./activity.css";
    swipe sideways or up sends it away, a pull down springs back.
 
    `scene` is the page App shows. When it changes (another tab, or into or
-   out of a chat) the deck slides away, so it never covers another screen. */
+   out of a chat) the deck slides away, so it never covers another screen.
+   While a chat is open the deck sits in its notices, above the message box
+   (toast.js toastHome), rising from below and fading out there. */
 export const DEPTH = 3; /* cards drawn in the deck; the rest wait unseen */
 
 function useKeyboardUp() {
@@ -43,20 +46,23 @@ export function Toasts({ scene }) {
     seen.current = scene;
     leaveToasts();
   }, [scene]);
+  const dock = useSyncExternalStore(toastHome.subscribe, toastHome.get, toastHome.get);
   const newest = [...list].reverse();
   const drawn = kb ? 1 : DEPTH;
+  if (dock && !list.length) return null;
 
-  return (
-    <div className="nv-toasts" role="status" aria-live="polite">
+  const deck = (
+    <div className={`nv-toasts ${dock ? "nv-toasts-dock" : ""}`} role="status" aria-live="polite">
       <div className="nv-toast-deck">
         {newest.map((t, i) => (
-          <Layer key={t.id} depth={i} hidden={i >= drawn}>
-            <Toast t={t} top={i === 0} />
+          <Layer key={t.id} depth={i} hidden={i >= drawn} docked={!!dock}>
+            <Toast t={t} top={i === 0} docked={!!dock} />
           </Layer>
         ))}
       </div>
     </div>
   );
+  return dock ? createPortal(deck, dock) : deck;
 }
 
 /* One card's place in the deck. The top one sits in the flow and gives the
@@ -65,7 +71,7 @@ export function Toasts({ scene }) {
    (the top one went) moves it forward. */
 const place = (d) => ({ y: d * 7, scale: 1 - d * .05, opacity: d === 0 ? 1 : d === 1 ? .7 : .4 });
 
-function Layer({ depth, hidden, children }) {
+function Layer({ depth, hidden, docked, children }) {
   const el = useRef(null);
   const was = useRef(null);
   useLayoutEffect(() => {
@@ -74,7 +80,7 @@ function Layer({ depth, hidden, children }) {
     if (was.current == null) {
       was.current = depth;
       if (depth === 0 && motionMode() === "full") {
-        set(node, { y: -24, scale: .92, opacity: 0 });
+        set(node, { y: docked ? 16 : -24, scale: .92, opacity: 0 });
         tween(node, { ...to, duration: .55, ease: "expo.out" });
       } else if (depth === 0) {
         set(node, { opacity: 0 });
@@ -122,7 +128,7 @@ function Countdown({ arc, size }) {
   );
 }
 
-function Toast({ t, top }) {
+function Toast({ t, top, docked }) {
   const el = useRef(null);
   const fade = useRef(null);
   const arc = useRef(null);
@@ -134,7 +140,7 @@ function Toast({ t, top }) {
     if (gone.current) return;
     gone.current = true;
     clock.current?.kill(); clock.current = null;
-    tween(el.current, { y: -110, opacity: 0, duration: .34, ease: MOTION.leave, onComplete: () => dismissToast(t.id) });
+    tween(el.current, { y: docked ? 12 : -110, opacity: 0, duration: .34, ease: MOTION.leave, onComplete: () => dismissToast(t.id) });
   };
   const leaveRef = useRef(leave);
   leaveRef.current = leave;
@@ -182,6 +188,17 @@ function Toast({ t, top }) {
             style={{ color: "var(--acc)" }}
           >
             Undo
+          </Button>
+        )}
+        {t.action && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => { t.action.run(); gone.current = true; clock.current?.kill(); dismissToast(t.id); }}
+            className="shrink-0"
+            style={{ color: "var(--acc)" }}
+          >
+            {t.action.label}
           </Button>
         )}
         <span className="shrink-0 grid place-items-center w-6 h-6 mr-1 text-zinc-400"><Countdown arc={arc} size={18} /></span>

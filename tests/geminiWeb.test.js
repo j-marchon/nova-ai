@@ -23,7 +23,7 @@ const wire = (...frames) => `)]}'\n\n${frames.map((f) => `${f.length}\n${f}\n`).
 /* a snapshot that also names the model that answered (inner[42]) */
 const snapAs = (text, model) => frame([null, ["c_1", "r_1"], null, null, [["rc_1", [text]]], ...Array(37).fill(null), model]);
 const errorFrame = (code) => JSON.stringify([["wrb.fr", null, null, null, null, [3, null, [[code]]]]]);
-const PAGE = `<html>${"x".repeat(2500)} "SNlM0e":"page-token" "cfb2h":"boq_build" "FdrFJe":"-123456" </html>`;
+const PAGE = `<html>${"x".repeat(2500)} "SNlM0e":"page-token" "cfb2h":"boq_build" "FdrFJe":"-123456" "oPEP7c":"someone@gmail.com" </html>`;
 
 /* The app's model list (batchexecute otAQ7b), trimmed from a live Pro
    account's answer (Nov 2026): [24] is [policy, entries], an entry
@@ -138,6 +138,10 @@ describe("Gemini app client (gemini-web.mjs)", () => {
     expect(isGeminiRefusal("I'm a text-based AI, and that is outside of my capabilities.")).toBe(true);
     expect(isGeminiRefusal("\"I'm just a language model,\" she mocked.\n\nThe rain went on.")).toBe(false);
     expect(isGeminiRefusal("Rain on the glass.")).toBe(false);
+    expect(parseGeminiWebStream(wire(snap("Rain.\nhttp://googleusercontent.com/immersive_entry_chip/0"))).text).toBe("Rain.");
+    expect(isGeminiRefusal("I cannot generate this type of content.\n\nhttps://support.google.com/gemini/answer/1")).toBe(true);
+    expect(isGeminiRefusal("I can't create that kind of content.\n[Learn more](https://policies.google.com/terms)")).toBe(true);
+    expect(isGeminiRefusal("I won't help you with that, he said.\n\nShe laughed and turned away.")).toBe(false);
   });
 
   it("needs the __Secure-1PSID cookie", () => {
@@ -149,7 +153,7 @@ describe("Gemini app client (gemini-web.mjs)", () => {
       const g = fakeGoogle();
       const s = new GeminiWebSession({ cookies: COOKIES, request: g.request });
       await s.init();
-      expect(s).toMatchObject({ at: "page-token", bl: "boq_build", sid: "-123456", ready: true });
+      expect(s).toMatchObject({ at: "page-token", bl: "boq_build", sid: "-123456", ready: true, email: "someone@gmail.com" });
       expect(g.log[0].url).toBe("https://gemini.google.com/app");
       expect(g.log[0].headers.Cookie).toBe(cookieHeader(COOKIES));
     });
@@ -331,7 +335,7 @@ describe("Gemini app in Nova Bridge", () => {
     expect(h.providers["gemini-web"]).toMatchObject({ connected: true, source: "manual", problem: null });
     expect(JSON.stringify(h)).not.toMatch(/secret-psid|page-token/);
     expect(fs.readFileSync(process.env.NOVA_BRIDGE_AUTH_FILE, "utf8")).toContain("secret-psid-value");
-    expect(fs.statSync(process.env.NOVA_BRIDGE_AUTH_FILE).mode & 0o077).toBe(0);
+    if (process.platform !== "win32") expect(fs.statSync(process.env.NOVA_BRIDGE_AUTH_FILE).mode & 0o077).toBe(0);
   });
 
   it("lists exactly the models the app's picker offers this plan, and nothing else", async () => {
@@ -353,8 +357,9 @@ describe("Gemini app in Nova Bridge", () => {
     expect(text.trim().endsWith("data: [DONE]")).toBe(true);
     const post = g.log.find((o) => o.method === "POST" && o.url.includes("StreamGenerate"));
     const prompt = JSON.parse(JSON.parse(new URLSearchParams(post.body).get("f.req"))[1])[0][0];
-    expect(prompt).toContain("<instructions>\nYou are Mira.\n</instructions>");
-    expect(prompt).toContain("<user>\nWho are you?\n</user>");
+    /* the instructions as they are, then the chat as a script */
+    expect(prompt.startsWith("You are Mira.\n\nUser: Who are you?")).toBe(true);
+    expect(prompt).not.toMatch(/backend|<assistant>/);
     expect(post.headers["x-goog-ext-525001261-jspb"]).toBe(appModelHeader(3, 2));
   });
 
@@ -363,6 +368,37 @@ describe("Gemini app in Nova Bridge", () => {
     expect((await chat({ model: "gemini-web/default", messages })).status).toBe(200);
     await new Promise((r) => setTimeout(r, 20));
     expect(g.deleted).toEqual(["c_1"]);
+  });
+
+  it("keeps a Nova chat in one Gemini conversation, sending only what is new", async () => {
+    const inner = (o) => JSON.parse(JSON.parse(new URLSearchParams(o.body).get("f.req"))[1]);
+    const posts = () => g.log.filter((o) => o.method === "POST" && o.url.includes("StreamGenerate"));
+    g.deleted.length = 0;
+    g.log.length = 0;
+    await chat({ model: "gemini-web/default", messages, nova_chat: "chat1" });
+    expect(inner(posts()[0])[2]).toBeNull();
+    const next = [...messages, { role: "assistant", content: "Hello there" }, { role: "user", content: "Where are we?" }];
+    await chat({ model: "gemini-web/default", messages: next, nova_chat: "chat1" });
+    const resumed = inner(posts()[1]);
+    expect(resumed[2]).toEqual(["c_1", "r_1", "rc_1"]);
+    expect(resumed[0][0]).toMatch(/Where are we\?/);
+    expect(resumed[0][0]).not.toMatch(/You are Mira|Who are you/);
+    /* the conversation is the chat's: not deleted after each reply */
+    await new Promise((r) => setTimeout(r, 20));
+    expect(g.deleted).toEqual([]);
+
+    /* Google answered in a new conversation instead: never a reply without the history */
+    const real = g.stream;
+    g.stream = (o) => (inner(o)[2] ? { status: 200, headers: {}, body: wire(frame([null, ["c_2", "r_2"], null, null, [["rc_2", ["Lost"]]]])) } : real(o));
+    const more = [...next, { role: "assistant", content: "Hello there" }, { role: "user", content: "And now?" }];
+    const d = await (await chat({ model: "gemini-web/default", messages: more, nova_chat: "chat1" })).json();
+    g.stream = real;
+    expect(d.choices[0].message.content).toBe("Hello there");
+    const fresh = inner(posts().at(-1));
+    expect(fresh[2]).toBeNull();
+    expect(fresh[0][0]).toMatch(/You are Mira[\s\S]*And now\?/);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(g.deleted).toEqual(expect.arrayContaining(["c_2"]));
   });
 
   it("sends no model header for the account default, and answers without streaming", async () => {

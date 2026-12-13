@@ -59,20 +59,30 @@ function harness(initial, renderPage) {
 }
 
 describe("tab orders", () => {
-  it("Settings tabs run About, Nova Bridge, model, replies, memory, look, usage, backup, update", async () => {
+  it("Settings tabs run Info, Nova Bridge, model, replies, memory, look, usage, backup, update", async () => {
     await mount(<SettingsPage data={emptyData} update={() => {}} />);
     const labels = [...host.querySelectorAll("[aria-label='Settings tabs'] button")].map(b => b.textContent.trim());
-    expect(labels).toEqual(["About", "Nova Bridge", "Model", "Replies", "Memory", "Look", "Usage", "Backup", "Update"]);
+    expect(labels).toEqual(["Info", "Nova Bridge", "Model", "Replies", "Memory", "Look", "Usage", "Backup", "Update"]);
   });
 
-  it("opens on Model while a provider is still needed, on About once one works", async () => {
+  it("opens on Model while a provider is still needed, on Info once one works", async () => {
     const pressed = () => host.querySelector("[aria-label='Settings tabs'] button[aria-pressed='true']").textContent.trim();
     await mount(<SettingsPage data={emptyData} update={() => {}} />);
     expect(pressed()).toBe("Model");
     act(() => root.unmount()); root = createRoot(host);
     await mount(<SettingsPage data={{ ...emptyData, settings: keyed() }} update={() => {}} />);
-    expect(pressed()).toBe("About");
+    expect(pressed()).toBe("Info");
     expect(host.querySelector("a[href='https://ko-fi.com/bjmar']")).not.toBeNull();
+  });
+
+  it("Look has a switch for the phone in every chat", async () => {
+    const { box, el } = harness({ ...emptyData, settings: keyed() }, (data, update) => <SettingsPage data={data} update={update} />);
+    await mount(el);
+    await click(btn("Look"));
+    const sw = [...document.querySelectorAll('[role="switch"]')].find((b) => b.textContent.includes("Phone in chats"));
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    await click(sw);
+    expect(box.data.settings.phoneOn).toBe(false);
   });
 
   it("Create tabs run characters, universes, personas, lorebooks, with no Social tab", async () => {
@@ -120,10 +130,10 @@ describe("universes with 0, 1 and 50 characters and places", () => {
   it("0, 1 and 10 characters and places show no warning", async () => {
     for (const n of [0, 1, 10]) {
       await open(universe(n, n));
-      await step("2. Characters");
+      await step("Characters");
       expect(document.body.textContent).toContain(`Characters (${n})`);
       expect(document.body.textContent).not.toContain(WARNING);
-      await step("3. Places");
+      await step("Places");
       expect(document.body.textContent).toContain(`Places (${n})`);
       expect(document.body.textContent).not.toContain(WARNING);
       act(() => root.unmount()); root = createRoot(host);
@@ -134,9 +144,9 @@ describe("universes with 0, 1 and 50 characters and places", () => {
     let saved;
     await mount(<UniverseForm initial={null} existingCharacters={[]} settings={keyed()} onSave={u => { saved = u; }} onSettings={() => {}} onClose={() => {}} />);
     await type(document.querySelector("input[placeholder^='e.g. Overwatch']"), "Vale");
-    await step("2. Characters"); await click(btn("New"));
+    await step("Characters"); await click(btn("New"));
     await type(document.querySelector("input[placeholder='Name']"), "Rook");
-    await step("3. Places"); await click(btnStarts("Add place"));
+    await step("Places"); await click(btnStarts("Add place"));
     await type(document.querySelector("input[placeholder='Place name']"), "Ford");
     await click(btn("Save"));
     expect(saved.characters.map(c => c.name)).toEqual(["Rook"]);
@@ -145,9 +155,9 @@ describe("universes with 0, 1 and 50 characters and places", () => {
 
   it("11 places alone warn on both list steps", async () => {
     await open(universe(0, 11));
-    await step("2. Characters");
+    await step("Characters");
     expect(document.body.textContent).toContain(WARNING);
-    await step("3. Places");
+    await step("Places");
     expect(document.body.textContent).toContain(WARNING);
     expect(document.querySelector("[role='status']").textContent).toContain("Scope only scans the first part");
   });
@@ -155,13 +165,13 @@ describe("universes with 0, 1 and 50 characters and places", () => {
   it("50 characters and 50 places warn, disable nothing, and save every row", async () => {
     let saved;
     await open(universe(50, 50), u => { saved = u; });
-    await step("2. Characters");
+    await step("Characters");
     expect(document.body.textContent).toContain(WARNING);
     expect(document.querySelectorAll("[aria-label='Remove character']")).toHaveLength(50);
     expect(document.querySelectorAll("button:disabled")).toHaveLength(0);
     await click(btn("New"));
     expect(document.querySelectorAll("[aria-label='Remove character']")).toHaveLength(51);
-    await step("3. Places");
+    await step("Places");
     expect(document.querySelectorAll("[aria-label='Remove place']")).toHaveLength(50);
     expect(document.querySelectorAll("button:disabled")).toHaveLength(0);
     await click(btn("Save"));
@@ -171,7 +181,7 @@ describe("universes with 0, 1 and 50 characters and places", () => {
 
   it("removing characters below the threshold clears the warning", async () => {
     await open(universe(11, 0));
-    await step("2. Characters");
+    await step("Characters");
     expect(document.body.textContent).toContain(WARNING);
     await click(document.querySelector("[aria-label='Remove character']"));
     expect(document.body.textContent).not.toContain(WARNING);

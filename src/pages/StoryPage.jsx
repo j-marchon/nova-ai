@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BookMarked, BookOpen, Bold, Brain, ChevronLeft, Download, FileCode2, FileJson, FileText, Heading, Italic, PenLine, Redo2, RotateCcw, SeparatorHorizontal, Settings as Gear, SlidersHorizontal, Sparkles, Square, Undo2, Wand2 } from "lucide-react";
+import { BookMarked, BookOpen, Bold, Brain, ChevronLeft, Download, FileCode2, FileJson, FileText, Heading, Italic, PenLine, Redo2, RotateCcw, SeparatorHorizontal, Settings as Gear, SlidersHorizontal, Cpu, Square, Undo2, Wand2 } from "lucide-react";
 import { AccBtn, ActionMenu, Button, Field, Modal, Segmented, Skeleton, Slider, TextArea, TextInput, ToggleRow } from "../components/ui.jsx";
 import { RP } from "../components/RP.jsx";
 import { saveFile } from "../lib/cards.js";
@@ -341,7 +341,7 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
       <header className="nv-story-bar shrink-0 flex items-center gap-1 px-2 sm:px-4 h-14 border-b border-[var(--nv-line)]" style={{ marginTop: "var(--sa-t)" }}>
         <Button variant="icon" icon={ChevronLeft} onClick={() => { flush(); goBack(); }} aria-label="Back" />
         <h1 className="flex-1 min-w-0 truncate text-[15px] font-semibold text-zinc-100">{story.name || "Untitled story"}</h1>
-        <Button size="sm" icon={Sparkles} onClick={() => setSheet("model")} title={endpoint.full} aria-label="Model" className="max-w-[40%] min-w-0">
+        <Button size="sm" icon={Cpu} onClick={() => setSheet("model")} title={endpoint.full} aria-label="Model" className="max-w-[40%] min-w-0">
           <span className="truncate">{endpoint.label}</span>
         </Button>
         <Button variant="icon" icon={Brain} selected={!!(story.premise.trim() || story.summary.trim() || books.length)} onClick={() => setSheet("memory")} aria-label="Memory" title="Memory, summary and lorebooks" />

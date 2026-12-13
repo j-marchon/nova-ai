@@ -2,6 +2,8 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
+    <!-- a game page (public/game.html) may only ever load Nova's own page: no frame can be sent elsewhere -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-visual" />
     <meta name="theme-color" content="#131313" />
     <!-- DNS, TCP and TLS to OpenRouter are all done before the first message

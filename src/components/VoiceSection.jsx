@@ -9,7 +9,6 @@ export function VoiceSection({ voiceSettings, providers = [], onChange }) {
   const source = sourceOfVoice(vs);
   const choices = speechChoices(providers);
   const saved = source.startsWith("saved:");
-  const hasBridge = providers.some((p) => p.preset === "nova-bridge");
   const [voices, setVoices] = useState(() => getVoices());
   const [testing, setTesting] = useState(false);
 
@@ -56,8 +55,9 @@ export function VoiceSection({ voiceSettings, providers = [], onChange }) {
 
   return (
     <div className="space-y-3.5">
-      <Field label="Voice from">
+      <div>
         <select
+          aria-label="Voice from"
           value={choices.some((c) => c.id === source) ? source : ""}
           onChange={(e) => onChange({ ...vs, source: e.target.value, voice: "", model: "" })}
           className={inputCls + " cursor-pointer"}
@@ -65,12 +65,7 @@ export function VoiceSection({ voiceSettings, providers = [], onChange }) {
           {!choices.some((c) => c.id === source) && <option value="">Removed provider</option>}
           {choices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
         </select>
-        <p className="mt-1.5 text-[11px] text-zinc-500 leading-relaxed">
-          {choices.find((c) => c.id === source)?.sub || "Pick where the voice comes from."}
-          {!choices.some((c) => c.id.startsWith("saved:")) && " Add an OpenAI key in Settings → Model for natural voices."}
-          {hasBridge && " Nova Bridge can't read aloud: subscriptions have no speech API."}
-        </p>
-      </Field>
+      </div>
       {source === "custom" && <><Field label="Speech address"><TextInput value={vs.endpoint || ""} onChange={(e) => onChange({ ...vs, endpoint: e.target.value })} placeholder="https://…/v1/audio/speech" /></Field><Field label="API key"><TextInput type="password" value={vs.apiKey || ""} onChange={(e) => onChange({ ...vs, apiKey: e.target.value })} /></Field><Field label="Model"><TextInput value={vs.model || ""} onChange={(e) => onChange({ ...vs, model: e.target.value })} placeholder="tts-1" /></Field><Field label="Voice"><TextInput value={vs.voice || ""} onChange={(e) => onChange({ ...vs, voice: e.target.value })} placeholder="alloy" /></Field></>}
       {saved && <Field label="Voice">
         <select value={vs.voice || "alloy"} onChange={(e) => onChange({ ...vs, voice: e.target.value })} className={inputCls + " cursor-pointer"}>

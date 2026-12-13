@@ -11,6 +11,7 @@ process.env.NOVA_BRIDGE_HOME = TMP;
 process.env.NOVA_BRIDGE_AUTH_FILE = path.join(TMP, "auth.json");
 process.env.NOVA_BRIDGE_AGY_BIN = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "fixtures", "fake-agy.mjs");
 process.env.FAKE_AGY_LOG = path.join(TMP, "agy.log");
+process.env.NOVA_BRIDGE_AGY_CRED_FILE = path.join(TMP, "agy-keyring.json");
 fs.writeFileSync(process.env.NOVA_BRIDGE_AUTH_FILE, JSON.stringify({ antigravity: { access_token: "old", refresh_token: "1//old", source: "agy" } }));
 const { server, agyDiscovered } = await import("../bridge/bridge.mjs");
 
@@ -84,4 +85,39 @@ it("picks agy up again from Sign in, after a sign-out here", async () => {
   bridgeSignOut("openai");
   await bridgeSignIn("openai");
   expect(store().openai).toEqual({ source: "codex-cli" });
+});
+
+it("adds a reserve agy account through agy's own sign-in and switches to it when the first runs out", async () => {
+  const { bridgeSignIn, bridgeInfo, bridgeSignOut } = await import("../bridge/bridge.mjs");
+  const first = JSON.stringify({ token: { access_token: "a1" }, auth_method: "google", id_token_email: "first@example.com" });
+  const second = JSON.stringify({ token: { access_token: "a2" }, auth_method: "google", id_token_email: "second@example.com" });
+  const keyring = () => fs.readFileSync(process.env.NOVA_BRIDGE_AGY_CRED_FILE, "utf8");
+  fs.writeFileSync(process.env.NOVA_BRIDGE_AGY_CRED_FILE, first);
+  process.env.FAKE_AGY_NEXT_CRED = second;
+  await bridgeSignIn("antigravity", { reserve: true });
+  await expect.poll(() => bridgeInfo().subscriptions.find((p) => p.id === "antigravity").reserves, { timeout: 10000 }).toBe(1);
+  /* agy is back on the account in use */
+  expect(keyring()).toBe(first);
+  expect(store().agyAdding).toBeUndefined();
+
+  /* the same account again is refused, and agy is left as it was */
+  process.env.FAKE_AGY_NEXT_CRED = first;
+  await bridgeSignIn("antigravity", { reserve: true });
+  await expect.poll(() => bridgeInfo().subscriptions.find((p) => p.id === "antigravity").flow?.status, { timeout: 10000 }).toBe("error");
+  expect(keyring()).toBe(first);
+
+  process.env.FAKE_AGY_LIMITED = first;
+  try {
+    const r = await realFetch(`${base}/v1/chat/completions`, { method: "POST", headers: { Authorization: "Bearer test-bridge-key", "Content-Type": "application/json" }, body: JSON.stringify({ model: "antigravity/gemini-4-hydrogen-high", stream: false, messages: [{ role: "user", content: "a reserve chat" }] }) });
+    expect(r.status).toBe(200);
+  } finally {
+    delete process.env.FAKE_AGY_LIMITED;
+  }
+  expect(keyring()).toBe(second);
+  expect(store().antigravity.email).toBe("second@example.com");
+  expect(store().reserves.antigravity.map((a) => a.email)).toEqual(["first@example.com"]);
+
+  await bridgeSignOut("antigravity");
+  expect(keyring()).toBe(first);
+  expect(store().reserves.antigravity).toEqual([]);
 });

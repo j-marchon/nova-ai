@@ -29,9 +29,10 @@ function push(t) {
   return t.id;
 }
 
-/* `tone`: "warn" for something that went wrong */
-export function showToast(text, { tone, ms = 6000 } = {}) {
-  return push({ id: ++next, text, tone, ms });
+/* `tone`: "warn" for something that went wrong; `action`: { label, run },
+   a button that runs once and closes the toast */
+export function showToast(text, { tone, ms = 6000, action } = {}) {
+  return push({ id: ++next, text, tone, ms, ...(action ? { action } : {}) });
 }
 
 /* `restore` puts back what was just done; called at most once. */
@@ -51,6 +52,25 @@ export function leaveToasts() {
   if (!items.length) return;
   items = items.map((t) => (t.leaving ? t : { ...t, leaving: true }));
   emit();
+}
+
+/* Where the deck sits: at the top, or in an open chat's notices above
+   the message box (ChatPage), so a chat's news stays with the chat and
+   only the activity island is up top. A ref callback: the element, or
+   null when the chat closes. */
+let home = null;
+const homeSubs = new Set();
+export const toastHome = {
+  get: () => home,
+  subscribe(fn) {
+    homeSubs.add(fn);
+    return () => homeSubs.delete(fn);
+  },
+};
+export function setToastHome(el) {
+  if (home === el) return;
+  home = el;
+  for (const fn of homeSubs) fn();
 }
 
 /* tests */

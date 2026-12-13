@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { ChevronRight, ImageIcon, MessageSquare, PenLine, Volume2 } from "lucide-react";
+import { ImageIcon, MessageSquare, PenLine, Volume2 } from "lucide-react";
 import { ModelPicker } from "./models.jsx";
-import { inputCls } from "./ui.jsx";
+import { Button, Modal, PickRow } from "./ui.jsx";
 import { activeModel, writerModelOf, writerModelPatch } from "../lib/api.js";
 import { activeProvider } from "../lib/providers.js";
 import { imageChoices } from "../lib/imageGen.js";
@@ -17,20 +17,26 @@ import { DEFAULT_IMAGE_GEN, DEFAULT_VOICE_SETTINGS } from "../lib/data.js";
    is not set follows the chat, or the device.
    ============================================================ */
 
-function Row({ icon: Icon, label, value, hint, onOpen, children }) {
+/* One line: icon, what it is for, its name, and the button to change it. */
+function Row({ icon: Icon, label, onOpen, children }) {
   return (
-    <div className="nv-hair rounded-xl">
-      <button onClick={onOpen} disabled={!onOpen} className="w-full flex items-center gap-3 px-3.5 py-3 min-h-[56px] text-left rounded-xl hover:bg-[var(--nv-control)] disabled:hover:bg-transparent">
-        <Icon size={17} strokeWidth={1.6} className="shrink-0 text-zinc-400" />
-        <div className="min-w-0 flex-1">
-          <p className="text-[11px] nv-label">{label}</p>
-          <p className="text-sm text-zinc-100 truncate">{value}</p>
-          {hint && <p className="text-[11px] text-zinc-500 mt-0.5 truncate">{hint}</p>}
-        </div>
-        {onOpen && <ChevronRight size={15} className="text-zinc-600 shrink-0" />}
-      </button>
-      {children && <div className="px-3.5 pb-3">{children}</div>}
+    <div className="flex items-center gap-2.5 min-h-10">
+      <Icon size={16} strokeWidth={1.6} className="shrink-0 text-zinc-400" aria-label={label} />
+      <span className="text-[11px] text-zinc-500 w-16 shrink-0">{label}</span>
+      <div className="min-w-0 flex-1 text-sm text-zinc-100 truncate">{children}</div>
+      {onOpen && <Button size="sm" variant="ghost" onClick={onOpen} aria-label={`Change ${label}`}>Change</Button>}
     </div>
+  );
+}
+
+/* where pictures or voice come from: one list, like the model pickers */
+function SourcePicker({ title, choices, value, onPick, onClose }) {
+  return (
+    <Modal title={title} onClose={onClose} popup>
+      <div className="space-y-2">
+        {choices.map((c) => <PickRow key={c.id} compact on={c.id === value} onPick={() => onPick(c.id)} title={<span className="min-w-0 truncate">{c.label}</span>} />)}
+      </div>
+    </Modal>
   );
 }
 
@@ -54,54 +60,27 @@ export function ModelRoles({ settings, onChange }) {
   const close = () => setOpen(null);
 
   return (
-    <div className="space-y-3 p-4 sm:p-5 nv-block">
-      <h3 className="nv-label">Models used</h3>
-      <div className="space-y-2">
-        <Row icon={MessageSquare} label="Chat" value={chat || "Not chosen"} hint={chatProvider?.name} onOpen={() => setOpen("chat")} />
+    <div className="space-y-1 p-4 sm:p-5 nv-block">
+      <h3 className="nv-label pb-1">Models used</h3>
+      <Row icon={MessageSquare} label="Chat" onOpen={() => setOpen("chat")}>{chat || "Not chosen"}</Row>
+      <Row icon={PenLine} label="Writer" onOpen={() => setOpen("writer")}>
+        {writerOwn ? <>{writer} <button className="text-[11px] text-zinc-500 underline underline-offset-2 ml-1" onClick={() => onChange(writerModelPatch(settings, ""))}>reset</button></> : "Same as chat"}
+      </Row>
+      <Row icon={ImageIcon} label="Pictures" onOpen={() => setOpen("image-source")}>
+        {imageChoice ? imageChoice.label + (imageSaved && image.model ? ` · ${image.model}` : "") : "Removed provider"}
+      </Row>
+      <Row icon={Volume2} label="Voice" onOpen={() => setOpen("speech-source")}>
+        {voiceChoices.some((c) => c.id === voiceSource) ? voiceChoices.find((c) => c.id === voiceSource).label + (voiceSaved && voice.model ? ` · ${voice.model}` : "") : "Removed provider"}
+      </Row>
 
-        <Row icon={PenLine} label="Card writer" value={writerOwn ? writer : "Same as chat"} onOpen={() => setOpen("writer")}>
-          {writerOwn && (
-            <button className="text-[11px] text-zinc-400 underline underline-offset-2" onClick={() => onChange(writerModelPatch(settings, ""))}>Follow the chat model</button>
-          )}
-        </Row>
-
-        <Row
-          icon={ImageIcon}
-          label="Pictures"
-          value={imageSaved ? image.model || "Provider's default" : imageChoice?.label || "Removed provider"}
-          hint={imageSaved ? imageChoice?.label : imageChoice?.sub}
-          onOpen={imageSaved ? () => setOpen("image") : undefined}
-        >
-          <select
-            aria-label="Pictures from"
-            value={imageChoice ? image.provider : ""}
-            onChange={(e) => onChange({ imageGen: { ...image, provider: e.target.value, model: "" } })}
-            className={inputCls + " cursor-pointer"}
-          >
-            {!imageChoice && <option value="">Removed provider</option>}
-            {imageChoices(settings).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-          </select>
-        </Row>
-
-        <Row
-          icon={Volume2}
-          label="Voice"
-          value={voiceSaved ? voice.model || "Not chosen" : voiceChoices.find((c) => c.id === voiceSource)?.label || "This device"}
-          hint={voiceSaved ? voiceChoices.find((c) => c.id === voiceSource)?.label : undefined}
-          onOpen={voiceSaved ? () => setOpen("speech") : undefined}
-        >
-          <select
-            aria-label="Voice from"
-            value={voiceChoices.some((c) => c.id === voiceSource) ? voiceSource : ""}
-            onChange={(e) => onChange({ voice: { ...voice, source: e.target.value, voice: "", model: "" } })}
-            className={inputCls + " cursor-pointer"}
-          >
-            {!voiceChoices.some((c) => c.id === voiceSource) && <option value="">Removed provider</option>}
-            {voiceChoices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-          </select>
-        </Row>
-      </div>
-
+      {open === "image-source" && (
+        <SourcePicker title="Pictures from" choices={imageChoices(settings)} value={image.provider} onClose={close}
+          onPick={(id) => { onChange({ imageGen: { ...image, provider: id, model: "" } }); id.startsWith("saved:") ? setOpen("image") : close(); }} />
+      )}
+      {open === "speech-source" && (
+        <SourcePicker title="Voice from" choices={voiceChoices} value={voiceSource} onClose={close}
+          onPick={(id) => { onChange({ voice: { ...voice, source: id, voice: "", model: "" } }); id.startsWith("saved:") ? setOpen("speech") : close(); }} />
+      )}
       {open === "chat" && <ModelPicker settings={settings} onChange={onChange} onClose={close} />}
       {open === "writer" && (
         <ModelPicker settings={settings} onChange={onChange} onClose={close} current={writer} onPick={(id) => onChange(writerModelPatch(settings, id))} title="Choose the card writer" />

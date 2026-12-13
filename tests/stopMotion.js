@@ -7,3 +7,6 @@ if (typeof document !== "undefined") {
     gsap.ticker.sleep();
   });
 }
+
+/* no test may use a real Hoplite CLI from this computer's WSL */
+process.env.NOVA_BRIDGE_HOPLITE_WSL = "0";

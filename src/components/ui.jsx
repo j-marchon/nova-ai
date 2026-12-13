@@ -27,6 +27,39 @@ export function Avatar({ src, name, size = "w-12 h-12" }) {
    ones sitting next to a name, where even an empty circle is just clutter. */
 export const Pic = (p) => (p.src ? <Avatar {...p} /> : null);
 
+/* A picture shown big over a dimmed page, like a contact photo: the name under it,
+   a close button on top, a tap anywhere else (or Escape, or back) closes it. */
+export function PhotoPopup({ src, name, onClose }) {
+  const root = useRef(null);
+  useBackLayer(onClose, () => root.current);
+  return createPortal(
+    <div ref={root} className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-[10px] p-6 nv-fade" onClick={onClose} role="dialog" aria-label={name || "Picture"} data-testid="photo-popup">
+      <div className="nv-pop flex flex-col items-center gap-3 max-w-[min(92vw,30rem)]" onClick={(e) => e.stopPropagation()}>
+        <div className="w-full flex justify-end">
+          <Button type="button" variant="icon" icon={X} onClick={onClose} aria-label="Close" title="Close" className="rounded-full" />
+        </div>
+        <Media src={src} alt={name || ""} className="max-w-full max-h-[min(70dvh,30rem)] rounded-3xl object-contain" />
+        {name && <p className="text-base font-medium text-[var(--nv-ink)] text-center">{name}</p>}
+      </div>
+    </div>,
+    document.querySelector(".nv-root") || document.body,
+  );
+}
+
+/* An avatar that opens its picture big when tapped (nothing without a picture) */
+export function ZoomAvatar({ src, name, size, className = "" }) {
+  const [open, setOpen] = useState(false);
+  if (!src) return null;
+  return (
+    <>
+      <button type="button" onClick={(e) => { e.stopPropagation(); setOpen(true); }} aria-label={`${name || "Picture"}, enlarge`} className={`relative shrink-0 rounded-full after:absolute after:-inset-1.5 after:content-[''] ${className}`}>
+        <Avatar src={src} name={name} size={size} />
+      </button>
+      {open && <PhotoPopup src={src} name={name} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 export function Field({ label, children }) {
   return (
     <label className="block">
@@ -200,7 +233,7 @@ export function useBackLayer(onBack, el) {
    itself out in columns from lg up); otherwise it keeps a reading measure. */
 /* `scrimCloses` false: a tap beside the sheet does nothing (the update
    dialog, which a stray tap used to dismiss before it was even read) */
-export function Modal({ title, onClose, children, wide = false, screen = false, fill = false, fixed = false, action, scrimCloses = true, popup = false, footer }) {
+export function Modal({ title, onClose, children, wide = false, screen = false, fill = false, fixed = false, action, scrimCloses = true, popup = false, footer, head }) {
   const self = useRef({});
   const previousFocus = useRef(null);
   const parent = useContext(ModalParent);
@@ -220,8 +253,7 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
     setClosing(true);
     const scrim = target?.parentElement?.querySelector(".nv-scrim");
     if (scrim) tween(scrim, { opacity: 0, duration: .2 });
-    const desktop = !screen && (popup || window.matchMedia?.("(min-width: 640px)")?.matches);
-    tween(target, { opacity: 0, y: screen || desktop ? 0 : 64, x: screen ? 40 : 0, scale: desktop ? .92 : screen ? .98 : 1, duration: MOTION.exit, ease: MOTION.leave, onComplete: done });
+    tween(target, { opacity: 0, x: screen ? 40 : 0, scale: screen ? .98 : .92, duration: MOTION.exit, ease: MOTION.leave, onComplete: done });
   };
 
   useEffect(() => {
@@ -255,143 +287,7 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
   const shut = () => dismiss.current();
   const c = closing ? "1" : undefined;
 
-  /* ---- sheet, full screen ----
-     A sheet opens as tall as its content needs, up to just short of the
-     top of the screen. Dragging its handle up
-     follows the finger and lets go into a full screen; dragging down from
-     there folds it back, and dragging down from the half sheet closes it.
-     The sheet's size is written straight onto the element while the finger
-     moves, so a drag is not a React render per frame. */
-  const [full, setFull] = useState(false);
   const sheetRef = useRef(null);
-  const g = useRef(null);
-  /* the height the sheet sits at when it is not full: its handle plus its
-     content, capped by the CSS max-height (the top margin, 3rem) */
-  const restHeight = (el, vh) => {
-    const handle = el.firstElementChild?.offsetHeight || 0;
-    const content = el.querySelector(".nv-sheet-body")?.scrollHeight || 0;
-    const top = parseFloat(getComputedStyle(el.parentElement).paddingTop) || 0;
-    /* a fixed sheet folds back to its own size (.nv-sheet[data-fixed]) */
-    if (fixed) return Math.min(vh - top - 48, window.matchMedia?.("(min-width: 640px)")?.matches ? Math.min(vh * .8, 680) : vh * .88);
-    return Math.min(vh - top - 48, handle + content);
-  };
-  const settleSheet = (el, styles, ms, then) => {
-    // Height follows the finger natively; settling uses a compositor transform.
-    const from = toLayout(el.getBoundingClientRect().height);
-    if (styles.height) { el.style.height = styles.height; }
-    const to = toLayout(el.getBoundingClientRect().height);
-    if (styles.transform) {
-      tween(el, { yPercent: 100, duration: ms / 1000, onComplete: () => { set(el, { clearProps: "height,maxHeight,transform" }); then?.(); } });
-    } else {
-      if (from && to && from !== to && motionMode() === "full") set(el, { scaleY: from / to, transformOrigin: "bottom" });
-      tween(el, { scaleY: 1, y: 0, duration: ms / 1000, onComplete: () => { set(el, { clearProps: "height,maxHeight,transform,transformOrigin" }); then?.(); } });
-    }
-  };
-  /* the gesture itself, shared by the handle (pointer events) and the body
-     (touch events, below) */
-  const dragStart = (y, t) => {
-    const el = sheetRef.current;
-    if (!el || dismissing.current) return false;
-    g.current = { y: toLayout(y), h0: toLayout(el.getBoundingClientRect().height), vh: layoutViewport().height, dy: 0, t, v: 0, moved: false };
-    return true;
-  };
-  const dragMove = (y, t) => {
-    const s = g.current;
-    const el = sheetRef.current;
-    if (!s || !el) return;
-    const dy = toLayout(y) - s.y;
-    if (!s.moved && Math.abs(dy) < 4) return;
-    s.moved = true;
-    const dt = Math.max(1, t - s.t);
-    s.v = (dy - s.dy) / dt;
-    s.dy = dy;
-    s.t = t;
-    stop(el);
-    if (!full && dy > 0) {
-      set(el, { y: dy });
-    } else {
-      set(el, { clearProps: "transform" });
-      el.style.maxHeight = "none";
-      el.style.height = `${Math.max(120, Math.min(s.vh, s.h0 - dy))}px`;
-    }
-  };
-  const dragEnd = () => {
-    const s = g.current;
-    const el = sheetRef.current;
-    g.current = null;
-    if (!s || !el || !s.moved) return;
-    const { dy, v, vh, h0 } = s;
-    if (!full) {
-      if (dy < -60 || v < -0.5) settleSheet(el, { height: `${vh}px` }, 260, () => setFull(true));
-      else if (dy > 90 || v > 0.6) settleSheet(el, { transform: "translateY(100%)" }, 200, () => close.current?.());
-      else settleSheet(el, { height: `${h0}px`, transform: "" }, 220);
-    } else if (dy > vh * 0.6 || (dy > 120 && v > 1.2)) {
-      settleSheet(el, { height: "0px" }, 200, () => close.current?.());
-    } else if (dy > 90 || v > 0.5) {
-      settleSheet(el, { height: `${restHeight(el, vh)}px` }, 260, () => setFull(false));
-    } else {
-      settleSheet(el, { height: `${vh}px` }, 220);
-    }
-  };
-  const drag = {
-    onPointerDown: (e) => {
-      if (e.button > 0 || !dragStart(e.clientY, e.timeStamp)) return;
-      e.currentTarget.setPointerCapture?.(e.pointerId);
-    },
-    onPointerMove: (e) => dragMove(e.clientY, e.timeStamp),
-    onPointerUp: dragEnd,
-    onPointerCancel: dragEnd,
-  };
-
-  /* Swipe down anywhere on the sheet, not only its handle, once its content
-     is scrolled to the top: the content scrolls as long as it can, and past
-     the top the sheet itself follows the finger. Touch events with a
-     listener that can say no to scrolling, because the browser cancels
-     pointer events the moment it starts a scroll. */
-  const dragFns = useRef(null);
-  dragFns.current = { dragStart, dragMove, dragEnd };
-  useEffect(() => {
-    if (screen || popup) return;
-    const body = sheetRef.current?.querySelector(".nv-sheet-body");
-    if (!body) return;
-    let s = null;
-    const skip = "input, textarea, select, [contenteditable], [data-noswipe], [role=slider]";
-    const start = (e) => {
-      s = null;
-      if (e.touches.length !== 1 || e.target.closest?.(skip)) return;
-      const t = e.touches[0];
-      s = { x: t.clientX, y: t.clientY, top: body.scrollTop, on: false };
-    };
-    const move = (e) => {
-      if (!s) return;
-      const t = e.touches[0];
-      if (!s.on) {
-        const dy = t.clientY - s.y;
-        const dx = toLayout(t.clientX - s.x);
-        /* content that was scrolled, an upward or sideways move: not ours */
-        if (s.top > 0 || body.scrollTop > 0 || dy < -4 || Math.abs(dx) > Math.max(8, dy)) { s = null; return; }
-        if (dy < 8) return;
-        s.on = dragFns.current.dragStart(s.y, e.timeStamp);
-        if (!s.on) { s = null; return; }
-      }
-      if (e.cancelable) e.preventDefault();
-      dragFns.current.dragMove(t.clientY, e.timeStamp);
-    };
-    const end = () => {
-      if (s?.on) dragFns.current.dragEnd();
-      s = null;
-    };
-    body.addEventListener("touchstart", start, { passive: true });
-    body.addEventListener("touchmove", move, { passive: false });
-    body.addEventListener("touchend", end);
-    body.addEventListener("touchcancel", end);
-    return () => {
-      body.removeEventListener("touchstart", start);
-      body.removeEventListener("touchmove", move);
-      body.removeEventListener("touchend", end);
-      body.removeEventListener("touchcancel", end);
-    };
-  }, [screen]);
 
   /* A full-screen editor goes back the way Android pages do: a swipe in
      from the left edge slides it off to the right. */
@@ -491,48 +387,35 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
       </div>
     </div>
   ) : (
-    <div className={`nv-kb nv-safe-x fixed inset-0 z-50 flex justify-center ${popup ? "items-center p-4" : `items-end ${full ? "" : "sm:items-center"}`}`} style={full || popup ? undefined : { paddingTop: "var(--sa-t)" }}>
-      <div className="nv-scrim nv-fade absolute inset-0" data-closing={c} style={popup ? { background: "var(--nv-scrim)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)" } : { background: "var(--nv-scrim)" }} onClick={scrimCloses ? shut : undefined} />
+    /* Every sheet is a centred pop-up, on a phone too: no bottom sheet, no
+       drag handle. Its body is the only scroller; `footer` stays in view. */
+    <div className="nv-kb nv-safe-x fixed inset-0 z-50 flex items-center justify-center p-4" style={{ paddingTop: "max(1rem, var(--sa-t))", paddingBottom: "max(1rem, var(--sa-b), calc(var(--kb, 0px) / var(--nv-ui-scale)))" }}>
+      <div className="nv-scrim nv-fade absolute inset-0" data-closing={c} style={{ background: "var(--nv-scrim)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)" }} onClick={scrimCloses ? shut : undefined} />
       <div
         ref={sheetRef}
         role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}
-        className={`nv-panel nv-frost nv-sheet relative ${popup ? "w-[calc(100%-2rem)]" : "w-full"} flex flex-col ${full ? "" : wide ? "max-w-2xl" : popup ? "max-w-md" : "max-w-lg"} overflow-hidden border-b-0 ${full ? "" : "sm:border-b"}`}
-        data-popup={popup ? "1" : undefined}
+        className={`nv-panel nv-frost nv-sheet relative w-[calc(100%-2rem)] ${popup ? "max-w-md" : wide ? "max-w-2xl" : "max-w-lg"} flex flex-col overflow-hidden`}
         data-closing={c}
-        data-full={full ? "1" : undefined}
         data-fixed={fixed ? "1" : undefined}
       >
-        {/* The handle and the title are the drag zone: up to fill the
-            screen, down to fold back or close. No band of its own colour:
-            it is the same glass as the rest of the sheet. */}
-        <div
-          className={`shrink-0 select-none ${popup ? "pt-2" : "touch-none cursor-grab"}`}
-          style={full ? { paddingTop: "var(--sa-t)" } : undefined}
-          {...(popup ? {} : drag)}
-        >
-          {!popup && <div className="flex justify-center pt-2.5 pb-1">
-            <div className="nv-sheet-handle" />
-          </div>}
+        <div className="shrink-0 select-none pt-2">
           <div className="flex items-center gap-3 pl-5 pr-14 pt-1.5 pb-3 min-h-[44px]">
             <h3 className="text-[17px] font-semibold tracking-tight text-zinc-100 truncate">{title}</h3>
           </div>
+          {/* `head`: a row that stays put above the scrolling body (a tab bar) */}
+          {head && <div className="px-5 pb-3">{head}</div>}
         </div>
         {/* hovering close, top right */}
         <Button
           icon={X}
           onClick={shut}
-          onPointerDown={(e) => e.stopPropagation()}
-          className="absolute right-3 z-20 w-10 px-0 text-zinc-300 hover:text-zinc-100"
-          /* no blur of its own: it sits on the sheet's frosted glass already,
-             and a second blur over the scrolling body was redone on every
-             scroll frame */
-          style={{ top: full ? "calc(0.75rem + var(--sa-t))" : "0.75rem" }}
+          className="absolute right-3 top-3 z-20 w-10 px-0 text-zinc-300 hover:text-zinc-100"
           aria-label="Close"
         />
         <div className="nv-sheet-body flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain">
-          <div className={`px-5 pt-1 ${full ? "max-w-2xl mx-auto" : ""}`} style={{ paddingBottom: footer ? "1rem" : "calc(1.25rem + var(--sa-b))" }}>{children}</div>
+          <div className="px-5 pt-1 pb-5">{children}</div>
         </div>
-        {footer && <div className="shrink-0 px-5 pt-3 nv-hair-t max-h-[40%] overflow-y-auto" style={{ paddingBottom: "calc(1.25rem + var(--sa-b))" }}>{footer}</div>}
+        {footer && <div className="shrink-0 px-5 pt-3 pb-5 nv-hair-t max-h-[40%] overflow-y-auto">{footer}</div>}
       </div>
     </div>
   );
@@ -734,26 +617,28 @@ const INVERTED_ACTION = "hover:bg-[color-mix(in_srgb,var(--nv-bg)_22%,transparen
    Props: on, onPick, title (node), sub (node, small text under the title), leading (node, e.g. avatar or dot),
    onEdit, onRemove (each shows its button only when given), editLabel / removeLabel (names for aria-labels),
    children (extra content under the sub text inside the pick area), className. */
-export function PickRow({ on = false, onPick, title, sub, leading, onEdit, onRemove, editLabel = "item", removeLabel = editLabel, children, className = "" }) {
+/* `glow`: a built-in row; when on it keeps its look and glows at the border instead of filling, with no tick */
+export function PickRow({ on = false, glow = false, onPick, title, sub, leading, onEdit, onRemove, editLabel = "item", removeLabel = editLabel, children, className = "", compact = false }) {
+  const inv = on && !glow;
   return (
     <div
-      style={on ? selStyle(true) : undefined}
-      data-inverted={on ? "1" : undefined}
-      className={`flex items-center gap-1 pr-1 rounded-xl ${on ? "" : "nv-glass nv-glass-hover"} ${className}`}
+      style={inv ? selStyle(true) : undefined}
+      data-inverted={inv ? "1" : undefined}
+      className={`flex items-center gap-1 pr-1 rounded-xl ${inv ? "" : "nv-glass nv-glass-hover"} ${on && glow ? "nv-pick-glow" : ""} ${className}`}
     >
       <button
         type="button"
         onClick={onPick}
         aria-pressed={on}
-        className="flex-1 min-w-0 flex items-center gap-2.5 text-left px-3.5 py-3 rounded-xl"
+        className={`flex-1 min-w-0 flex items-center gap-2.5 text-left px-3.5 rounded-xl ${compact ? "py-2" : "py-3"}`}
       >
         {leading}
         <span className="flex-1 min-w-0 block">
-          <span className="flex items-center gap-2 text-sm" style={{ color: on ? "var(--nv-bg)" : "var(--nv-ink)" }}>{title}</span>
-          {sub && <span className="block text-[11px] leading-snug mt-0.5 line-clamp-2" style={{ color: on ? "var(--nv-bg)" : "var(--nv-muted)", opacity: on ? 0.8 : 1 }}>{sub}</span>}
+          <span className={`flex items-center gap-2 ${compact ? "text-[13px]" : "text-sm"}`} style={{ color: inv ? "var(--nv-bg)" : "var(--nv-ink)" }}>{title}</span>
+          {sub && <span className="text-[11px] leading-snug mt-0.5 line-clamp-2" style={{ color: inv ? "var(--nv-bg)" : "var(--nv-muted)", opacity: inv ? 0.8 : 1 }}>{sub}</span>}
           {children}
         </span>
-        {on && <Check size={15} className="shrink-0" aria-hidden="true" />}
+        {inv && <Check size={15} className="shrink-0" aria-hidden="true" />}
       </button>
       {onEdit && (
         <Button
@@ -763,11 +648,11 @@ export function PickRow({ on = false, onPick, title, sub, leading, onEdit, onRem
           onClick={(e) => { e.stopPropagation(); onEdit(); }}
           aria-label={`Edit ${editLabel}`}
           title={`Edit ${editLabel}`}
-          style={on ? { color: "var(--nv-bg)" } : undefined}
-          className={on ? INVERTED_ACTION : "text-zinc-500 hover:text-zinc-200"}
+          style={inv ? { color: "var(--nv-bg)" } : undefined}
+          className={inv ? INVERTED_ACTION : "text-zinc-500 hover:text-zinc-200"}
         />
       )}
-      {onRemove && <ConfirmDelete label={removeLabel} onConfirm={onRemove} inverted={on} />}
+      {onRemove && <ConfirmDelete label={removeLabel} onConfirm={onRemove} inverted={inv} />}
     </div>
   );
 }

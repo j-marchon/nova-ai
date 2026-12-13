@@ -1,5 +1,6 @@
 import { WebUpdate } from "./components/WebUpdate.jsx";
 import { UpdateDialog } from "./components/UpdateDialog.jsx";
+import { FallbackPopup } from "./components/FallbackEditor.jsx";
 import { watchKeyboard } from "./lib/keyboard.js";
 import { applyUiScale, normalizeBubbleScale, layoutRect, layoutViewport, toLayout } from "./lib/uiScale.js";
 import { Activity, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -46,7 +47,21 @@ import { ChatDataSource } from "./pages/chat/appData.jsx";
    on its own: the other tabs in the background straight after launch (they
    are pre-rendered, hidden, below), the chat and the editors when the phone
    is idle. A phone parses far less before the first screen can show. */
-const named = (load, name) => lazy(() => load().then((m) => ({ default: m[name] })));
+/* Once its file is in (the idle prefetch below), a page renders straight
+   away: React.lazy would still suspend on its first render and hold the
+   skeleton for its minimum time, which is most of a first chat open. Each
+   mount picks once, so a page that started lazy is never remounted. */
+const named = (load, name) => {
+  let Ready = null;
+  const preload = () => load().then((m) => (Ready = m[name]));
+  const Lazy = lazy(() => preload().then((C) => ({ default: C })));
+  function Page(props) {
+    const [C] = useState(() => Ready || Lazy);
+    return <C {...props} />;
+  }
+  Page.preload = preload;
+  return Page;
+};
 const loadChat = () => import("./pages/ChatPage.jsx");
 const loadForms = () => import("./components/forms.jsx");
 const loadLorebook = () => import("./components/LorebookForm.jsx");
@@ -298,7 +313,8 @@ function Nova({ data, setData }) {
      after launch, so opening one never waits on the file */
   useEffect(() => {
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
-    const h = idle(() => { loadChat(); loadForms(); loadLorebook(); });
+    /* with a timeout: a screen that animates without pause would otherwise never be idle */
+    const h = idle(() => { for (const P of [ChatPage, CharacterForm, PersonaForm, UniverseForm, LorebookForm, StoryPage]) P.preload().catch(() => {}); }, { timeout: 3000 });
     return () => (window.cancelIdleCallback || clearTimeout)(h);
   }, []);
 
@@ -337,10 +353,9 @@ function Nova({ data, setData }) {
      members are read for their cast as soon as the chat opens */
   const scopeStart = (kind) => {
     const picked = ["manual", "auto"].includes(data.settings.scopeDefault) ? data.settings.scopeDefault : null;
-    /* a universe is a living world: its cast keeps itself up to date and the
-       scene may play on by itself (Auto, with carry), unless you chose a
-       mode for new chats */
-    if (kind === "universe") return { scope: { mode: picked || "auto", carry: true, turns: 3 } };
+    /* a universe is a living world: its cast keeps itself up to date (Auto),
+       unless you chose a mode for new chats */
+    if (kind === "universe") return { scope: { mode: picked || "auto" } };
     return picked ? { scope: { mode: picked } } : {};
   };
   /* the phone new chats start with (phone.js), off unless you chose a level */
@@ -400,7 +415,7 @@ function Nova({ data, setData }) {
     const [host, ...rest] = picked;
     const mode = ["manual", "auto"].includes(data.settings.scopeDefault) ? data.settings.scopeDefault : "manual";
     startChat("character", host, personaId, {
-      scope: { mode, carry: true, cast: rest.map((c) => castMember({ id: uid(), name: c.name, characterId: c.id })) },
+      scope: { mode, cast: rest.map((c) => castMember({ id: uid(), name: c.name, characterId: c.id })) },
       ...(name?.trim() ? { title: name.trim() } : {}),
       ...extra,
     });
@@ -411,10 +426,9 @@ function Nova({ data, setData }) {
   /* on a wide window a chat opens beside the Chats list, wherever it was
      opened from, and closing it leaves the list */
   const split = desktop && page === "history";
-  /* the chat list is a drawer over an open chat: closed whenever a chat opens */
+  /* with a chat open the list is out of the way and the side rail can be hidden (the chat header's button) */
   const drawer = desktop && page === "chat";
-  const [listOpen, setListOpen] = useState(false);
-  useEffect(() => { setListOpen(false); }, [page, activeChatId]);
+  const [railHidden, setRailHidden] = useState(false);
   const navRef = useRef(navigate);
   navRef.current = navigate;
 
@@ -492,6 +506,14 @@ function Nova({ data, setData }) {
     navigate(kind, () => { setSwipeDir(null); setPage(id); });
   };
 
+  /* the fallback notice's button (lib/fallback.js): the list as a pop-up, wherever we are */
+  const [fallbackOpen, setFallbackOpen] = useState(false);
+  useEffect(() => {
+    const open = () => setFallbackOpen(true);
+    window.addEventListener("nova-open-fallback", open);
+    return () => window.removeEventListener("nova-open-fallback", open);
+  }, []);
+
   /* One place that decides what "back" means, used by both the Android
      hardware button and the browser back gesture. Returns false when
      there is nothing left to go back to. */
@@ -514,7 +536,7 @@ function Nova({ data, setData }) {
 
   /* ---- predictive back (Android 14+, NovaBackPlugin) ----
      While the back gesture is held, whatever back would close follows the
-     finger: a sheet sinks and shrinks, an editor or the chat slides toward
+     finger: a pop-up sinks and shrinks, an editor or the chat slides toward
      the edge and shrinks, showing the page it will return to underneath, and
      a tab slides toward Create. Letting go past the point commits it; going
      back cancels it and everything springs back. All by style, so a gesture
@@ -577,7 +599,7 @@ function Nova({ data, setData }) {
         layer = null;
         /* three-button navigation and older Android: no gesture, just back */
         if (!l?.el) { goBack(); return; }
-        tween(l.el, { x: l.kind === "sheet" ? 0 : l.kind === "tab" ? 120 : layoutViewport().width, yPercent: l.kind === "sheet" ? 100 : 0, opacity: 0, duration: .18, onComplete: () => {
+        tween(l.el, { x: l.kind === "sheet" ? 0 : l.kind === "tab" ? 120 : layoutViewport().width, ...(l.kind === "sheet" ? { scale: .92 } : {}), opacity: 0, duration: .18, onComplete: () => {
           goBack({ instant: true }); clear(l); setPeek(false);
         } });
       }),
@@ -728,7 +750,8 @@ function Nova({ data, setData }) {
       data-bubbles={ap.bubbles === "aligned" ? "aligned" : "full"}
       data-flow={ap.fx?.flow ? "1" : "0"}
       data-split={split ? "1" : undefined}
-      data-drawer={drawer ? (listOpen ? "open" : "closed") : undefined}
+      data-drawer={drawer ? "closed" : undefined}
+      data-rail={drawer ? (railHidden ? "hidden" : "shown") : undefined}
       data-scene={sceneSet ? "1" : undefined}
       style={{
         "--acc": light ? "#000" : "#e3e3e3",
@@ -739,6 +762,13 @@ function Nova({ data, setData }) {
       <WebUpdate prepare={async () => {
         do { await save(unsaved.current || data); } while (unsaved.current);
       }} />
+      {fallbackOpen && data && (
+        <FallbackPopup
+          settings={data.settings}
+          setS={(patch) => update((d) => ({ ...d, settings: { ...d.settings, ...patch } }))}
+          onClose={() => setFallbackOpen(false)}
+        />
+      )}
       {updateNotice && (
         <UpdateDialog
           detail={`Nova ${updateNotice.latest} · you have ${shortVersion(version)}`}
@@ -803,7 +833,6 @@ function Nova({ data, setData }) {
             </Suspense>
           </div>
         </Activity>
-        {drawer && <div className="nv-drawer-scrim" onClick={() => setListOpen(false)} aria-hidden />}
         {/* the right of the Chats list on a wide window, before a chat is open */}
         {split && page === "history" && (
           <div className="nv-split-empty" aria-hidden>
@@ -814,7 +843,7 @@ function Nova({ data, setData }) {
         <Activity mode={shows("settings") ? "visible" : "hidden"}>
           <div className={tabClass} ref={page === "settings" ? pageEl : undefined}>
             <Suspense fallback={<PageSkeleton />}>
-              <SettingsPage data={settingsData} update={update} />
+              <SettingsPage data={settingsData} update={update} goPage={goTab} />
             </Suspense>
           </div>
         </Activity>
@@ -840,8 +869,8 @@ function Nova({ data, setData }) {
               goSettings={() => navigate("close", () => setPage("settings"))}
               openChat={(id) => setActiveChatId(id)}
               onEdit={pageActions.edit}
-              onToggleList={drawer ? () => setListOpen((v) => !v) : undefined}
-              listOpen={listOpen}
+              onToggleRail={drawer ? () => setRailHidden((v) => !v) : undefined}
+              railHidden={railHidden}
               plain={plainChat ? (light ? "light" : "dark") : undefined}
             />
           </Suspense>

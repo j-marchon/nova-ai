@@ -4,7 +4,8 @@ import { createDeviceAccess } from "./bridge-devices.mjs";
    ============================================================
    Turns Google Antigravity (through the agy CLI, headless), Claude
    Pro/Max (through Claude Code on this computer), ChatGPT Plus/Pro (Codex)
-   subscriptions and the Gemini app (gemini.google.com, chat only) into one
+   subscriptions, the Gemini app (gemini.google.com, chat only) and Hoplite
+   (through its CLI) into one
    OpenRouter-compatible endpoint at http://localhost:5005/v1.
 
    - Claude and Antigravity run their own official CLI; the others sign in the way their official tool does
@@ -25,6 +26,8 @@ import { createDeviceAccess } from "./bridge-devices.mjs";
      NOVA_BRIDGE_CLAUDE_BIN the Claude Code program, if not found by itself
      NOVA_BRIDGE_TIMEOUT   seconds an upstream may stay silent (default 180)
      NOVA_BRIDGE_AGY_BIN   a Node script to run instead of agy (tests)
+     NOVA_BRIDGE_HOPLITE_BIN      a Node script to run instead of hoplite (tests)
+     NOVA_BRIDGE_HOPLITE_PROJECT  the Hoplite project id, if its CLI asks for one
      NOVA_BRIDGE_GEMINI_UA User-Agent sent to the Gemini app
      NOVA_BRIDGE_GEMINI_CONCURRENCY  replies the Gemini app may write at once (2)
      NOVA_BRIDGE_GEMINI_DELETE       set to 0 to keep each chat in the
@@ -42,8 +45,12 @@ import { fileURLToPath } from "node:url";
 import { exec, execFile } from "node:child_process";
 import { forgetGeminiBrowser, getGeminiCookies, learnGeminiModels } from "./gemini-cookies.mjs";
 import { GeminiWebSession, httpsRequest, parseCookieInput } from "./gemini-web.mjs";
-import { agyChat, agyModels, agyStatus, agyUsage } from "./agy-cli.mjs";
-import { claudeChat, claudeLogin, claudeModels, claudeStatus } from "./claude-code.mjs";
+import { agyChat, agyCredential, agyCredentialEmail, agyModels, agySignInWindow, agyStatus, agyUsage, agyUseCredential } from "./agy-cli.mjs";
+import { claudeChat, claudeLogin, claudeModels, claudeStatus, claudeUseConfig } from "./claude-code.mjs";
+import { INSTALL as HOPLITE_INSTALL, hopliteArchive, hopliteBinary, hopliteChat, hopliteKey, hopliteLastStatus, hopliteLogin, hopliteMissing, hopliteModels, hopliteSetup, hopliteStatus, hopliteUsage, hopliteUseKey } from "./hoplite-cli.mjs";
+import { cacheKey, findThread, keepThread, notesInline, resumePrompt, threadView } from "./threads.mjs";
+import { parseZedLine, zedAccount, zedChat, zedModels, zedSignIn } from "./zed.mjs";
+import { CLIS, cliChat, cliDeleteSession, cliInstalled, cliModels, kiloProfile, kiloSignIn } from "./opencode-cli.mjs";
 import {
   PROVIDER_IDS,
   SUBSCRIPTION_MODELS,
@@ -52,6 +59,7 @@ import {
   extractChatGptAccountId,
   jwtExpiry,
   modelEntry,
+  parseJwtClaims,
   nextPacificMidnight,
   pacificDay,
   parseCodexSseLine,
@@ -64,6 +72,7 @@ import {
   servedModelMatches,
   isGeminiRefusal,
   toGeminiWebPrompt,
+  cleanGeminiWebReply,
   toGoogleCodeAssistPayload,
 } from "../src/lib/subBridge.js";
 
@@ -100,7 +109,7 @@ const notConnected = (name) => new UpstreamError(`${name} is not connected. Conn
    picked up again straight away. */
 
 function loadStore() {
-  let store = { antigravity: null, claude: null, openai: null, "gemini-web": null, skipCli: [] };
+  let store = { antigravity: null, claude: null, openai: null, "gemini-web": null, hoplite: null, zed: null, opencode: null, kilo: null, skipCli: [] };
   try {
     if (fs.existsSync(AUTH_FILE)) {
       const saved = JSON.parse(fs.readFileSync(AUTH_FILE, "utf8"));
@@ -117,6 +126,7 @@ function loadStore() {
     throw new Error("Could not read the Bridge sign-in file. Restore it from a private backup.");
   }
   if (!Array.isArray(store.skipCli)) store.skipCli = [];
+  if (!store.reserves || typeof store.reserves !== "object") store.reserves = {};
   return store;
 }
 
@@ -164,12 +174,21 @@ function autoDiscoverCliCredentials() {
    keeps no token of it. A sign-in an older Bridge copied is dropped. */
 let authStore = loadStore();
 if (authStore.antigravity && authStore.antigravity.source !== "agy-cli") { authStore.antigravity = null; saveStore(); }
+if (authStore.claude?.configDir) claudeUseConfig(authStore.claude.configDir);
 
 /* Use a signed-in agy at once, unless signed out here. */
 async function discoverAgy() {
   if (authStore.antigravity || authStore.skipCli.includes("antigravity")) return;
   if (!(await agyStatus()).loggedIn || authStore.antigravity) return;
   authStore.antigravity = { source: "agy-cli" };
+  saveStore();
+}
+
+/* the same for a signed-in hoplite CLI */
+async function discoverHoplite() {
+  if (authStore.hoplite || authStore.skipCli.includes("hoplite")) return;
+  if (!(await hopliteStatus()).loggedIn || authStore.hoplite) return;
+  authStore.hoplite = { source: "hoplite-cli" };
   saveStore();
 }
 autoDiscoverCliCredentials();
@@ -180,12 +199,19 @@ const pendingFlows = new Map();
 /* Claude Code's own sign-in, as last checked (claudeStatus caches it): the
    Bridge only counts Claude connected while Claude Code is signed in too. */
 let claudeLive = null;
+/* the account agy is signed in to, read at most once a minute: the Bridge window names it */
+const agyLive = { at: 0, email: null };
+const checkAgy = () => {
+  if (Date.now() - agyLive.at < 60000) return;
+  agyLive.at = Date.now();
+  agyCredential().then((c) => { agyLive.email = agyCredentialEmail(c); }, () => {});
+};
 const checkClaude = () => claudeStatus().then((s) => { claudeLive = s; return s; }, () => null);
 
 const isConnected = (id) => {
   const s = authStore[id];
   if (id === "claude") return s?.source === "claude-code" && claudeLive?.loggedIn !== false;
-  return !!(s && (s.refresh_token || s.access_token || s.oauth_token || s.cookies?.["__Secure-1PSID"] || s.source === "codex-cli" || s.source === "agy-cli"));
+  return !!(s && (s.refresh_token || s.access_token || s.oauth_token || s.cookies?.["__Secure-1PSID"] || s.source === "codex-cli" || s.source === "agy-cli" || s.source === "hoplite-cli" || s.source === "opencode-cli" || s.source === "kilo-cli" || (s.source === "zed" && s.token)));
 };
 const connectedProviders = () => PROVIDER_IDS.filter(isConnected);
 
@@ -194,7 +220,16 @@ const connectedProviders = () => PROVIDER_IDS.filter(isConnected);
 const expiring = (at) => !at || Date.now() > Number(at) - 60000;
 
 /* settled once an Antigravity sign-in has been looked for (tests wait on it) */
-export const agyDiscovered = discoverAgy().catch(() => {});
+/* A Bridge stopped while a reserve agy account was signing in left agy on
+   that account, or signed out: the account in use goes back first. */
+async function finishAgyAdding() {
+  if (!authStore.agyAdding) return;
+  if (authStore.antigravity?.credential) await agyUseCredential(authStore.antigravity.credential);
+  delete authStore.agyAdding;
+  saveStore();
+}
+export const agyDiscovered = finishAgyAdding().catch(() => {}).then(discoverAgy).catch(() => {});
+export const hopliteDiscovered = discoverHoplite().catch(() => {});
 
 function upstreamFetch(address, init) {
   const url = new URL(address);
@@ -331,6 +366,18 @@ const LISTERS = {
       .filter((m) => m.slug && m.visibility === "list")
       .map((m) => modelEntry("openai", m.slug, { name: m.display_name, ctx: m.context_window }));
   },
+  async hoplite() {
+    return (await hopliteModels()).map((m) => modelEntry("hoplite", m.id, { name: m.name, ctx: m.ctx }));
+  },
+  async zed() {
+    return (await zedModels(authStore.zed)).map((m) => modelEntry("zed", m.id, { name: m.name, ctx: m.ctx }));
+  },
+  async opencode() {
+    return (await cliModels("opencode", HOME)).map((m) => modelEntry("opencode", m.id, { name: m.name, ctx: m.ctx }));
+  },
+  async kilo() {
+    return (await cliModels("kilo", HOME)).map((m) => modelEntry("kilo", m.id, { name: m.name, ctx: m.ctx }));
+  },
   async "gemini-web"() {
     await readyGemini();
     await geminiAppModels().catch(() => null);
@@ -340,9 +387,13 @@ const LISTERS = {
 
 /* What each connected subscription can say about its limits, for Nova's
    Usage tab. Antigravity reports a quota; the Gemini app only has what the
-   Bridge counted; Claude and ChatGPT report nothing here. `raw` adds the
+   Bridge counted; Hoplite reports its workspace's spend; Claude and ChatGPT
+   report nothing here. Every one carries the last limit it hit through the
+   Bridge (`limitHit`), and `bridge` the Bridge's own traffic. `raw` adds the
    quota fields exactly as Google sent them, to check the field names. */
 let quotaCache = null;
+/* by provider: { at, message } of the last refusal for a used-up limit */
+const limitHits = {};
 async function usagePayload({ raw = false } = {}) {
   const providers = {};
   for (const id of connectedProviders()) {
@@ -366,11 +417,22 @@ async function usagePayload({ raw = false } = {}) {
         byModel: u.byModel,
         limitHitAt: u.limitHitAt ? new Date(u.limitHitAt).toISOString() : null,
       };
+    } else if (id === "hoplite") {
+      try {
+        providers[id] = { connected: true, kind: "spend", ...(await hopliteUsage()) };
+      } catch (e) {
+        providers[id] = { connected: true, kind: "spend", error: e.message };
+      }
     } else {
       providers[id] = { connected: true, kind: "none" };
     }
+    if (limitHits[id]) providers[id].limitHit = limitHits[id];
   }
-  return { object: "usage", providers };
+  return {
+    object: "usage",
+    providers,
+    bridge: { startedAt: stats.startedAt, requests: stats.requests, errors: stats.errors, active: stats.active, connected: connectedProviders().length },
+  };
 }
 
 async function activeModelsList() {
@@ -444,11 +506,15 @@ const codexHeaders = (o) => ({
 const codexDeveloperModels = new Set();
 
 async function chatOpenAI(payload, model, ctx) {
+  /* the same key for every turn of a chat, as Codex sends its conversation
+     id: requests with one key go to the same prompt cache */
+  const key = cacheKey(model, payload.messages, chatOf(payload));
+  const messages = notesInline(payload.messages);
   const send = (o, asDeveloper) => upstreamFetch("https://chatgpt.com/backend-api/codex/responses", {
     method: "POST",
     signal: ctx.signal,
-    headers: { ...codexHeaders(o), "Content-Type": "application/json", Accept: "text/event-stream", session_id: crypto.randomUUID() },
-    body: JSON.stringify(toCodexResponsesPayload(payload.messages, model, payload, { asDeveloper })),
+    headers: { ...codexHeaders(o), "Content-Type": "application/json", Accept: "text/event-stream", session_id: key },
+    body: JSON.stringify({ ...toCodexResponsesPayload(messages, model, payload, { asDeveloper }), prompt_cache_key: key }),
   });
   let o = await ensureOpenAIAuth();
   let asDeveloper = codexDeveloperModels.has(model);
@@ -545,6 +611,8 @@ const GEMINI_MAX = Math.max(1, Number(process.env.NOVA_BRIDGE_GEMINI_CONCURRENCY
 const GEMINI_ROTATE_MS = 9 * 60000;
 /* the real browser's saved profile, for signing in (never the user's own) */
 const GEMINI_PROFILE = AUTH_FILE + ".browser";
+/* the browser profile of the account in use (a reserve has its own) */
+const geminiProfile = (s = authStore[GEMINI]) => s?.profile || GEMINI_PROFILE;
 /* Every reply is a conversation of its own in the Gemini app, so each one is
    deleted from the account's history once it has been read; set
    NOVA_BRIDGE_GEMINI_DELETE=0 to keep them. */
@@ -668,11 +736,11 @@ function renewGemini() {
     && pendingFlows.get(GEMINI)?.status !== "pending"
     && !learning
     && Date.now() - geminiRenewFailedAt > GEMINI_RENEW_PAUSE_MS
-    && (renewFromBrowser || (process.env.NOVA_BRIDGE_GEMINI_BROWSER !== "none" && fs.existsSync(GEMINI_PROFILE)));
+    && (renewFromBrowser || (process.env.NOVA_BRIDGE_GEMINI_BROWSER !== "none" && fs.existsSync(geminiProfile())));
   if (!can) return Promise.resolve(false);
   geminiRenewal = (async () => {
     try {
-      const r = await (renewFromBrowser ? renewFromBrowser() : getGeminiCookies({ profileDir: GEMINI_PROFILE, refresh: true }));
+      const r = await (renewFromBrowser ? renewFromBrowser() : getGeminiCookies({ profileDir: geminiProfile(), refresh: true }));
       if (!r?.cookies) throw new Error("the browser has no Google sign-in");
       await geminiSignedIn(r.cookies, r.authuser || 0, "browser");
       console.log(`   ${GEMINI}: renewed the sign-in from the browser.`);
@@ -725,7 +793,7 @@ function stopGeminiRotation() {
 
 /* Check the cookies against gemini.google.com before keeping them, as every
    other manual sign-in is checked. */
-async function geminiSignedIn(cookies, authuser, source) {
+async function geminiSignedIn(cookies, authuser, source, { reserve = false, profile } = {}) {
   if (!cookies?.["__Secure-1PSID"]) throw new UpstreamError("No __Secure-1PSID cookie in that. Copy it (and __Secure-1PSIDTS) from a browser signed in to gemini.google.com.", 400);
   const sess = new GeminiWebSession({ cookies, authuser, request: geminiTransport });
   try {
@@ -734,7 +802,9 @@ async function geminiSignedIn(cookies, authuser, source) {
     throw new UpstreamError(e.message, e.status || 400);
   }
   const prev = authStore[GEMINI];
-  signedIn(GEMINI, { cookies: sess.cookies, authuser: sess.authuser, source, models: prev?.models || [], stale: [], usage: prev?.usage });
+  const email = sess.email || undefined;
+  if (reserve) return signedIn(GEMINI, { cookies: sess.cookies, authuser: sess.authuser, source, profile, email, models: prev?.models || [], stale: [] }, true);
+  signedIn(GEMINI, { cookies: sess.cookies, authuser: sess.authuser, source, profile: profile ?? prev?.profile, email: email || prev?.email, models: prev?.models || [], stale: [], usage: prev?.usage });
   sess.onCookies = (c) => {
     if (authStore[GEMINI]) { authStore[GEMINI].cookies = c; saveStore(); }
   };
@@ -761,7 +831,7 @@ export function bridgeLearnModels() {
   if (learning) return learning;
   /* a background renewal has the same browser profile open: wait for it */
   learning = Promise.resolve(geminiRenewal).then(() => learnGeminiModels({
-    profileDir: GEMINI_PROFILE,
+    profileDir: geminiProfile(),
     /* the saved Google sign-in goes into that browser: Google refuses to sign in there */
     cookies: authStore[GEMINI]?.cookies,
     onModel: (m) => { try { bridgeGeminiModels(m); } catch (e) { console.warn(`   ${GEMINI}: could not keep ${m.slug}: ${e.message}`); } },
@@ -882,8 +952,7 @@ async function chatGeminiWeb(payload, slug, ctx) {
     if (!model) throw new UpstreamError(`The Gemini app has no model "${slug}" here. Known: default${known.size ? `, ${[...known.keys()].join(", ")}` : ""}.`, 404);
     if (model.stale) throw new UpstreamError(`The Gemini app stopped accepting ${model.slug}. Re-learn models in the Bridge window, or use gemini-web/default.`, 404);
   }
-  const prompt = toGeminiWebPrompt(payload.messages);
-  const into = estimateTokens(prompt);
+  const names = payload.nova_names && typeof payload.nova_names === "object" ? payload.nova_names : {};
   if (geminiActive >= GEMINI_MAX) status?.("Waiting for a free Gemini slot");
   const release = await geminiSlot(ctx.signal, payload.nova_priority === "reply");
   try {
@@ -894,10 +963,10 @@ async function chatGeminiWeb(payload, slug, ctx) {
         sentThoughts = p.thoughts;
       }
     };
-    const ask = () => withGeminiSignIn(async () => {
+    const ask = (prompt, context) => withGeminiSignIn(async () => {
       const g = await readyGemini(ctx.signal);
       try {
-        return { g, final: await g.stream({ prompt, header: model.header, signal: ctx.signal, onSnapshot: showThoughts }) };
+        return { g, final: await g.stream({ prompt, header: model.header, context, signal: ctx.signal, onSnapshot: showThoughts }) };
       } catch (e) {
         if (e.code === 1037) noteGeminiLimit();
         if ((e.code === 1050 || e.code === 1052) && model.header && !model.app) {
@@ -907,45 +976,101 @@ async function chatGeminiWeb(payload, slug, ctx) {
         throw geminiFail(e);
       }
     }, status);
-    /* Google sends the whole reply in one burst at the end (checked live, Dec
-       2026), so the text is held until then: holding costs nothing, and a
-       stock refusal can be asked again before Nova sees it */
-    status?.("Waiting for Gemini");
-    let { g, final } = await ask();
-    if (isGeminiRefusal(final.text)) {
-      /* refusals are partly chance: the same harmless prompt was refused once and answered the next time */
-      noteGeminiUse(model.slug, into, estimateTokens(final.text));
-      dropGeminiChat(g, final);
-      status?.("Gemini refused, asking again");
-      ({ g, final } = await ask());
-      if (isGeminiRefusal(final.text)) {
-        noteGeminiUse(model.slug, into, estimateTokens(final.text));
+    const sameChat = (a, b) => String(a || "").replace(/^c_/, "") === String(b || "").replace(/^c_/, "");
+    /* One reply: in the conversation `thread` continues (its last reply's
+       ids), or in a new one. Resolves the conversation for inThread. */
+    const reply = async (prompt, thread) => {
+      const into = estimateTokens(prompt);
+      const context = Array.isArray(thread?.context) ? thread.context : null;
+      /* Google sends the whole reply in one burst at the end (checked live,
+         Dec 2026), so the text is held until then: holding costs nothing,
+         and a stock refusal can be asked again before Nova sees it */
+      status?.("Waiting for Gemini");
+      let { g, final } = await ask(prompt, context);
+      /* a conversation the app would not continue came back as a new one:
+         never let a reply be written without its history (a 502 starts the
+         chat over in a new conversation, with all of it) */
+      if (context && !sameChat(final.cid, context[0])) {
         dropGeminiChat(g, final);
-        throw new UpstreamError(`The Gemini app refused this reply twice ("${final.text.trim()}"). Try again, change your last message, or pick another model.`, 422);
+        throw new UpstreamError("The Gemini app did not continue this chat's conversation.", 502);
       }
+      if (isGeminiRefusal(final.text)) {
+        /* refusals are partly chance: the same harmless prompt was refused once and answered the next time */
+        noteGeminiUse(model.slug, into, estimateTokens(final.text));
+        /* in a conversation, the refusal now sits in it: start the chat over instead */
+        if (context) throw new UpstreamError("The Gemini app refused this reply in the chat's conversation.", 502);
+        dropGeminiChat(g, final);
+        status?.("Gemini refused, asking again");
+        ({ g, final } = await ask(prompt, null));
+        if (isGeminiRefusal(final.text)) {
+          noteGeminiUse(model.slug, into, estimateTokens(final.text));
+          dropGeminiChat(g, final);
+          throw new UpstreamError(`The Gemini app refused this reply twice ("${final.text.trim()}"). Try again, change your last message, or pick another model.`, 422);
+        }
+      }
+      showThoughts(final);
+      const text = cleanGeminiWebReply(final.text, names);
+      if (text) ctx.emit({ content: text });
+      /* the app names the model that answered: a header it no longer honours
+         falls back to the account's default without any error (Auto picks one
+         for itself) */
+      if (model.header && !(model.app && model.slug === "auto") && !servedModelMatches(final.model, model.name || model.slug)) {
+        console.warn(`   ${GEMINI}: asked for ${model.slug} but the Gemini app answered with "${final.model}".${model.app ? (model.locked ? " This plan does not include it." : "") : " Its model header may be stale: re-learn models in the Bridge window."}`);
+      }
+      const out = estimateTokens(final.text) + estimateTokens(final.thoughts);
+      ctx.emit({ finishReason: "stop", usage: { prompt_tokens: into, completion_tokens: out, total_tokens: into + out } });
+      geminiProblem(null);
+      noteGeminiUse(model.slug, into, out);
+      return { g, final, id: final.cid || null, answer: text, extra: { context: [final.cid, final.rid, final.rcid] } };
+    };
+    if (chatOf(payload)) {
+      /* a chat keeps one conversation in the app; one the Bridge lets go of is deleted */
+      const forget = (t) => geminiDelete() && readyGemini().then((g) => g.deleteChat(t.id));
+      await inThread(GEMINI, model.slug, payload, reply, forget);
+    } else {
+      /* memory, scene notes, the phone: one-off, out of the history at once */
+      const { g, final } = await reply(toGeminiWebPrompt(payload.messages, names), null);
+      dropGeminiChat(g, final);
     }
-    showThoughts(final);
-    if (final.text) ctx.emit({ content: final.text });
-    /* the app names the model that answered: a header it no longer honours
-       falls back to the account's default without any error (Auto picks one
-       for itself) */
-    if (model.header && !(model.app && model.slug === "auto") && !servedModelMatches(final.model, model.name || model.slug)) {
-      console.warn(`   ${GEMINI}: asked for ${model.slug} but the Gemini app answered with "${final.model}".${model.app ? (model.locked ? " This plan does not include it." : "") : " Its model header may be stale: re-learn models in the Bridge window."}`);
-    }
-    const out = estimateTokens(final.text) + estimateTokens(final.thoughts);
-    ctx.emit({ finishReason: "stop", usage: { prompt_tokens: into, completion_tokens: out, total_tokens: into + out } });
-    geminiProblem(null);
-    noteGeminiUse(model.slug, into, out);
-    dropGeminiChat(g, final);
   } finally {
     release();
   }
 }
 
+/* Zed: the chat's own thread id at Zed, which is also OpenAI's prompt cache
+   key, so each turn reads the chat's opening from the cache (zed.mjs) */
+async function chatZed(payload, model, ctx) {
+  if (!isConnected("zed")) throw notConnected("Zed");
+  const thread = `nova-${cacheKey(model, payload.messages, chatOf(payload))}`;
+  const request = toCodexResponsesPayload(notesInline(payload.messages), model, payload);
+  /* Zed's OpenAI models start at low */
+  if (request.reasoning?.effort === "minimal") request.reasoning.effort = "low";
+  ctx.status("Waiting for Zed");
+  const res = await zedChat({ account: authStore.zed, model, request, thread, signal: ctx.signal });
+  ctx.open();
+  await streamLines(res, ctx.signal, (line) => {
+    const p = parseZedLine(line);
+    if (!p) return;
+    if (p.status) return ctx.status(p.status);
+    if (p.error) throw Object.assign(new UpstreamError(`Zed: ${p.error}`, /limit|quota|rate|429|payment/i.test(`${p.code} ${p.error}`) ? 429 : 502), { retryAfter: p.retryAfter });
+    ctx.emit(p);
+  });
+}
+
+/* OpenCode and Kilo: one CLI session per chat (opencode-cli.mjs), kept
+   when the model changes, since the CLI switches models within a session */
+const chatCli = (kind) => async (payload, model, ctx) => {
+  if (!isConnected(kind)) throw notConnected(CLIS[kind].name);
+  ctx.status(`Waiting for ${CLIS[kind].name}`);
+  const ask = (prompt, thread) => cliChat(kind, { home: HOME, model, prompt, session: thread?.id, signal: ctx.signal, emit: ctx.emit, open: ctx.open, status: ctx.status });
+  await inThread(kind, "session", payload, ask, (t) => cliDeleteSession(kind, HOME, t.id));
+};
+
 async function chatClaude(payload, model, ctx) {
   const s = await checkClaude();
   if (!s?.loggedIn) throw new UpstreamError(s?.installed === false ? "Claude Code is not installed on the Bridge's computer." : "Claude Code is signed out. Connect Claude again in the Bridge window.", 401);
-  const { system, prompt } = toClaudeCodePrompt(payload.messages);
+  const { system, prompt } = toClaudeCodePrompt(notesInline(payload.messages));
+  ctx.status("Starting Claude");
   await claudeChat({ system, prompt, model, signal: ctx.signal, emit: ctx.emit, open: ctx.open });
 }
 
@@ -956,7 +1081,11 @@ async function chatAgy(payload, model, ctx) {
   /* agy lists models for a suspended account too; only a reply says so. The
      Bridge window then shows why instead of a green dot. */
   try {
-    await agyChat({ prompt: toGeminiWebPrompt(payload.messages), model, signal: ctx.signal, emit: ctx.emit, open: ctx.open });
+    ctx.status("Antigravity is working on the reply");
+    await inThread("antigravity", model, payload, async (prompt, thread) => {
+      const r = await agyChat({ prompt, model, conversation: thread?.id, signal: ctx.signal, emit: ctx.emit, open: ctx.open });
+      return { id: r.conversationId, answer: r.answer };
+    });
     if (authStore.antigravity?.problem) { delete authStore.antigravity.problem; saveStore(); }
   } catch (e) {
     if (e.status === 403 && authStore.antigravity) { authStore.antigravity.problem = e.message; saveStore(); }
@@ -964,8 +1093,212 @@ async function chatAgy(payload, model, ctx) {
   }
 }
 
+/* Every open Hoplite thread keeps a cloud sandbox, and a workspace may keep
+   only a few (about five, seen Dec 2026). The Bridge keeps only the most
+   recent chat's thread open and archives the rest; a chat coming back
+   unarchives its thread. A request with no chat (memory, the scene notes,
+   the phone) is archived as soon as it is answered. */
+const HOPLITE_LIVE = 1;
+const archiveHoplite = (t) => {
+  if (t.archived) return;
+  t.archived = true;
+  return hopliteArchive(t.id).then((done) => { if (!done) t.archived = false; }, (e) => { t.archived = false; console.warn(`   hoplite: could not archive a thread (${e.message}).`); });
+};
+function tidyHoplite(account) {
+  const open = (account?.threads || []).filter((t) => !t.archived && !threadsBusy.has(t.id));
+  const keep = open.filter((t) => t.chat).slice(0, HOPLITE_LIVE);
+  const out = open.filter((t) => !keep.includes(t));
+  for (const t of out) archiveHoplite(t);
+  if (out.length) saveStore();
+}
+
+async function chatHoplite(payload, model, ctx) {
+  if (!isConnected("hoplite")) throw notConnected("Hoplite");
+  const s = await hopliteStatus();
+  if (!s.loggedIn) throw new UpstreamError(s.installed === false ? HOPLITE_INSTALL : "Hoplite is signed out. Run hoplite login on the Bridge's computer, then connect it again.", 401);
+  ctx.status("Waiting for Hoplite's agent");
+  const ask = async (prompt, thread) => {
+    if (thread?.archived) {
+      ctx.status("Reopening this chat's Hoplite thread");
+      /* a thread Hoplite no longer has: a 502, so a new one is started */
+      await hopliteArchive(thread.id, false).catch((e) => { throw new UpstreamError(e.message, 502); });
+      thread.archived = false;
+    }
+    const r = await hopliteChat({ prompt, model, resume: thread?.id, signal: ctx.signal, emit: ctx.emit, open: ctx.open, status: ctx.status });
+    return { id: r.threadId, answer: r.answer, extra: { archived: false } };
+  };
+  const account = authStore.hoplite;
+  try {
+    await inThread("hoplite", model, payload, ask, archiveHoplite);
+  } catch (e) {
+    if (!e.sandbox) throw e;
+    /* the sandbox limit: free the Bridge's own open threads, then once more */
+    const mine = (account?.threads || []).filter((t) => !t.archived && !threadsBusy.has(t.id));
+    if (!mine.length) throw new UpstreamError("Hoplite's sandbox limit is reached: too many open threads, each keeping a sandbox. Archive old threads at hoplite.sh, then try again.", 503);
+    ctx.status("Freeing Hoplite sandboxes");
+    await Promise.all(mine.map(archiveHoplite));
+    saveStore();
+    await inThread("hoplite", model, payload, ask, archiveHoplite);
+  } finally {
+    tidyHoplite(authStore.hoplite === account ? account : null);
+  }
+}
+
+/* Nova's id for the chat a reply belongs to (only a chat reply carries one) */
+const chatOf = (payload) => (typeof payload?.nova_chat === "string" && /^[\w-]{1,100}$/.test(payload.nova_chat) ? payload.nova_chat : null);
+
+/* A reply in the chat's own thread on the service (threads.mjs): resumed
+   with only what is new when the chat continues one, else a new thread with
+   the whole chat. `ask(prompt, thread)` (the thread entry, or null) resolves
+   { id, answer, extra }; nothing reaches Nova until it succeeds, so a thread
+   the service no longer has is forgotten and the reply asked again in a new
+   one. `drop(thread)` gets each thread the Bridge stops keeping. The threads
+   are kept with the account they belong to; resolves the kept entry. */
+const threadsBusy = new Set();
+async function inThread(provider, key, payload, ask, drop = () => {}) {
+  const names = payload.nova_names || {};
+  const chat = chatOf(payload);
+  const account = authStore[provider];
+  const view = threadView(payload.messages);
+  const found = account && findThread(account.threads, key, view, threadsBusy, chat);
+  const forget = (gone) => {
+    for (const t of gone) { try { Promise.resolve(drop(t)).catch(() => {}); } catch {} }
+  };
+  let out;
+  if (found) {
+    threadsBusy.add(found.thread.id);
+    try {
+      out = await ask(resumePrompt(view, found, names), found.thread);
+    } catch (e) {
+      if (e.name === "AbortError" || (e.status && e.status !== 502)) throw e;
+      account.threads = account.threads.filter((t) => t.id !== found.thread.id);
+      forget([found.thread]);
+      out = await ask(toGeminiWebPrompt(payload.messages, names), null);
+    } finally {
+      threadsBusy.delete(found.thread.id);
+    }
+  } else {
+    out = await ask(toGeminiWebPrompt(payload.messages, names), null);
+  }
+  /* a reply that came back after the account changed belongs to none */
+  if (!out?.id || authStore[provider] !== account) return null;
+  const before = account.threads || [];
+  account.threads = keepThread(before, { id: out.id, key, view, reply: out.answer, chat, extra: out.extra });
+  forget(before.filter((t) => !account.threads.some((k) => k.id === t.id)));
+  saveStore();
+  return account.threads[0];
+}
+
+/* ---------- Reserve accounts ----------
+
+   A service can have reserve accounts (the + by Disconnect in the Bridge
+   window): authStore.reserves[id], in order. When the account in use runs
+   out (a 429), the next one takes over and the reply is asked again; the
+   one that ran out goes to the back of the line, so by the time its turn
+   comes round again its limit has usually reset. */
+const RESERVES = new Set(["antigravity", "hoplite", "openai", "claude", "zed", GEMINI]);
+
+/* make `entry` the account in use */
+async function useAccount(id, entry) {
+  if (id === "hoplite") await hopliteUseKey(entry.key);
+  if (id === "antigravity") {
+    /* agy renews its token in place: the account leaving keeps the renewed one,
+       unless agy is on another account by now (someone signed it in by hand) */
+    const out = authStore.antigravity;
+    const now = await agyCredential();
+    if (out && now && out.email && agyCredentialEmail(now) === out.email) out.credential = now;
+    if (!entry.credential) throw new Error("That Antigravity account has no saved sign-in. Remove it and add it again.");
+    await agyUseCredential(entry.credential);
+    agyLive.at = 0;
+  }
+  if (id === "claude") { claudeUseConfig(entry.configDir); claudeLive = null; }
+  authStore[id] = entry;
+  modelCache.delete(id);
+  if (id === GEMINI) { geminiSess = null; geminiAppList = null; }
+  saveStore();
+}
+
+/* what an account leaves on this computer, removed with it */
+function forgetAccount(id, entry) {
+  if (id === "claude" && entry?.configDir?.startsWith(`${AUTH_FILE}.claude-`)) fs.rmSync(entry.configDir, { recursive: true, force: true });
+  if (id === GEMINI && entry?.source === "browser") forgetGeminiBrowser(geminiProfile(entry)).catch(() => {});
+}
+
+/* `used` ran out: the next reserve takes over. True when another account is
+   in use now (a reply alongside may have switched already). */
+async function nextAccount(id, used) {
+  if (authStore[id] !== used) return !!authStore[id];
+  const [next, ...rest] = authStore.reserves[id] || [];
+  if (!next) return false;
+  try {
+    await useAccount(id, next);
+  } catch (e) {
+    console.warn(`   ${id}: could not switch to the reserve account (${e.message}).`);
+    return false;
+  }
+  authStore.reserves[id] = [...rest, used];
+  saveStore();
+  console.log(`   ${id}: usage ran out, switched to the next account.`);
+  return true;
+}
+
+/* Antigravity's reserve: agy keeps one sign-in for the whole computer (one
+   keyring entry, agy-cli.mjs). The one in use is saved, agy is signed out
+   and opened for the user to sign in to the other Google account; once that
+   window closes, the new sign-in is saved as the reserve and the one in use
+   is written back. Waiting for the window to close matters: an agy still
+   running would write its account's renewed token over the one restored. */
+const AGY_ADD_MS = 15 * 60000;
+function addAgyAccount() {
+  const current = pendingFlows.get("antigravity");
+  if (current?.status === "pending") return publicFlow(current);
+  const say = (message) => pendingFlows.set("antigravity", { status: "pending", message });
+  say("Signing agy out for a moment…");
+  (async () => {
+    const inUse = authStore.antigravity;
+    const now = await agyCredential();
+    if (!now) throw new Error("agy is signed out on this computer, so there is no account to keep. Run agy and sign in first.");
+    inUse.credential = now;
+    inUse.email = agyCredentialEmail(now);
+    authStore.agyAdding = true;
+    saveStore();
+    let added = null;
+    let watch = null;
+    try {
+      await agyUseCredential(null);
+      const window = agySignInWindow();
+      say(window
+        ? "Sign in to the other Google account in the agy window that opened, then close that window."
+        : "Run agy in a terminal, sign in to the other Google account, then quit agy.");
+      const signedInAs = () => agyCredential().then((c) => (c && agyCredentialEmail(c) !== inUse.email ? c : null), () => null);
+      /* the window says who signed in; without one, the sign-in appearing is the end */
+      const done = window || new Promise((resolve) => { const t = setInterval(async () => { if (await signedInAs()) { clearInterval(t); setTimeout(resolve, 5000); } }, 3000); });
+      watch = setInterval(async () => {
+        const c = await signedInAs();
+        if (c && window) say(`Signed in as ${agyCredentialEmail(c) || "the other account"}. Close the agy window to finish.`);
+      }, 3000);
+      await Promise.race([done, new Promise((_, reject) => setTimeout(() => reject(new Error("The sign-in took too long. Close agy and try again.")), AGY_ADD_MS).unref?.())]);
+      added = await agyCredential();
+    } finally {
+      clearInterval(watch);
+      await agyUseCredential(inUse.credential);
+      delete authStore.agyAdding;
+      saveStore();
+    }
+    if (!added) throw new Error("agy closed before signing in. Nothing changed.");
+    const email = agyCredentialEmail(added);
+    if (!email || [inUse, ...(authStore.reserves.antigravity || [])].some((a) => a?.email === email)) throw new Error("That Google account is already connected. Sign in to another one.");
+    signedIn("antigravity", { source: "agy-cli", credential: added, email }, true);
+  })().catch((e) => pendingFlows.set("antigravity", { status: "error", message: e.message }));
+  return publicFlow(pendingFlows.get("antigravity"));
+}
+
 const CHAT = {
   antigravity: chatAgy,
+  hoplite: chatHoplite,
+  zed: chatZed,
+  opencode: chatCli("opencode"),
+  kilo: chatCli("kilo"),
   claude: chatClaude,
   openai: chatOpenAI,
   [GEMINI]: chatGeminiWeb,
@@ -993,7 +1326,13 @@ function openBrowser(url) {
   });
 }
 
-const signedIn = (id, entry) => {
+const signedIn = (id, entry, reserve = false) => {
+  if (reserve) {
+    authStore.reserves[id] = [...(authStore.reserves[id] || []), entry];
+    saveStore();
+    pendingFlows.set(id, { status: "complete", message: "Reserve account added. When the first one's usage runs out, the Bridge switches to it by itself." });
+    return;
+  }
   authStore[id] = entry;
   authStore.skipCli = authStore.skipCli.filter((p) => p !== id);
   modelCache.delete(id);
@@ -1025,7 +1364,7 @@ function pollDevice(id, flow, attempt) {
   setTimeout(tick, flow.interval).unref();
 }
 
-async function startOpenAIDeviceFlow() {
+async function startOpenAIDeviceFlow(reserve = false) {
   const res = await upstreamFetch("https://auth.openai.com/api/accounts/deviceauth/usercode", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1062,14 +1401,16 @@ async function startOpenAIDeviceFlow() {
       code_verifier: d.code_verifier,
     });
     if (!tr.ok || !tok.access_token) return { error: tok.error_description || tok.error || `ChatGPT token exchange failed (${tr.status}).` };
+    const account = extractChatGptAccountId(tok) || "";
+    if (reserve && account && [authStore.openai, ...(authStore.reserves.openai || [])].some((a) => a?.account_id === account)) return { error: "That ChatGPT account is already connected. Enter the code while signed in to another account." };
     signedIn("openai", {
       access_token: tok.access_token,
       refresh_token: tok.refresh_token || "",
       id_token: tok.id_token || "",
-      account_id: extractChatGptAccountId(tok) || "",
+      account_id: account,
       expires_at: Date.now() + Number(tok.expires_in || 3600) * 1000,
       source: "device-flow",
-    });
+    }, reserve);
     return "done";
   });
   return publicFlow(flow);
@@ -1081,23 +1422,146 @@ const publicFlow = (f) => (f ? { status: f.status, user_code: f.user_code, verif
 /* non-admin devices see only the coarse state, never the sign-in URL or device code */
 const coarseFlow = (f) => (f ? { status: f.status } : null);
 
+/* OpenCode and Kilo: the CLI on this computer, with every provider it is
+   signed in to. Kilo signs in to its own account first, when it is not. */
+function startCli(kind, { window } = {}) {
+  const { name, install } = CLIS[kind];
+  if (!window) throw new UpstreamError(`Connect ${name} in the Bridge window on the computer running it.`, 400);
+  const current = pendingFlows.get(kind);
+  if (current?.status === "pending") return publicFlow(current);
+  if (!cliInstalled(kind)) throw new UpstreamError(`${name} is not installed on this computer. Install it (${install}), then select Sign in again.`, 400);
+  pendingFlows.set(kind, { status: "pending", message: `Starting ${name} on this computer…` });
+  (async () => {
+    if (kind === "kilo") {
+      await kiloSignIn(HOME, ({ url, code }) => {
+        pendingFlows.set(kind, { status: "pending", message: "Approve the sign-in to Kilo in the browser.", url, ...(code ? { user_code: code } : {}) });
+        openBrowser(url);
+      });
+    }
+    if (!(await cliModels(kind, HOME)).length) throw new Error(`${name} has no models. Sign in to a provider in it (${kind} auth login), then select Sign in again.`);
+    signedIn(kind, { source: `${kind}-cli`, ...(kind === "kilo" ? { email: await kiloProfile(HOME) } : {}) });
+  })().catch((e) => pendingFlows.set(kind, { status: "error", message: e.message }));
+  return publicFlow(pendingFlows.get(kind));
+}
+
 const START = {
+  opencode: (o) => startCli("opencode", o),
+  kilo: (o) => startCli("kilo", o),
   /* Antigravity (the app or agy) signed in on this computer is used at once;
      otherwise Google's sign-in page, when this build has the client for it */
   /* Only agy signed in on this computer: run it once to sign in, then select Sign in */
-  async antigravity() {
+  async antigravity({ reserve } = {}) {
+    if (reserve) return addAgyAccount();
     const st = await agyStatus({ fresh: true });
     if (!st.installed) throw new UpstreamError("Antigravity (agy) is not installed on this computer.", 400);
     if (!st.loggedIn) throw new UpstreamError("Run agy once on this computer and sign in, then select Sign in again.", 400);
     signedIn("antigravity", { source: "agy-cli" });
     return publicFlow(pendingFlows.get("antigravity"));
   },
+  /* Zed's own browser sign-in: zed.dev hands the token back to a port on
+     this computer, so it starts here, from the Bridge window */
+  async zed({ local, reserve } = {}) {
+    if (!local) throw new UpstreamError("Sign in to Zed from the Bridge window on the computer running it.", 400);
+    const current = pendingFlows.get("zed");
+    if (current?.status === "pending") return publicFlow(current);
+    const say = (message, extra = {}) => pendingFlows.set("zed", { status: "pending", message, ...extra });
+    say("Opening Zed's sign-in in the browser…");
+    zedSignIn({
+      open: (url) => {
+        say(reserve ? "Approve the sign-in in the browser, signed in to the other account." : "Approve the sign-in in the browser.", { url });
+        openBrowser(url);
+      },
+    }).then(async (creds) => {
+      if (reserve && [authStore.zed, ...(authStore.reserves.zed || [])].some((a) => a?.user === creds.user)) throw new Error("That Zed account is already connected. Sign in with another one.");
+      const who = await zedAccount(creds);
+      signedIn("zed", { source: "zed", ...creds, org: who.org, login: who.login, plan: who.plan }, reserve);
+    }).catch((e) => pendingFlows.set("zed", { status: "error", message: e.message }));
+    return publicFlow(pendingFlows.get("zed"));
+  },
+  /* One click: on Windows Hoplite is set up in WSL if it is not yet, then
+     its device sign-in opens in the browser; once approved, it is connected.
+     A CLI already signed in is used at once. Nothing is installed before
+     the user agrees to it in the Bridge window (`consent`). */
+  async hoplite({ window, consent, reserve } = {}) {
+    if (!window) throw new UpstreamError("Connect Hoplite in the Bridge window on the computer running it.", 400);
+    const current = pendingFlows.get("hoplite");
+    if (current?.status === "pending") return publicFlow(current);
+    const say = (message, extra = {}) => pendingFlows.set("hoplite", { status: "pending", message, ...extra });
+    const wsl = !!hopliteBinary()?.wsl;
+    const login = () => hopliteLogin({ onUrl: (url) => {
+      const code = new URL(url).searchParams.get("user_code");
+      const where = reserve ? "Approve the sign-in in the browser, signed in to the other Hoplite account." : "Approve the sign-in in the browser.";
+      say(code ? `${where} The page should show this code.` : where, { url, ...(code ? { user_code: code } : {}) });
+      /* in WSL the CLI cannot open the browser itself */
+      if (wsl) openBrowser(url);
+    } });
+    say("Checking Hoplite on this computer…");
+    /* A reserve: the CLI signs in to the other account, its key is kept, and
+       the account in use gets its own key back */
+    if (reserve) {
+      (async () => {
+        const inUse = authStore.hoplite;
+        inUse.key ||= await hopliteKey();
+        if (!inUse.key) throw new Error("Could not read the key of the Hoplite account in use, so it could not be kept while another signs in.");
+        inUse.org = (await hopliteStatus({ fresh: true })).org || inUse.org;
+        saveStore();
+        say("Opening Hoplite's sign-in in the browser…");
+        await login();
+        const key = await hopliteKey();
+        const org = (await hopliteStatus({ fresh: true })).org;
+        await hopliteUseKey(inUse.key);
+        if (!key) throw new Error("Hoplite's sign-in finished, but its key could not be read.");
+        if ([inUse, ...(authStore.reserves.hoplite || [])].some((a) => a?.key === key)) throw new Error("That Hoplite account is already connected. Approve the sign-in while signed in to another account.");
+        signedIn("hoplite", { source: "hoplite-cli", key, ...(org ? { org } : {}) }, true);
+      })().catch((e) => pendingFlows.set("hoplite", { status: "error", message: e.message }));
+      return publicFlow(pendingFlows.get("hoplite"));
+    }
+    (async () => {
+      let st = await hopliteStatus({ fresh: true });
+      if (!st.loggedIn) {
+        const missing = await hopliteMissing();
+        if (missing.length && !consent) {
+          const cli = missing.includes("hoplite");
+          const pkgs = missing.filter((m) => m !== "hoplite");
+          pendingFlows.set("hoplite", {
+            status: "consent",
+            message: `${cli ? "Hoplite's CLI is not installed yet." : "Hoplite needs a few more pieces."} The Bridge will install, inside WSL (the Linux on this computer): ${[cli && "Hoplite's CLI (from hoplite.sh)", pkgs.length && `${pkgs.join(", ")} (from Debian), so its sign-in can be saved`].filter(Boolean).join(" and ")}. It takes about a minute; nothing on Windows changes.`,
+          });
+          return;
+        }
+        if (missing.length) await hopliteSetup({ onStatus: say });
+        st = await hopliteStatus({ fresh: true });
+        if (!st.installed) throw new Error(HOPLITE_INSTALL);
+      }
+      if (!st.loggedIn) {
+        say("Opening Hoplite's sign-in in the browser…");
+        await login();
+      }
+      signedIn("hoplite", { source: "hoplite-cli" });
+    })().catch((e) => pendingFlows.set("hoplite", { status: "error", message: e.message }));
+    return publicFlow(pendingFlows.get("hoplite"));
+  },
   /* Only from the Bridge window, after its warning: Claude Code signs in
      in the browser (or is signed in already), then the Bridge counts it. */
-  async claude({ window } = {}) {
+  async claude({ window, reserve } = {}) {
     if (!window) throw new UpstreamError("Connect Claude in the Bridge window on the computer running it.", 400);
     const current = pendingFlows.get("claude");
     if (current?.status === "pending") return publicFlow(current);
+    /* a reserve signs in with a config folder of its own */
+    if (reserve) {
+      const config = `${AUTH_FILE}.claude-${crypto.randomBytes(4).toString("hex")}`;
+      const inUse = claudeLive?.email || (await claudeStatus()).email;
+      pendingFlows.set("claude", { status: "pending", message: "Finish signing in in the browser, signed in to the other Claude account." });
+      claudeLogin({ config, onUrl: (url) => { const f = pendingFlows.get("claude"); if (f?.status === "pending") pendingFlows.set("claude", { ...f, url }); } }).then((st) => {
+        const emails = [inUse, ...(authStore.reserves.claude || []).map((a) => a.email)];
+        if (st.email && emails.includes(st.email)) throw new Error("That Claude account is already connected. Sign in with another one.");
+        signedIn("claude", { source: "claude-code", plan: st.plan || "", email: st.email || "", configDir: config }, true);
+      }).catch((e) => {
+        fs.rmSync(config, { recursive: true, force: true });
+        pendingFlows.set("claude", { status: "error", message: e.message });
+      });
+      return publicFlow(pendingFlows.get("claude"));
+    }
     const s = await claudeStatus({ fresh: true });
     claudeLive = s;
     if (!s.installed) throw new UpstreamError("Claude Code is not installed on this computer.", 400);
@@ -1108,14 +1572,14 @@ const START = {
     return publicFlow(pendingFlows.get("claude"));
   },
   /* the Codex sign-in on this computer is used at once; otherwise a device code */
-  async openai() {
-    if (!readJson(CODEX_AUTH())?.tokens?.refresh_token) return startOpenAIDeviceFlow();
+  async openai({ reserve } = {}) {
+    if (reserve || !readJson(CODEX_AUTH())?.tokens?.refresh_token) return startOpenAIDeviceFlow(reserve);
     signedIn("openai", { source: "codex-cli" });
     return publicFlow(pendingFlows.get("openai"));
   },
   /* The user's own browser, on this computer only: Firefox's Google sign-in, or
      Chrome/Edge/Brave opened for signing in (Google refuses embedded windows). */
-  async [GEMINI]({ local } = {}) {
+  async [GEMINI]({ local, reserve } = {}) {
     if (!local) throw new UpstreamError("Sign in from the Bridge window on the computer running it, or paste your gemini.google.com cookies below.", 400);
     if (!browserSignIn && process.env.NOVA_BRIDGE_GEMINI_BROWSER === "none") throw new UpstreamError("Browser sign-in is switched off: paste your gemini.google.com cookies instead.", 400);
     /* Connect pressed again while the browser is open: the same sign-in, not a second */
@@ -1123,10 +1587,13 @@ const START = {
     if (current?.status === "pending" && !current.retry) return publicFlow(current);
     pendingFlows.set(GEMINI, { status: "pending", message: "Looking for your Google sign-in…" });
     const say = (message) => { if (pendingFlows.get(GEMINI)?.status === "pending") pendingFlows.set(GEMINI, { status: "pending", message }); };
-    const fetchCookies = (skipSaved) => (browserSignIn ? browserSignIn({ skipSaved }) : getGeminiCookies({ profileDir: GEMINI_PROFILE, interactive: true, onStatus: say, skipSaved }));
+    /* a reserve signs in in a browser profile of its own */
+    const profile = reserve ? `${GEMINI_PROFILE}-${crypto.randomBytes(4).toString("hex")}` : geminiProfile();
+    if (reserve) say("Sign in to the other Google account in the browser window, then close it.");
+    const fetchCookies = (skipSaved) => (browserSignIn ? browserSignIn({ skipSaved, profile }) : getGeminiCookies({ profileDir: profile, interactive: true, onStatus: say, skipSaved }));
     const use = (r) => {
       if (r?.retryMessage) pendingFlows.set(GEMINI, { status: "pending", retry: true, message: r.retryMessage });
-      else return geminiSignedIn(r?.cookies, r?.authuser || 0, "browser");
+      else return geminiSignedIn(r?.cookies, r?.authuser || 0, "browser", { reserve, profile });
     };
     /* a background renewal has the same browser profile open: wait for it */
     Promise.resolve(geminiRenewal)
@@ -1137,7 +1604,10 @@ const START = {
         say("That sign-in has ended. Sign in to Google in the browser window, then close it.");
         return Promise.resolve(fetchCookies(true)).then(use);
       }))
-      .catch((e) => pendingFlows.set(GEMINI, { status: "error", message: e.message }));
+      .catch((e) => {
+        if (reserve) forgetGeminiBrowser(profile).catch(() => {});
+        pendingFlows.set(GEMINI, { status: "error", message: e.message });
+      });
     return publicFlow(pendingFlows.get(GEMINI));
   },
 };
@@ -1420,7 +1890,18 @@ async function handleChat(req, res) {
   };
 
   try {
-    await CHAT[route.provider](payload, route.upstreamModel, ctx);
+    /* a used-up account hands over to the next reserve, once per account */
+    for (let tries = 1 + (authStore.reserves[route.provider]?.length || 0); ; ) {
+      const used = authStore[route.provider];
+      try {
+        await CHAT[route.provider](payload, route.upstreamModel, ctx);
+        break;
+      } catch (e) {
+        if (e.status !== 429 || text || reasoning || abort.signal.aborted || --tries < 1 || !(await nextAccount(route.provider, used))) throw e;
+        ctx.status("That account ran out, switching to the next one");
+      }
+    }
+    delete limitHits[route.provider];
     clearTimeout(idle);
     if (!text && finish === "content_filter") throw new UpstreamError("The reply was blocked by the provider's safety filter.", 422);
     if (!text && !reasoning) throw new UpstreamError("The model sent back an empty reply.", 502);
@@ -1444,6 +1925,7 @@ async function handleChat(req, res) {
     if (abort.signal.aborted && !timedOut) return res.end();
     const status = timedOut ? 504 : e.status || 502;
     const msg = timedOut ? `The upstream sent nothing for ${IDLE_MS / 1000}s.` : e.message || "Upstream subscription request failed.";
+    if (status === 429) limitHits[route.provider] = { at: new Date().toISOString(), message: msg.slice(0, 200) };
     /* never the upstream's own words: they can quote the conversation */
     console.warn(`Upstream request failed (HTTP ${status}) for ${model}${e.reason ? `: ${e.reason}` : ""}.`);
     if (opened && isStream) {
@@ -1461,7 +1943,7 @@ async function handleAuth(req, res, provider, action) {
   const body = await readBody(req);
 
   if (action === "logout") {
-    bridgeSignOut(provider);
+    await bridgeSignOut(provider);
     return json(res, 200, statusPayload(true));
   }
 
@@ -1771,14 +2253,44 @@ export function stopBridge() {
 }
 
 /* what the Bridge window may show of a sign-in in progress or just failed */
+/* who an account is, for the Bridge window's list of accounts: its e-mail or
+   login where the sign-in tells, else where the sign-in lives */
+const SIGN_IN_PLACES = { "codex-cli": "The Codex CLI's sign-in", "agy-cli": "agy's sign-in on this computer", "hoplite-cli": "The hoplite CLI's sign-in", "claude-code": "Claude Code's sign-in", "opencode-cli": "The opencode CLI on this computer", "kilo-cli": "The kilo CLI on this computer", browser: "A browser sign-in", manual: "A pasted sign-in" };
+/* who an account is, or null when its sign-in does not tell. Hoplite's key
+   is per workspace and tells no e-mail: its workspace, the one the CLI
+   uses right now for the account in use. */
+function accountName(id, e, inUse) {
+  if (id === "hoplite") return (inUse && hopliteLastStatus()?.org) || e.org || null;
+  if (id === "antigravity" && inUse && agyLive.email) return agyLive.email;
+  const token = e.id_token || (inUse && e.source === "codex-cli" ? readJson(CODEX_AUTH())?.tokens?.id_token : null);
+  const claims = parseJwtClaims(token) || {};
+  return e.email || e.login || claims.email || claims["https://api.openai.com/profile"]?.email || (inUse && id === "claude" ? claudeLive?.email : null) || null;
+}
+function accountLabel(id, e, inUse) {
+  const who = accountName(id, e, inUse);
+  if (who) return who;
+  if (e.key) return `Key ending ${String(e.key).slice(-4)}`;
+  return SIGN_IN_PLACES[e.source] || "Signed in";
+}
+const accountsOf = (id) => [authStore[id], ...(authStore.reserves[id] || [])].filter(Boolean).map((e, i) => accountLabel(id, e, i === 0));
+
 const bridgeFlow = (id) => {
   const f = pendingFlows.get(id);
-  return f && (f.status === "pending" || f.status === "error") && (f.message || f.lastError) ? { status: f.status, message: f.message || f.lastError, ...(f.url ? { url: f.url } : {}) } : null;
+  if (!f || !["pending", "error", "consent"].includes(f.status) || !(f.message || f.lastError || f.user_code)) return null;
+  return {
+    status: f.status,
+    message: f.message || f.lastError || (f.user_code ? "Enter this code on the page that opens." : ""),
+    ...(f.url || f.verification_uri ? { url: f.url || f.verification_uri } : {}),
+    ...(f.user_code ? { code: f.user_code } : {}),
+  };
 };
 
 export function bridgeInfo() {
   const now = Date.now();
   if (authStore.claude) checkClaude();
+  /* keeps the Hoplite workspace shown current (cached a minute) */
+  if (authStore.hoplite) hopliteStatus().catch(() => {});
+  if (authStore.antigravity) checkAgy();
   const connected = connectedProviders();
   const models = connected.flatMap((p) => cachedModels(p));
   /* every approved device, with what it did lately; the live entries of
@@ -1799,7 +2311,10 @@ export function bridgeInfo() {
     errors: stats.errors,
     lastError: stats.last,
     subscriptions: SUBSCRIPTION_PROVIDERS.map((p) => ({ id: p.id, name: p.name || p.id, connected: connected.includes(p.id), problem: authStore[p.id]?.problem || null, flow: bridgeFlow(p.id),
-      ...(authStore[p.id]?.source === "agy-cli" ? { note: "Using agy on this computer" } : {}) })),
+      ...(RESERVES.has(p.id) ? { reserves: authStore.reserves[p.id]?.length || 0 } : {}),
+      ...(connected.includes(p.id) ? { accounts: accountsOf(p.id), account: accountName(p.id, authStore[p.id], true) } : {}),
+      ...(authStore[p.id]?.source === "opencode-cli" ? { note: "Using the opencode CLI on this computer" } : authStore[p.id]?.source === "kilo-cli" ? { note: authStore[p.id].email ? `Signed in as ${authStore[p.id].email}` : "Using the kilo CLI on this computer" } : {}),
+      ...(authStore[p.id]?.source === "agy-cli" ? { note: "Using agy on this computer" } : authStore[p.id]?.source === "hoplite-cli" ? { note: "Using the hoplite CLI on this computer" } : authStore[p.id]?.source === "zed" && authStore[p.id].login ? { note: `Signed in as ${authStore[p.id].login}` } : {}) })),
     pairedDevices: deviceAccess.list(),
     pending: deviceAccess.list().filter((d) => d.status === "pending"),
     sessions,
@@ -1817,8 +2332,20 @@ export function bridgeDevice(id, action) {
   }
 }
 
-export function bridgeSignOut(provider) {
+export async function bridgeSignOut(provider) {
   if (!PROVIDER_IDS.includes(provider)) throw new Error("Unknown subscription.");
+  /* with a reserve, the next account takes over */
+  const [heir, ...rest] = authStore.reserves[provider] || [];
+  if (heir && authStore[provider]) {
+    const gone = authStore[provider];
+    await useAccount(provider, heir);
+    authStore.reserves[provider] = rest;
+    saveStore();
+    forgetAccount(provider, gone);
+    pendingFlows.delete(provider);
+    return;
+  }
+  const gone = authStore[provider];
   const next = { ...authStore, [provider]: null, skipCli: [...new Set([...authStore.skipCli, provider])] };
   fs.writeFileSync(AUTH_FILE + ".tmp", JSON.stringify(next), { mode: 0o600 });
   fs.renameSync(AUTH_FILE + ".tmp", AUTH_FILE);
@@ -1827,12 +2354,14 @@ export function bridgeSignOut(provider) {
   subscriptionReplies.delete(provider);
   pendingFlows.delete(provider);
   modelCache.delete(provider);
+  if (provider === "claude") claudeUseConfig(null);
   if (provider === GEMINI) {
     stopGeminiRotation();
     geminiSess = null;
     geminiAppList = null;
-    forgetGeminiBrowser(GEMINI_PROFILE).catch(() => {});
+    forgetGeminiBrowser(geminiProfile(gone)).catch(() => {});
   }
+  if (gone?.configDir) forgetAccount(provider, gone);
 }
 
 /* Models from each connected subscription, fetched live (the cached list can be short). */
@@ -1841,9 +2370,10 @@ export async function bridgeModels() {
 }
 
 /* Start the sign-in for a provider from the Bridge window. */
-export async function bridgeSignIn(provider) {
+export async function bridgeSignIn(provider, { consent = false, reserve = false } = {}) {
   if (!START[provider]) throw new Error(`Unknown provider: ${provider}`);
-  return START[provider]({ local: true, window: true });
+  if (reserve && (!RESERVES.has(provider) || !isConnected(provider))) throw new Error("Connect this service first, then add a reserve account.");
+  return START[provider]({ local: true, window: true, consent: consent === true, reserve: reserve === true });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {

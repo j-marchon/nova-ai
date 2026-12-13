@@ -19,7 +19,7 @@ export function canDevelop(settings) {
 
 /* a picture URL as a data URL, so it is kept with the chat; the URL itself
    when it cannot be read */
-async function asDataUrl(url) {
+export async function asDataUrl(url) {
   if (typeof url !== "string" || url.startsWith("data:")) return url;
   try {
     const blob = await (await fetch(url)).blob();

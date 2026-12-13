@@ -123,6 +123,57 @@ export function readTavernPreset(o) {
   return out;
 }
 
+/* ---------- the preset kept whole ----------
+
+   What buildStMessages (stPrompt.js) builds a request from: every block in
+   the preset's order, switched-off ones included so they can be switched on
+   later, and the preset's own lines and switches. */
+const ST_TEXT = ["new_chat_prompt", "new_group_chat_prompt", "new_example_chat_prompt", "continue_nudge_prompt", "impersonation_prompt", "group_nudge_prompt", "assistant_prefill", "assistant_impersonation", "continue_postfix", "send_if_empty", "scenario_format", "personality_format", "wi_format", "prompt_processing"];
+export function stPresetOf(o) {
+  if (!Array.isArray(o?.prompts)) return null;
+  const all = o.prompts.filter((x) => x && typeof x === "object" && (x.identifier || x.name));
+  const byId = new Map(all.map((x) => [x.identifier || x.name, x]));
+  const order = Array.isArray(o.prompt_order)
+    ? o.prompt_order.reduce((a, b) => ((b?.order?.length || 0) > (a?.order?.length || 0) ? b : a), null)?.order
+    : null;
+  const listed = order
+    ? order.filter((e) => e && byId.has(e.identifier)).map((e) => ({ p: byId.get(e.identifier), on: e.enabled !== false }))
+    : all.map((p) => ({ p, on: p.enabled !== false }));
+  const blocks = listed.map(({ p, on }) => {
+    const id = String(p.identifier || p.name);
+    const b = { id, name: String(p.name || id), on };
+    if (p.marker) b.marker = true;
+    else {
+      b.content = stripComments(String(p.content ?? ""));
+      b.role = ROLES.includes(p.role) ? p.role : "system";
+      if (Number(p.injection_position) === 1) {
+        b.depth = Math.max(0, Math.round(Number(p.injection_depth) || 0));
+        if (Number.isFinite(Number(p.injection_order)) && p.injection_order !== "") b.order = Number(p.injection_order);
+      }
+      if (Array.isArray(p.injection_trigger) && p.injection_trigger.length) b.triggers = p.injection_trigger.map(String);
+    }
+    return b;
+  });
+  if (!blocks.some((b) => b.id === "chatHistory")) blocks.push({ id: "chatHistory", name: "Chat History", on: true, marker: true });
+  const options = {};
+  for (const k of ST_TEXT) if (typeof o[k] === "string") options[k] = o[k];
+  if (o.names_behavior != null && Number.isFinite(Number(o.names_behavior))) options.names_behavior = Number(o.names_behavior);
+  for (const k of ["squash_system_messages", "continue_prefill"]) if (typeof o[k] === "boolean") options[k] = o[k];
+  return { blocks, options };
+}
+
+/* stPresetOf the other way: a kept preset as SillyTavern JSON, its raw text
+   in the editor. Its regex scripts and sampler stay on the prompt. */
+export function stPresetJson(c) {
+  const { blocks = [], options = {} } = c.st || {};
+  const prompts = blocks.map((b) => (b.marker ? { identifier: b.id, name: b.name, marker: true } : {
+    identifier: b.id, name: b.name, role: b.role, content: b.content,
+    ...(b.depth != null ? { injection_position: 1, injection_depth: b.depth, ...(b.order != null ? { injection_order: b.order } : {}) } : {}),
+    ...(b.triggers ? { injection_trigger: b.triggers } : {}),
+  }));
+  return JSON.stringify({ name: c.name, ...options, prompts, prompt_order: [{ order: blocks.map((b) => ({ identifier: b.id, enabled: !!b.on })) }] }, null, 2);
+}
+
 /* ---------- regex scripts ----------
 
    A regex script is a find-and-replace SillyTavern runs on messages. Each

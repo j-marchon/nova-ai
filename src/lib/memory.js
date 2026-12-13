@@ -1,5 +1,6 @@
 import { historyCut } from "./window.js";
 import { anchorVisible } from "./anchor.js";
+import { hideGameCode } from "./play.js";
 
 /* ---------- long-term memory and the scene ----------
 
@@ -104,7 +105,7 @@ export function sceneDue(history, scene, every) {
 export function transcript(messages, { userName, charName }) {
   return messages
     .filter((m) => !m.hidden)
-    .map((m) => `${m.role === "user" ? userName : m.speaker || charName}: ${String(m.content || "").trim()}`)
+    .map((m) => `${m.role === "user" ? userName : m.speaker || charName}: ${hideGameCode(m.content).trim()}`)
     .join("\n\n");
 }
 

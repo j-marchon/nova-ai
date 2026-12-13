@@ -58,8 +58,7 @@ function revealText(el, delay = 0) {
 // Sheets rise from the bottom on phones and zoom in as dialogs on wide screens;
 // their first rows follow in a short cascade.
 function arriveSheet(el) {
-  const desktop = el.dataset.popup || window.matchMedia?.("(min-width: 640px)")?.matches;
-  enter(el, desktop ? { y: 0, scale: .92, duration: .48, ease: "expo.out" } : { y: 80, duration: .52, ease: "expo.out" });
+  enter(el, { y: 0, scale: .92, duration: .48, ease: "expo.out" });
   if (motionMode() !== "full") return;
   const rows = [...(el.querySelector(".nv-sheet-body")?.firstElementChild?.children || [])].slice(0, 8);
   rows.forEach((row, n) => { if (!row.matches(".nv-tile,.nv-rise")) enter(row, { y: 12, delay: .06 + n * .035, duration: .4 }); });
@@ -76,7 +75,7 @@ export function useMotionRoot(ref, preference = "full") {
     const loops = new Map();
     const owned = new Set();
     const entry = ".nv-draw,.nv-reveal,.nv-page,.nv-rise,.nv-tile,.nv-bubble,.nv-fade,.nv-sheet,.nv-screen,.nv-pop,.nv-slide-left,.nv-slide-right,.nv-dock,.nv-popup,.nv-attachment,.nv-media-entry,.nv-chip,.nv-scope-label";
-    const looping = ".nv-spin,.nv-pulse,.nv-breathe,.nv-think,.nv-wait,.nv-caret,.nv-skel";
+    const looping = ".nv-spin,.nv-pulse,.nv-breathe,.nv-think,.nv-wait,.nv-shimmer,.nv-caret,.nv-skel";
     const kids = el => el.matches(".nv-think,.nv-wait") ? el.children : el;
     const visible = (el) => el.isConnected && !el.closest('[style*="display: none"],[hidden]');
     const playLoop = (el) => {
@@ -84,9 +83,14 @@ export function useMotionRoot(ref, preference = "full") {
       let t;
       if (el.matches(".nv-spin")) t = gsap.to(el, { rotation: 360, duration: .9, ease: "none", repeat: -1 });
       // Thinking: a travelling wave that lifts and swells each dot in turn.
-      else if (el.matches(".nv-think")) t = gsap.fromTo(el.children, { y: 0, scale: .8, opacity: .35 }, { y: -4, scale: 1.15, opacity: 1, duration: .5, stagger: .16, yoyo: true, repeat: -1, ease: "sine.inOut" });
+      else if (el.matches(".nv-think")) {
+        t = gsap.timeline({ repeat: -1, repeatDelay: .35 });
+        [...el.children].forEach((c, i) => t.fromTo(c, { y: 0, scale: .7, opacity: .25 }, { y: -5, scale: 1.2, opacity: 1, duration: .6, yoyo: true, repeat: 1, ease: "sine.inOut" }, i * .24));
+      }
       // Waiting for the first token: dots breathe one after another, no lift.
-      else if (el.matches(".nv-wait")) t = gsap.fromTo(el.children, { scale: .7, opacity: .3 }, { scale: 1, opacity: .9, duration: .55, stagger: .18, yoyo: true, repeat: -1, ease: "sine.inOut" });
+      else if (el.matches(".nv-wait")) t = gsap.fromTo(el.children, { scale: .55, opacity: .2 }, { scale: 1, opacity: .85, duration: .9, stagger: .3, yoyo: true, repeat: -1, ease: "sine.inOut" });
+      // A soft light travelling across the activity words.
+      else if (el.matches(".nv-shimmer")) t = gsap.fromTo(el, { backgroundPosition: "100% 0" }, { backgroundPosition: "-100% 0", duration: 2.6, repeat: -1, ease: "none" });
       // Caret at the tip of the streaming text: a hard blink.
       else if (el.matches(".nv-caret")) t = gsap.fromTo(el, { opacity: 1 }, { opacity: 0, duration: .01, delay: .5, repeat: -1, repeatDelay: .5, ease: "none" });
       else if (el.matches(".nv-skel")) {
@@ -107,6 +111,8 @@ export function useMotionRoot(ref, preference = "full") {
     let settling = false;
     const scan = (node, initial = false) => {
       if (node.nodeType !== 1 || node.closest("[data-motion-ghost]")) return;
+      /* rows drawn in place (older messages above a long chat): already seen, no entry */
+      if (node.closest("[data-motion-hold]")) { for (const el of [node, ...node.querySelectorAll(entry)]) seen.add(el); return; }
       if (settling && node.matches(".nv-bubble,[data-chat-message]")) { for (const el of [node, ...node.querySelectorAll(entry)]) seen.add(el); return; }
       const mountingChat = node.matches(".nv-chat-root") || !!node.querySelector(".nv-chat-root");
       const elements = [node, ...node.querySelectorAll(`${entry},${looping}`)];

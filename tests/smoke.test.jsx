@@ -153,7 +153,7 @@ describe("chat", () => {
     expect(byLabel("More")).toBeFalsy();
     expect(byLabel("Change persona")).toBeFalsy();
     await click(byLabel("Chat settings"));
-    for (const label of ["Persona", "Look", "Memory", "Quick tweaks", "Bookmarks", "Tokens", "Export"]) {
+    for (const label of ["Persona", "Look", "Memory", "Quick tweaks", "Bookmarks", "Tokens"]) {
       expect(row(label)).toBeTruthy();
     }
     expect(row("Author's note")).toBeFalsy();
@@ -302,18 +302,18 @@ describe("several of your characters in one chat", () => {
     expect(saved.memberIds).toBeUndefined();
     expect(saved.title).toBe("The Crew");
     expect(saved.scope.mode).toBe("manual");
-    expect(saved.scope.carry).toBe(true);
     expect(saved.scope.cast.map((m) => [m.name, m.characterId, m.description])).toEqual([["Tom", "c2", ""]]);
     /* the host's own opening */
     expect(saved.messages.map((m) => m.content)).toEqual(["Hello, Ana."]);
     expect(textOf()).toContain("The Crew");
   });
 
-  it("shows a reply with several speakers as one bubble, a block per speaker with their name, and sends every card", async () => {
+  it("shows every speaker of a reply in a bubble of their own, under their name, and sends every card", async () => {
     await mount(<Harness initial={seed([ensemble()])} render={chatPage("g")} />);
-    const bubbles = [...host.querySelectorAll(".nv-msg")];
-    expect(bubbles).toHaveLength(1);
-    expect([...bubbles[0].querySelectorAll("[data-voice-name]")].map((b) => b.textContent)).toEqual(["Mira", "Tom"]);
+    const voices = [...host.querySelectorAll(".nv-voice")];
+    expect(voices.map((v) => v.dataset.voice)).toEqual(["Mira", "Tom"]);
+    expect(voices.map((v) => v.querySelectorAll(".nv-msg").length)).toEqual([1, 1]);
+    expect(voices.map((v) => v.querySelector(".nv-msg-label").textContent)).toEqual(["Mira", "Tom"]);
     expect(textOf()).not.toContain("**Mira:**");
     expect(textOf()).not.toContain("Members");
     await type(host.querySelector("textarea"), "Tom, open the gate");
@@ -371,28 +371,93 @@ describe("several of your characters in one chat", () => {
   it("lets a universe's characters or its narration lead, with Scope off", async () => {
     const u = { id: "uu", kind: "universe", universeId: "u1", personaId: "", createdAt: 1, updatedAt: 1, messages: [], scope: { mode: "off" } };
     await mount(<Harness initial={seed([u])} render={chatPage("uu")} />);
-    await click(pressed("Elder"));
+    /* a universe has no strip: who leads is picked on the menu's World tab */
+    const world = async () => {
+      await click(host.querySelector('[data-testid="hub-button"]'));
+      await click(document.querySelector('[role="dialog"] [data-tab="world"]'));
+    };
+    await world();
+    await click([...document.querySelectorAll('[role="dialog"] button[aria-pressed]')].find((b) => b.querySelector("p")?.textContent === "Elder"));
     await type(host.querySelector("textarea"), "Hello?");
     await click(byLabel("Send"));
     const sent = requests.find((r) => r.stream === true && !isSide(r));
     expect(sent.messages.at(-1).content).toContain("Reply only as Elder in this message");
     expect(Harness.data.chats[0].messages.at(-1).speaker).toBe("Elder");
-    await click(pressed("Narrator"));
+    await world();
+    await click([...document.querySelectorAll('[role="dialog"] [role="switch"]')].find((b) => b.textContent.includes("Narrate the next reply")));
     await type(host.querySelector("textarea"), "Look around.");
     await click(byLabel("Send"));
     expect(requests.filter((r) => r.stream === true && !isSide(r))[1].messages.at(-1).content).toContain("world narration only");
   });
 
-  it("shows a universe reply with several speakers as one bubble", async () => {
+  it("shows a universe reply as the narration's bubble and one per speaker", async () => {
     const u = {
       id: "uu", kind: "universe", universeId: "u1", personaId: "", createdAt: 1, updatedAt: 1,
       scope: { mode: "auto", cardScanned: true, cast: [rook] },
       messages: [{ id: "m0", role: "assistant", content: 'Wind moves through the valley.\n\n**Elder:** "Welcome."\n\nRook lowers his spear.' }],
     };
     await mount(<Harness initial={seed([u])} render={chatPage("uu")} />);
-    expect(host.querySelectorAll(".nv-msg")).toHaveLength(1);
-    expect(pressed("Rook")).toBeTruthy();
+    expect(host.querySelectorAll(".nv-msg")).toHaveLength(2);
+    expect([...host.querySelectorAll(".nv-voice")].map((v) => v.dataset.voice)).toEqual(["", "Elder"]);
+    /* no strip of chips over the message box in a universe */
+    expect(pressed("Rook")).toBeUndefined();
     expect(textOf()).not.toContain("**Elder:**");
+  });
+});
+
+describe("a universe played like a game", () => {
+  it("reads its numbers from the card once; a tap on a name shows them and a change is kept", async () => {
+    const setup = '{"currency":"Gold","start":30,"stats":{"Health":100},"items":["Torch"],"characters":{"Elder":{"Health":70}}}';
+    vi.stubGlobal("fetch", vi.fn((url, init = {}) => {
+      const body = init.body ? JSON.parse(init.body) : {};
+      if (!/You set up the numbers/.test(body.messages?.[0]?.content || "")) return fakeFetch(url, init);
+      requests.push(body);
+      return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: setup } }], usage: {} }), { status: 200 }));
+    }));
+    const u = {
+      id: "uu", kind: "universe", universeId: "u1", personaId: "", createdAt: 1, updatedAt: 1,
+      scope: { mode: "auto", cardScanned: true, cast: [] },
+      messages: [{ id: "m0", role: "assistant", content: '**Elder:** "Welcome."' }, { id: "m1", role: "user", content: "Hello." }],
+    };
+    await mount(<Harness initial={seed([u])} render={chatPage("uu")} />);
+    await flush();
+    const asked = requests.filter((r) => /You set up the numbers/.test(r.messages?.[0]?.content || ""));
+    expect(asked).toHaveLength(1);
+    expect(asked[0].messages.at(-1).content).toContain("A valley.");
+    expect(Harness.data.universes[0].play).toMatchObject({ made: true, currency: "Gold", start: 30, stats: "Health 100", items: "Torch", cast: { Elder: "Health 70" } });
+
+    /* the persona: their name above their message */
+    const statsBtn = (name) => [...host.querySelectorAll('[data-testid="voice-stats"]')].find((b) => b.getAttribute("aria-label") === `${name}: stats`);
+    await click(statsBtn("Ana"));
+    const sheet = () => document.querySelector('[data-testid="person-stats"]');
+    expect(sheet().textContent).toContain("Gold30");
+    expect(sheet().textContent).toContain("Torch");
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent === "Edit"));
+    const gold = document.querySelector('input[aria-label="Gold"]');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(gold, "45");
+      gold.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent === "Save"));
+    expect(Harness.data.chats[0].playEdits).toEqual([{ thing: "Gold", n: 15, at: "m1" }]);
+    expect(sheet().textContent).toContain("Gold45");
+
+    /* a character: the Elder's name on their bubble */
+    await click(byLabel("Close"));
+    await click(statsBtn("Elder"));
+    expect(sheet().textContent).toContain("Health70");
+
+    /* a new stat for everyone, at a value, then changed like any other */
+    const field = (label) => document.querySelector(`input[aria-label="${label}"]`);
+    const set = async (el, v) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await set(field("Stat name"), "Luck");
+    await set(field("Starting value"), "5");
+    await click(byLabel("Add stat"));
+    expect(Harness.data.universes[0].play).toMatchObject({ stats: "Health 100, Luck 5", cast: { Elder: "Health 70, Luck 5" } });
+    expect(sheet().textContent).toContain("Luck5");
   });
 });
 
@@ -400,7 +465,8 @@ describe("screens", () => {
   it("renders a universe chat", async () => {
     const u = { id: "uu", kind: "universe", universeId: "u1", personaId: "", createdAt: 1, updatedAt: 1, messages: [] };
     await mount(<Harness initial={seed([u])} render={chatPage("uu")} />);
-    expect(textOf()).toContain("Narrator");
+    expect(host.querySelector('[data-testid="hub-button"]')).toBeTruthy();
+    expect(host.querySelector("textarea")).toBeTruthy();
   });
 
   it("starts a group from the Create page", async () => {
@@ -493,10 +559,10 @@ describe("lorebooks", () => {
     let closed = 0;
     await mount(<CharacterForm initial={mira} settings={emptyData.settings} onSave={() => {}} onSettings={() => {}} onClose={() => { closed += 1; }} />);
     await click([...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Lorebook")));
-    expect(document.body.textContent).toContain("Mira — lorebook");
+    expect(document.body.textContent).toContain("Mira lorebook");
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
     await flush();
-    expect(document.body.textContent).not.toContain("Mira — lorebook");
+    expect(document.body.textContent).not.toContain("Mira lorebook");
     expect(closed).toBe(0);
   });
 
@@ -811,11 +877,11 @@ describe("card studio", () => {
     let saved;
     const initial = { name: "Vale", characters: Array.from({ length: 12 }, (_, i) => ({ id: `c${i}`, name: `Person ${i}` })), locations: [], greetings: [] };
     await mount(<UniverseForm initial={initial} existingCharacters={[]} settings={studioSettings()} onSave={c => { saved = c; }} onSettings={() => {}} onClose={() => {}}/>);
-    await click(all().find(b => b.t === "2. Characters"));
+    await click(all().find(b => b.t === "Characters"));
     expect(document.body.textContent).toContain("Every character and place is sent with every reply");
     expect(document.querySelectorAll('[aria-label="Remove character"]')).toHaveLength(12);
     expect(document.querySelectorAll("button:disabled")).toHaveLength(0);
-    for (const label of ["Save", "Next", "New"]) expect(all().find(b => b.t === label).disabled).toBe(false);
+    for (const label of ["Save", "New"]) expect(all().find(b => b.t === label).disabled).toBe(false);
     await click(all().find(b => b.t === "New"));
     expect(document.querySelectorAll('[aria-label="Remove character"]')).toHaveLength(13);
     await click(all().find(b => b.t === "Save"));
@@ -901,7 +967,7 @@ describe("card studio", () => {
   it.each(["Characters", "Places", "Look"])("opens an island universe job from %s without losing the form draft", async step => {
     await mount(<UniverseForm initial={null} existingCharacters={[]} settings={studioSettings()} onSave={() => {}} onSettings={() => {}} onClose={() => {}} />);
     await type([...document.querySelectorAll("input")].find(el => el.placeholder.includes("Overwatch")), "My unsaved world");
-    await click(all().find(b => b.t.endsWith(`. ${step}`)));
+    await click(all().find(b => b.t === step));
     await act(async () => {
       startActivity({ kind: "Card Studio", owner: { cardKind: "universes" } }).done({ name: "Generated world", story: "A valley.", characters: [], locations: [], greetings: [] });
       window.dispatchEvent(new CustomEvent("nova-card-studio", { detail: "universes" }));
@@ -910,7 +976,7 @@ describe("card studio", () => {
     expect(studioPanel().getAttribute("aria-label")).toBe("Card studio · universe");
     expect(all().some((b) => b.t === "Use it")).toBe(true);
     await click(studioRow());
-    await click(all().find(b => b.t === "1. World"));
+    await click(all().find(b => b.t === "World"));
     expect([...document.querySelectorAll("input")].find(el => el.placeholder.includes("Overwatch")).value).toBe("My unsaved world");
   });
 
@@ -985,46 +1051,23 @@ describe("Nova Scope", () => {
     expect(Harness.data.chats[0].scope.mode).toBe("auto");
   });
 
-  it("lets several people speak, plays on by itself, and stops at the turn limit", async () => {
+  it("lets several people talk among themselves in one reply, each in a bubble of their own", async () => {
     vi.stubGlobal("fetch", vi.fn(scripted([
-      "*Mira laughs.* Sure.\n\n**Elena:**\nDon't encourage her.\n[[continue]]",
-      "**Mira:** You love it.\n\n**Elena:** I tolerate it.\n[[continue]]",
-      "**Elena:** Anyway. What'll it be?",
+      "*Mira laughs.* Sure.\n\n**Elena:**\nDon't encourage her.\n\n**Mira:** You love it.\n\n**Elena:** I tolerate it.",
       "should never be asked for",
     ])));
-    const sc = { mode: "manual", carry: true, turns: 3, cast: [{ id: "e", name: "Elena", description: "The bartender." }] };
+    const sc = { mode: "manual", cast: [{ id: "e", name: "Elena", description: "The bartender." }] };
     await mount(<Harness initial={seed([chat(sc)])} render={chatPage("k1")} />);
     await type(host.querySelector("textarea"), "Two beers.");
     await click(byLabel("Send"));
     await wait(1000);
-    await wait(1000);
-    const msgs = Harness.data.chats[0].messages;
-    expect(msgs).toHaveLength(5);
-    expect(msgs.map((m) => m.content).join(" ")).not.toContain("[[continue]]");
-    expect(streamed()).toHaveLength(3);
-    expect(lastNote(streamed()[0])).toContain("Elena: The bartender.");
-    expect(lastNote(streamed()[1])).toContain("playing on by itself");
-    /* one bubble per reply, a block per speaker inside it */
-    const texts = [...host.querySelectorAll(".nv-msg")].map((b) => b.textContent);
-    expect(texts).toHaveLength(5);
-    expect(texts.some((t) => t.includes("Sure.") && t.includes("Elena") && t.includes("Don't encourage her."))).toBe(true);
-    expect([...host.querySelectorAll("[data-voice-name]")].map((e) => e.textContent)).toContain("Elena");
-  });
-
-  it("stops playing on the moment you type", async () => {
-    vi.stubGlobal("fetch", vi.fn(scripted([
-      "**Elena:** Busy night.\n[[continue]]",
-      "should never be asked for",
-    ])));
-    const sc = { mode: "manual", carry: true, turns: 4, cast: [{ id: "e", name: "Elena", description: "The bartender." }] };
-    await mount(<Harness initial={seed([chat(sc)])} render={chatPage("k1")} />);
-    await type(host.querySelector("textarea"), "Hey.");
-    await click(byLabel("Send"));
-    expect(byLabel("Step in")).toBeTruthy();
-    await type(host.querySelector("textarea"), "W");
-    await wait(1100);
+    expect(Harness.data.chats[0].messages).toHaveLength(3);
     expect(streamed()).toHaveLength(1);
-    expect(byLabel("Step in")).toBeNull();
+    expect(lastNote(streamed()[0])).toContain("Elena: The bartender.");
+    expect(lastNote(streamed()[0])).toContain("keep going among themselves");
+    /* the reply: the host's opening line, then a bubble per voice */
+    expect([...host.querySelectorAll(".nv-voice")].map((v) => v.dataset.voice)).toEqual(["", "Elena", "Mira", "Elena"]);
+    expect([...host.querySelectorAll(".nv-msg")].some((b) => b.textContent.includes("Don't encourage her.") && !b.textContent.includes("Sure."))).toBe(true);
   });
 
   it("adds someone who keeps coming up in auto mode and describes them from the chat", async () => {

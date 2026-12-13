@@ -1,5 +1,69 @@
 # Changelog
 
+## [1.5.0] — 2026-12-13
+
+### Games and stories
+- **An attempt on the card** — when a reply marks a moment to play for (a duel, a lie to sell, a lock to crack), the card under it says what is at stake and offers three ways on: **Play it**, **Roll for it**, or **Let the story decide**.
+- **A game designed for the scene** — Play it asks the Game Designer to build the game from the story so far: the people, the place, what is at stake, everyone's numbers and the universe's own theme (kept once chosen, so its games look alike). The card shows "Building the game." for a moment, then Play it; the designed game is kept on the message.
+- **Every kind of moment** — a clash (battles), a sway (persuasion), an investigation, a sneak or a chase, a craft (a recipe), a gamble (dice, cards, a wheel), a crack (locks, riddles, codes) and holding out under pressure, each with its own engines. The result plays out on the stage, then goes into the chat as the persona's turn, with its gains and losses.
+- **A game that cannot be built still plays** — the attempt falls back to a plain version of the same kind, its danger and odds read from the scene, marked "Plain version" with **Build again** beside it.
+- **Roll for it, or the story decides** — Roll for it leaves it to a 50/50 roll, said as "left it to chance". Let the story decide sends your move and tells the next reply to judge it from the story and everyone's numbers, as fairly as a die would: it can fail, and failing costs something, and your reaction is never written for you.
+- **Older games come back redesigned** — step-by-step games in older replies no longer play as boards and keypads; they open as attempts and are redesigned from the same moment.
+- **A game is on the card, never over the story** — it opens in the play area above the message box.
+
+### Chub and universes
+- **Chub works on Android again**: the browser asks Chub, not Android's own HTTP client, which Chub's firewall was blocking with a 403. When Chub does block a connection (region, VPN, too many requests) it now says so.
+- **Nova Universe**: the universe builder's game switch is now a Nova Universe card, on by default. Off, the universe plays as a normal group chat.
+- **One universe menu** — Moves, Stats, World and Cast in a tabbed menu, replacing the hub, the World sheet, the stats pop-up and Nova Scope's sheet. A tap on a picture, a strip chip or Scope opens it at its own tab.
+- **Everyone's stats** — the persona's and every character's numbers are read from the universe card and can be edited after; a stat added once is added for everyone at a value, and games read them.
+- **A game library for universes** — 22 pieces of mind, hands and chance, with tries, speed, hints, weights, symbol locks, anagrams and what a round needs, plus a `<bar>` gauge the scene moves reply by reply. Timed games open as a pop-up.
+- **The phone, from Settings** — Settings → Replies has Phone in chats; off hides the phone's button and skips its work in every chat.
+- **Sheets open in the middle** — no bottom sheets or drag handles, on phones either: every sheet opens centred over a blurred scrim, stays above the keyboard and keeps its buttons in view. Story comments on the phone open centred too.
+
+### Replies
+- **One card for a preset's settings** — a preset's switches, blocks and lines are gathered in one Preset Settings card in Replies → Your prompts, set in one place.
+- **A reply that says what it is doing** — its waiting line names each step as it happens (Memory Summary, Scene Notes, Scope · Card Scan, Play · Game Designer, the phone) and shimmers with a new loop while it waits.
+- **The style list opens** — reply styles open as a list with shorter previews and a row of marks for what each one does (regex, tracker, hover cards, HTML, post-processing, depth), instead of a closed picker.
+- **A built-in Default style** — Nova's Default preset is listed with your own and cannot be lost. Its display scripts give every speaker their own colour and bubble even when a reply does not tag who is talking, two quotes in a row included.
+- **New saves start on Default** — a save with no style of your own starts on Nova's Default rather than No prompt; existing chats keep whatever they had, so nothing reads differently.
+- **A picture for each side character** — a Nova Scope cast member can now have their own: choose one from the device, or describe them in a line and have it drawn, and remove it again.
+- **A start guide** — the Info page lists nine short steps in the order a new person needs them (model, character, chat, more people, story, universe, phone, replies, backup); each says what it is for, opens the right screen and ticks off.
+
+### Presets, the way SillyTavern sends them
+- **A SillyTavern preset is kept whole** — every block with its switch, role, depth and triggers. Turn blocks on and off, edit their text or role, and change the preset's own lines (new chat, Continue, Impersonate, Claude prefill), speaker names, squashing and post-processing in Replies → Your prompts. Presets imported before this keep working as before; import them again to get the blocks.
+- **Built the way SillyTavern builds it** — each block its own message in its own role, the conversation as real turns, in-chat blocks at their depth grouped by order and role, blocks after the chat after it. Nothing of Nova's own wording is added around a preset (no frame, style reminder or language line). The author's note, the card's note, the tracker and Nova Scope join as SillyTavern's extensions would.
+- **Prompt post-processing** — SillyTavern's None / Merge / Semi / Strict / Single, with Auto picking what each provider takes, so a local chat template or a host behind OpenRouter no longer errors on a system message mid-chat or a chat opening with the greeting.
+- **Text completion** — a custom server can be set to Text completion with an instruct template (ChatML, Llama 3, Mistral V7, Gemma, Alpaca, or one loaded from SillyTavern). SillyTavern text-completion exports import as a prompt.
+
+### Speed
+- **Long chats open at once** — a chat draws its newest 60 messages and loads earlier ones a step at a time as you near the top, holding your place on the row you were reading. Opening a 400-message chat no longer waits on all of it.
+- **Pages are ready before you tap** — the main pages are prepared while the app is idle and open without a skeleton or a pause.
+- **Model lists from last time** — a model picker shows the list each provider gave last time at once, marked syncing, instead of an empty list while it asks.
+
+### Usage and fallback
+- **A card for every connected service** in Settings → Usage, each saying whether it is fine, running low or out: OpenRouter is this session's cost, the credit left (and how many more replies at this pace) and tokens; Nova Bridge shows its own traffic and a card per subscription; every other provider shows the tokens it reported and the last limit it hit.
+- **Fallback is a list you keep** — Settings → Model → Fallback (also behind the notice after a failed reply) holds models from any service you have saved. When a reply fails, is refused or comes back empty, they are tried in the order you set or at random; a notice says which one answered and opens the list. The list is kept in settings and backups.
+
+### Providers
+- **Gemini (AI Studio) talks Google's own format** — Google's safety filters are off, as in SillyTavern, so replies are no longer cut off or blank. Thinking is set per model the way SillyTavern sets it. Gemini through OpenRouter has the filters off too.
+- **Claude** keeps an instruction placed mid-chat where it was put, takes a preset's prefill where the model allows it, and caches the character prompt.
+
+### Nova Bridge
+- **One thread per chat** — Hoplite, Antigravity and the Gemini app continue the chat's own thread and send only the new message, so the history is read from their cache instead of paid for again (a resumed Hoplite turn costs about a third of a new thread). Nova tells the Bridge which chat a reply is for, so a reply tidied by a preset, a lorebook entry, a new memory summary or a long chat's window moving on no longer starts a new thread; every new chat gets its own, even with the same character. A swipe or an edited message stays in the same thread, which is told what changed.
+- **Zed** — a Zed plan's models, signed in the way the Zed editor signs in (zed.dev in the browser, from the Bridge window). Its models show in Nova's picker like any other service's and switch from the app or the phone; each chat keeps its own thread and prompt cache at Zed, so later turns read the chat's opening from the cache. A used-up plan counts as a used-up allowance (a reserve Zed account or the next service takes over). A warning first says that Zed's plan is meant for the Zed editor.
+- **OpenCode and Kilo** — the OpenCode and Kilo CLIs on the Bridge's computer, with every provider each is signed in to (OpenCode Zen and Go, the Kilo Gateway, API keys added to the CLI). Sign in from the Bridge window: OpenCode connects at once, Kilo first signs in to your Kilo account with a code in the browser when it is not. Each chat is one session in the CLI, kept when you switch models, so later turns send only what is new and read the rest from the provider's cache. The Bridge runs the CLI with a tool-less agent of its own, about 700 tokens a turn instead of the coding agent's 7,000. A used-up free tier counts as a used-up allowance instead of waiting until the CLI's retry.
+- **Accounts list** — a button on each connected service in the Bridge window shows every account signed in, the one in use first and the reserves in the order they take over. The + for a reserve account now sits after Disconnect.
+- **Who is signed in** — each connected service in the Bridge window names its account: Hoplite's workspace, Antigravity's e-mail (read at most once a minute), the Gemini app's Google account. Several accounts on one service still show their count beside it.
+- **Hoplite workspaces** — the CLI's credentials file keeps one entry per workspace, each with its own key and no e-mail, so the Bridge uses the default one's key from the file or the keychain and shows its name. A second workspace signs in without taking the first one's key, and one already connected is refused.
+- **Clearer Hoplite setup failures** — WSL with no Linux installed says so, and a WSL that cannot start names the fix (Windows' Virtual Machine Platform off), reading wsl.exe's own message from where it prints it.
+- **Open sign-ins in** — under Subscriptions, choose which installed browser the sign-in pages open in, or the default. Windows reads its list from the Start menu (localised names, Internet Explorer left out); macOS and Linux offer the common browsers. A chosen browser that will not start falls back to the default, and the choice is kept on the Bridge's computer.
+- **Hoplite's sandbox limit** — every open Hoplite thread keeps a cloud sandbox, and a workspace may keep only a few. The Bridge keeps the two most recent chats' threads open, archives the rest (a chat coming back reopens its own) and archives one-off requests (memory, scene notes, the phone) as soon as they are answered. At the limit it frees its own threads and asks again, and the limit no longer counts as a used-up allowance that switches to a reserve account.
+- **Steadier caching** — ChatGPT keeps each chat on one prompt cache, and for ChatGPT and Claude a tracker or note inside the chat no longer changes the system prompt, which made every turn a cache miss.
+- **Reserve accounts** — the + after Disconnect adds another Antigravity, Hoplite, ChatGPT, Claude or Gemini app account. For Antigravity, agy opens in a window to sign in to the other Google account; since agy has one sign-in for the whole computer, a warning first says that your own agy and the Antigravity app switch accounts along with the Bridge. When the one in use runs out, the Bridge switches to the next by itself and asks again; Disconnect removes the account in use and the next takes over.
+- **Hoplite** — a Hoplite workspace answers through its CLI on the Bridge's computer. Sign in is one click: on Windows the Bridge offers to install the CLI in WSL, then opens Hoplite's approval page. Its models, its workspace spend and a used-up allowance show in Nova.
+- **Sign-in popups** — whatever a sign-in needs of you (agreeing to an install, approving in the browser, a code, a failure) now opens a popup in the Bridge window instead of a line under the service.
+- **Gemini app prompt rewritten** — the preset's instructions, then the chat as a script with real names, then whose turn it is; no "backend" framing, which the app was refusing. "Here's the next reply:" lines, the speaker's label and code fences are taken off replies.
+
 ## [1.4.2] — 2026-12-03
 
 ### Nova Scope and universes

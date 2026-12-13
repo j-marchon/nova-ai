@@ -3,11 +3,16 @@ import { anchorTranscript } from "../lib/keyboard.js";
 import { toLayout } from "../lib/uiScale.js";
 import { chatAppearance } from "../components/chatAppearance.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+
+/* how many messages a chat draws at first, and how many more each time you near the top */
+const CHAT_WINDOW = 60;
 import { createPortal } from "react-dom";
 import { BookMarked, Brain, PanelLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, Eye, EyeOff, FastForward, Gauge, GitBranch, Globe, Image as ImageIcon, Languages, ListX, MoreVertical, Palette, Pencil, Play, Plus, RefreshCw, Reply, Send, Settings as Cog, Smartphone, SlidersHorizontal, Square, StickyNote, Trash2, User, Volume2, VolumeX, Wand2, X, Zap } from "lucide-react";
-import { UniverseHub } from "../components/UniverseHub.jsx";
+import { UniverseMenu } from "../components/UniverseMenu.jsx";
 import { useWheelRows } from "../components/motion/navigation.js";
 import { BookmarksModal } from "../components/BookmarksModal.jsx";
+import { castPicReady, makeCastPic, needsCastPic } from "../lib/castPic.js";
+import { CastPicSheet } from "../components/CastPicSheet.jsx";
 import { ImageGenModal } from "../components/ImageGenModal.jsx";
 import { QuickRepliesStrip, QuickRepliesManager, SendAsModal } from "../components/QuickReplies.jsx";
 import { RP } from "../components/RP.jsx";
@@ -17,12 +22,12 @@ import { CyclingAvatar } from "../components/CyclingAvatar.jsx";
 import { useLongPress, useMultiTap } from "../components/gestures.js";
 import { ModelPicker, useEndpointLabel } from "../components/models.jsx";
 import { ThemeSection } from "../components/theme.jsx";
-import { AccBtn, ActionMenu, Button, Modal, Pic, ScrollTabs, TextArea, useBackLayer, selStyle } from "../components/ui.jsx";
+import { AccBtn, ActionMenu, ZoomAvatar, Button, Modal, Pic, ScrollTabs, TextArea, useBackLayer, selStyle } from "../components/ui.jsx";
 import { providerOf, short } from "../lib/api.js";
 import { fileSafe, fillNames, saveFile } from "../lib/cards.js";
 import { chatToJsonl } from "../lib/chatFile.js";
 import { DEFAULT_AUTHORS_NOTE, DEFAULT_HISTORY_TOKENS, addBookmark, bgListOf, castBgListOf, createChatBranch, greetingsOf, removeBookmark, themeOf, userNameOf } from "../lib/data.js";
-import { activeSummary, afterDeleting, cleanNote, keepIfCovered, memoryConflicts, memoryCovered, memoryOffEverywhere, parseWorldNote, sceneHead } from "../lib/memory.js";
+import { activeSummary, afterDeleting, cleanNote, keepIfCovered, memoryConflicts, memoryCovered, memoryOffEverywhere } from "../lib/memory.js";
 import { MemoryConflict } from "../components/MemoryConflict.jsx";
 import { buildSceneVisualPrompt } from "../lib/imageGen.js";
 import { runMacros } from "../lib/macros.js";
@@ -33,13 +38,13 @@ import { canSpeak, speak, speechOptions, speechProblem, stopSpeech } from "../li
 import { activePreset, genParams, styleLabel, thinkingOn, withThinking } from "../lib/styles.js";
 import { applyRegex, chatRegex } from "../lib/tavern.js";
 import { DEFAULT_LORE_BUDGET, DEFAULT_SCAN_DEPTH, chatBooks, entryLabel, selectLore } from "../lib/lore.js";
-import { castMember, ensembleOf, ensembleTitle, leadNames, linkedCards, replySpeakers, scopeCandidates, scopeOf } from "../lib/scope.js";
+import { castMember, ensembleOf, ensembleTitle, leadNames, linkedCards, scopeCandidates, scopeOf } from "../lib/scope.js";
 import { ScopeSheet, ScopeStrip } from "../components/Scope.jsx";
-import { WorldSheet, timeOf } from "../components/WorldSheet.jsx";
 import { editMessage, showSwipe, swipeIndex, swipeList } from "../lib/swipes.js";
 import { RP_SPAN, hideNotes, notesOf, tidyRP } from "../lib/text.js";
 import { uid } from "../lib/util.js";
-import { undoToast, showToast } from "../lib/toast.js";
+import { setToastHome, undoToast, showToast } from "../lib/toast.js";
+import { PlayDock } from "./chat/StoryText.jsx";
 import { restoreList } from "../lib/undo.js";
 import { getAppChatData } from "./chat/appData.jsx";
 import { Composer } from "./chat/Composer.jsx";
@@ -57,7 +62,7 @@ import { retryRun, startReply, startChatSide, waitForReply } from "./chat/replyJ
 import { Phone } from "../components/phone/Phone.jsx";
 import { usePhoneBusy, usePhoneTick } from "../components/phone/usePhoneTick.js";
 import { YOU, handsetOf, keepPhoneOnDelete, phoneAccounts, phoneNote, setLevel, unread as phoneUnreadOf, visiblePhone } from "../lib/phone.js";
-import { haveOf, movesWaiting, openPlays, playNews, playNote, playOf, playState, playTurnId, stateLine } from "../lib/play.js";
+import { gameEffects, gameStats, haveOf, openPlays, playNews, playNote, playOf, playState, playTurnId, storyParts, withStat } from "../lib/play.js";
 import { messageStamp } from "../lib/phoneClock.js";
 import { visibleLog as phoneWorldLog } from "../lib/memory.js";
 
@@ -99,7 +104,7 @@ export function ChatPage(props) {
 
 
 
-function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, onToggleList, listOpen, plain }) {
+function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, onToggleRail, railHidden, plain }) {
   const chat = data.chats.find((c) => c.id === chatId);
   const isUni = chat?.kind === "universe";
   const universe = isUni ? data.universes.find((u) => u.id === chat?.universeId) : null;
@@ -139,6 +144,8 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
      exactly the plain chat it always was. */
   const sc = useMemo(() => scopeOf(chat), [chat.scope]);
   const scopeActive = sc.mode !== "off";
+  /* a scene: every voice in a reply gets its own bubble (MessageRow.jsx) */
+  const voiced = scopeActive || isUni;
   /* the people this chat already has: never side characters */
   const leads = isUni ? universe?.characters || [] : character ? [character] : [];
   /* names that are never offered as side characters: the leads, and in a
@@ -149,16 +156,16 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   const [showPhone, setShowPhone] = useState(false);
   /* tapped while the phone is off for this chat: the offer to turn it on */
   const [phoneOffMenu, setPhoneOffMenu] = useState(false);
-  /* a universe's World sheet (WorldSheet.jsx), opened from the strip */
-  const [showWorld, setShowWorld] = useState(false);
+  /* a universe's menu (UniverseMenu.jsx): { tab, who } while open */
+  const [menu, setMenu] = useState(null);
   /* people found in the story, for the cast strip and the sheet. A regex
      pass over the recent story, so it runs when the story changes, not on
      every render. */
   const notCastKey = leadNames(notCast).join("\u0001");
   const castCandidates = useMemo(
-    () => (scopeActive || showScope ? scopeCandidates(chat, notCast, userName) : []),
+    () => (scopeActive || showScope || menu?.tab === "cast" ? scopeCandidates(chat, notCast, userName) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [chat.messages, chat.scope, notCastKey, userName, scopeActive, showScope]
+    [chat.messages, chat.scope, notCastKey, userName, scopeActive, showScope, menu?.tab]
   );
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -189,11 +196,8 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
     const result = takeActivityResult(draftJob.id);
     if (result) composerRef.current?.setDraft(result.draft);
   }, [draftJob]);
-  /* true while the scene is playing on by itself */
-  const chainOn = useStream(stream, "chainOn") || false;
-  const paused = useStream(stream, "paused") || false;
-  /* a message sent while the scene was playing: it goes out the moment the
-     reply in progress is stopped and saved */
+  /* a message sent while a reply was being written (Scope): it goes out
+     the moment the reply in progress is stopped and saved */
   const queuedSend = useRef(null);
   /* the newest SillyTavern variables written for this chat, { id, vars } */
   const varsRef = useRef(null);
@@ -268,6 +272,10 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   const [showGreetings, setShowGreetings] = useState(false); // opening scenario sheet
   const [versionsId, setVersionsId] = useState(null); // reply whose versions sheet is open
   const [showBookmarks, setShowBookmarks] = useState(false);
+  /* a play choice picked but not sent: it waits in the message box as a card ({ mid, key, text, silent, part });
+     and "make the next reply a game" (a test switch) */
+  const [pick, setPick] = useState(null);
+  const [forceGame, setForceGame] = useState(false);
   const [bookmarkTarget, setBookmarkTarget] = useState(null);
   const [highlightMsgId, setHighlightMsgId] = useState(null);
   const [imageGenOpen, setImageGenOpen] = useState(false);
@@ -293,8 +301,8 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
       memory: chat.memory,
       scene: chat.scene,
       world: isUni ? phoneWorldLog(chat) : undefined,
-      phone: phoneNote(chat, { userName, nameOf: phoneAccounts({ chat, character, ensemble, universe, userName }).nameOf }) || undefined,
-      play: isUni ? playNote(universe, chat.messages, userName) || undefined : undefined,
+      phone: data.settings.phoneOn !== false ? phoneNote(chat, { userName, nameOf: phoneAccounts({ chat, character, ensemble, universe, userName }).nameOf }) || undefined : undefined,
+      play: isUni ? playNote(universe, chat.messages, userName, chat.playEdits) || undefined : undefined,
       history: chat.messages,
       settings: data.settings,
       maxTokens: tokenMax,
@@ -352,6 +360,67 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   }, [chatId, chat.messages, streaming, data.settings.translateReplies, data.settings.translateTargetLang, toggleTranslate, translations]);
 
   const scrollerRef = useRef(null);
+
+  /* A long chat draws only its newest messages; scrolling near the top
+     draws older ones in steps, the view held on the row you were reading.
+     Rendering all of a 400-message chat was most of the time it took to open. */
+  const [win, setWin] = useState({ chatId, n: CHAT_WINDOW });
+  const shownCount = win.chatId === chatId ? win.n : CHAT_WINDOW;
+  const from = Math.max(0, chat.messages.length - shownCount);
+  const earlierRef = useRef(null);
+  const showEarlier = useCallback((upTo) => {
+    const el = scrollerRef.current;
+    /* older rows are already there in the story: they do not "arrive" (motion/hooks.js) */
+    if (el) { el.dataset.motionHold = ""; setTimeout(() => delete el.dataset.motionHold, 300); }
+    setWin((w) => ({ chatId, n: Math.max(w.chatId === chatId ? w.n : CHAT_WINDOW, upTo ?? 0) + (upTo == null ? CHAT_WINDOW : 0) }));
+  }, [chatId]);
+  /* The row at the top of the view stays where it is when anything above it
+     changes size: older rows drawn in, or rows laid out late
+     (content-visibility) settling from their estimate to their real height.
+     Done here rather than by the browser's scroll anchoring, which missed
+     those and which iOS lacks. Only a change of size moves the view, never
+     a scroll, so it cannot fight the reader. */
+  useEffect(() => {
+    const el = scrollerRef.current;
+    const list = el?.firstElementChild;
+    if (!el || !list || typeof ResizeObserver === "undefined") return;
+    el.style.overflowAnchor = "none";
+    let anchor = null;
+    let at = 0;
+    const pick = () => {
+      const rows = list.children;
+      let lo = 0, hi = rows.length - 1, found = null;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const r = rows[mid];
+        if (r.offsetTop + r.offsetHeight > el.scrollTop) { found = r; hi = mid - 1; } else lo = mid + 1;
+      }
+      anchor = found;
+      at = found ? found.offsetTop : 0;
+    };
+    const hold = () => {
+      if (!anchor?.isConnected) { pick(); return; }
+      const moved = anchor.offsetTop - at;
+      if (moved) el.scrollTop += moved;
+      pick();
+    };
+    pick();
+    /* on a scroll too: scroll events come before resize observers, and a
+       row's offsetTop does not change with scrolling, so a shift that has
+       not been made up yet is still told apart from the reader's scroll */
+    el.addEventListener("scroll", hold, { passive: true });
+    const ro = new ResizeObserver(hold);
+    ro.observe(list);
+    return () => { el.removeEventListener("scroll", hold); ro.disconnect(); };
+  }, [chatId]);
+  useEffect(() => {
+    const el = scrollerRef.current;
+    const mark = earlierRef.current;
+    if (!el || !mark || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) showEarlier(); }, { root: el, rootMargin: "800px 0px 0px 0px" });
+    io.observe(mark);
+    return () => io.disconnect();
+  }, [from, showEarlier]);
   /* bumped only by send(), so nothing else can trigger a scroll */
   const [sendTick, setSendTick] = useState(0);
 
@@ -382,7 +451,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   }, [chatId]);
 
   /* while a reply is written, and only if you are at the end: glide after it */
-  useFollow(scrollerRef, streaming || chainOn);
+  useFollow(scrollerRef, streaming);
 
   /* Sending your own message is the one thing that moves the view.
 
@@ -450,6 +519,8 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
     setShowBookmarks(false);
     setBookmarkTarget(null);
     const targetId = bm.messageId;
+    const at = chat.messages.findIndex((m) => m.id === targetId);
+    if (at >= 0 && at < from) showEarlier(chat.messages.length - at + 10);
     setHighlightMsgId(targetId);
     setTimeout(() => {
       const el = document.getElementById(`msg-${targetId}`);
@@ -503,35 +574,23 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
     }
   };
 
-  const voicesSeen = useRef(new Map());
-  /* the picture for a name said in a reply: one of the cards in this chat,
-     a cast member, or one of the universe's characters */
+  const [picName, setPicName] = useState(null);
+  /* the picture for a name said in a reply: one of the universe's own
+     characters, one of your cards in this chat (in a universe's cast too),
+     or a cast member */
   const picOf = (name) => {
     const n = String(name || "").trim().toLowerCase();
-    const card = [character, ...linkedHere].find((c) => c?.name?.trim().toLowerCase() === n);
+    if (n && n === userName.trim().toLowerCase() && persona?.avatar) return persona.avatar;
+    const own = isUni ? universe?.characters.find((c) => c.name?.trim().toLowerCase() === n) : null;
+    if (own?.avatar) return own.avatar;
+    const card = [character, ...(isUni ? linkedCards(sc, data.characters, null) : linkedHere)].find((c) => c?.name?.trim().toLowerCase() === n);
     if (card) return card.avatar || null;
-    if (isUni) return universe?.characters.find((c) => c.name?.trim().toLowerCase() === n)?.avatar || null;
     const side = sc.cast.find((c) => c.name?.trim().toLowerCase() === n);
     /* a cast member without a picture of their own borrows the library card of the same name */
     const lib = data.characters.find((x) => x.avatar && x.name?.trim().toLowerCase() === n)?.avatar;
     return (side?.characterId ? data.characters.find((x) => x.id === side.characterId)?.avatar : null) || side?.avatar || lib || null;
   };
   const avatarFor = (m) => {
-    /* a reply with several voices: only theirs, one picture taking turns */
-    if (m.role === "assistant" && (isUni || linkedHere.length || sc.cast.length)) {
-      const names = replySpeakers(m.content);
-      if (names.length > 1) {
-        /* the same object while the voices and their pictures stay the same,
-           so the memoised row is not drawn again for nothing */
-        const people = names.map((name) => ({ name, src: picOf(name) }));
-        const key = people.map((p) => `${p.name}\u0000${p.src?.length || 0}`).join("\u0001");
-        const hit = voicesSeen.current.get(m.id);
-        if (hit?.key === key) return hit.av;
-        const av = { src: people.find((p) => p.src)?.src || null, name: names[0], people, label: names.join(", ") };
-        voicesSeen.current.set(m.id, { key, av });
-        return av;
-      }
-    }
     if (m.role === "system") return { src: null, name: m.speaker || "Narrator", isSystem: true };
     if (m.role === "user") return { src: null, name: userName };
     /* one of your characters, by id (a reply they led, or from a chat that
@@ -568,7 +627,9 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   const phoneTick = usePhoneTick({ chatId, getData, update });
   /* nothing on the phone runs by itself on open or mount: its first fill is
      the setup, which the person starts from the phone (SetupCard) */
-  const phoneLevel = handsetOf(chat).level;
+  /* the phone switched off for every chat in Settings: as if off here, and no button */
+  const phoneFeature = data.settings.phoneOn !== false;
+  const phoneLevel = phoneFeature ? handsetOf(chat).level : "off";
   /* the link between the story and the phone: under each message, what
      landed on the phone with it ("phone · 2 posts · text from Mia"), from
      the items hung on that message; the newest shows "updating" while the
@@ -601,17 +662,30 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   /* Play (a universe played like a story game, play.js): the persona's
      state, folded from the visible messages, for the strip's chip and sheet */
   const playing = isUni && playOf(universe).on;
-  const gameState = useMemo(() => (playing ? playState(universe, chat.messages) : null), [playing, universe, chat.messages]);
-  const gameLine = gameState ? stateLine(gameState) : "";
-  /* the hub (UniverseHub.jsx): the newest reply's open cards, the state,
-     and what happened lately, beside + in the message box */
-  const [showHub, setShowHub] = useState(false);
+  const gameState = useMemo(() => (playing ? playState(universe, chat.messages, { edits: chat.playEdits, you: userName }) : null), [playing, universe, chat.messages, chat.playEdits, userName]);
+  const stateNow = () => playState(universe, chatRef.current.messages, { edits: chatRef.current.playEdits, you: userName });
+  /* the universe's numbers, read from its card once when none are set (replyJob setupPlay) */
+  const playMade = playing && playOf(universe).made;
+  useEffect(() => {
+    if (playing && !playMade) startChatSide({ getData, update, chatId, kind: "play" });
+  }, [playing, playMade, chatId]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* everyone with numbers, for the menu's Stats tab: the persona first */
+  const statsPeople = useMemo(() => {
+    if (!gameState) return [];
+    const seen = new Set();
+    return [
+      { name: userName, src: persona?.avatar || null, you: true },
+      ...(universe?.characters || []).map((c) => ({ name: c.name, src: c.avatar || null })),
+      ...gameState.cast.map((c) => ({ name: c.name, src: null })),
+    ].filter((p) => p.name && !seen.has(p.name.toLowerCase()) && seen.add(p.name.toLowerCase()));
+  }, [gameState, universe, userName, persona?.avatar]);
+  /* the play area's cards (the newest reply's open moves) and the World tab's news */
   const playTurn = useMemo(() => (isUni ? playTurnId(chat.messages) : null), [isUni, chat.messages]);
+  /* a waiting pick belongs to the newest reply; a newer one drops it */
+  useEffect(() => { if (pick && pick.mid !== playTurn) setPick(null); }, [playTurn]); // eslint-disable-line react-hooks/exhaustive-deps
   const hubOpen = useMemo(() => (isUni ? openPlays(chat.messages) : null), [isUni, chat.messages]);
   const hubNews = useMemo(() => (isUni ? playNews(chat.messages, 6) : []), [isUni, chat.messages]);
-  const hubWorld = useMemo(() => (isUni ? { happening: chat.scene?.text ? parseWorldNote(chat.scene.text).happening : "", log: phoneWorldLog(chat).slice(-3).reverse() } : null), [isUni, chat.scene?.text, chat.world, chat.messages]); // eslint-disable-line react-hooks/exhaustive-deps
-  /* a card shows on its message and in the hub, each with its own timer:
-     whichever answers first plays it, the other is ignored */
+  /* a card answers once, however fast it is tapped */
   const playedNow = useRef(new Map());
   const firstPlay = (m, key) => {
     const k = `${m.id}:${key}`;
@@ -642,6 +716,20 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   useEffect(() => {
     if (scopeActive && !sc.cardScanned) startChatSide({ getData, update, chatId, kind: "scan" });
   }, [scopeActive, sc.cardScanned, chatId]);
+
+  /* with "Draw pictures for new people" on: one small picture at a time, once per person */
+  const picBusy = useRef(false);
+  const autoPicReady = scopeActive && castPicReady(data.settings);
+  const nextPic = autoPicReady ? needsCastPic(sc.cast) : null;
+  useEffect(() => {
+    if (!nextPic || picBusy.current) return;
+    picBusy.current = true;
+    const { id } = nextPic;
+    patchScope((x) => ({ ...x, cast: x.cast.map((c) => (c.id === id ? { ...c, picTried: true } : c)) }));
+    makeCastPic(getData().settings, nextPic, chatId).then((avatar) => {
+      if (avatar) patchScope((x) => ({ ...x, cast: x.cast.map((c) => (c.id === id && !c.avatar ? { ...c, avatar } : c)) }));
+    }).finally(() => { picBusy.current = false; });
+  }, [nextPic?.id, chatId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* added by tapping a suggestion, or by name in the Scope sheet */
   const addToScope = (name) => {
@@ -816,6 +904,10 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
       ...(isChar && currentSendAs.name ? { speaker: currentSendAs.name } : {}),
       ...(isChar && currentSendAs.id ? { speakerId: currentSendAs.id } : {}),
       ...(customOpts.images?.length ? { images: customOpts.images } : {}),
+      /* what it gives or takes (a game's result: play.js effectsOf) */
+      ...(customOpts.play?.length ? { play: customOpts.play } : {}),
+      /* a game's result, drawn as a check or a cross (MessageRow.jsx Outcome) */
+      ...(customOpts.outcome ? { outcome: customOpts.outcome } : {}),
     };
 
     const history = [...(getData().chats.find(c => c.id === chatId)?.messages || []), newMsg];
@@ -865,18 +957,42 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
     }
   };
 
+  /* a picked choice sent, with whatever else was written beside it */
+  const sendPick = (p, extra = "", images) => {
+    if (!firstPlay({ id: p.mid, played: null }, p.key)) return;
+    markPlayed(p.mid, p.key, p.text);
+    if (p.remember) showToast(p.remember);
+    const said = p.silent ? `*${userName} says nothing.*` : p.text;
+    const what = p.part.kind === "actions" ? `${userName} does this` : p.silent ? `${userName} hesitated and let the moment pass` : `${userName} chose this at the decision point${p.part.title ? ` (${p.part.title})` : ""}`;
+    const talk = extra ? ` and then says or adds what follows in the same message` : "";
+    void sendText(extra ? `${said}
+
+${extra}` : said, {
+      images,
+      sendAs: { type: "user", id: null, name: "" },
+      reply: { instruction: `${what}${talk}. Play out what follows; the people present react, and it shapes what comes later.${gameNote()}` },
+    });
+    setPick(null);
+  };
+  /* test switch: the next reply has to hold a playable game */
+  const gameNote = () => {
+    if (!forceGame) return "";
+    setForceGame(false);
+    return " This reply must end with a <game verb title stakes/> attempt that fits the scene right now.";
+  };
+
   /* what the message box hands over: already trimmed, and the box has
      already been cleared */
   const send = (text, imagesToSend) => {
-    if (streaming || chainOn) {
+    if (streaming) {
       /* With Scope on you can step in at any moment: the reply being written
          is stopped and kept, and yours goes straight after it. */
-      if (!scopeActive) return;
-      if (streaming) { queuedSend.current = { text, images: imagesToSend }; stopAll(); }
-      else { stopAll(); sendText(text, { images: imagesToSend }); }
+      if (scopeActive) { queuedSend.current = { text, images: imagesToSend }; stopAll(); }
       return;
     }
-    sendText(text, { images: imagesToSend });
+    if (pick) { sendPick(pick, text, imagesToSend); return; }
+    const note = gameNote();
+    sendText(text, { images: imagesToSend, ...(note ? { reply: { instruction: note.trim() } } : {}) });
   };
 
   /* continue button: generates the next reply with no input from you */
@@ -891,7 +1007,6 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   const continueMessage = msg => startReply({ getData, update, chatId, kind: "continue", opts: { message: msg } });
 
   const stopAll = () => {
-    stream.set({ stopChain: true });
     cancelWhere(j => j.owner.chatId === chatId);
     stopSpeech();
     setSpeakingMsgId(null);
@@ -1271,18 +1386,15 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   }));
 
   /* ---------- the World (a universe only) ----------
-     The strip's World chip shows where and when the tracker last put the
-     scene; its sheet lists the places and where everyone is. */
-  const worldHead = useMemo(() => (isUni ? sceneHead(chat.scene?.text) : null), [isUni, chat.scene?.text]);
-  const world = isUni ? { name: universe?.name || "", place: worldHead?.place || "", time: timeOf(worldHead?.when) } : null;
-  const worldBusy = streaming || chainOn || impersonating;
+     The menu's World tab lists the places and where everyone is. */
+  const worldBusy = streaming || impersonating;
   /* Go here: a narrator line in the chat (sent the way Send as Narrator
      sends one, so it is stored, undone and deleted like any message), then
      one ordinary reply, narrated, told to open on the arrival. No extra
      model call. */
   const goTo = (place) => {
     if (worldBusy || !place) return;
-    setShowWorld(false);
+    setMenu(null);
     setLead(null);
     sendText(`*${userName} heads to ${place}.*`, {
       sendAs: { type: "system", name: "Narrator", id: null },
@@ -1307,7 +1419,9 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   const hasBg = bgs.length > 0;
   const movingBg = bgs.some(b => b.animated || isVideo(b.image));
   const paint = chatAppearance(theme, { hasBackground: hasBg, moving: movingBg });
-  const chatVars = { "--nv-chat-edge": paint.composerBorder, "--nv-chat-panel": paint.composerBg, "--nv-chat-control": paint.controlBg, "--nv-chat-blur": paint.composerBlur };
+  const chatVars = { "--nv-chat-edge": paint.composerBorder, "--nv-chat-panel": paint.composerBg, "--nv-chat-control": paint.controlBg, "--nv-chat-blur": paint.composerBlur,
+    /* the cards, stats and play area wear the reply bubble (Game.jsx cardStyle) */
+    "--nv-chat-bubble": paint.aiBubbleBg, "--nv-chat-bubble-fg": paint.aiBubbleFg, "--nv-chat-bubble-edge": paint.bubbleBorder };
   /* Look → Skin in chats off ("dark" / "light") only takes the skin's
      background out from behind the chat: the page is a solid black or white
      one (index.css). The header, bubbles, buttons and message box wear the
@@ -1366,18 +1480,24 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
     openPhone: (route) => setShowPhone(route && route.app ? route : true),
     /* a speaker's picture, for the voice blocks (StoryText) */
     picOf,
+    /* a voice without a picture that is not one of your cards: its way to add one */
+    castPic: (name) => {
+      const n = String(name || "").trim().toLowerCase();
+      if (!n || picOf(name) || [character, ...linkedHere].some((c) => c?.name?.trim().toLowerCase() === n)) return null;
+      return () => setPicName(name);
+    },
     /* Play (play.js), the game cards in a reply. Each marks the card played
        on its message (m.played[key]) and sends the persona's turn. */
-    playPick: (m, key, option, part) => {
-      if (streaming || chainOn || !firstPlay(m, key)) return;
-      markPlayed(m.id, key, option.text);
-      if (option.remember) showToast(option.remember);
-      const said = option.silent ? `*${userName} says nothing.*` : option.text;
-      const what = part.kind === "actions" ? `${userName} does this` : option.silent ? `${userName} hesitated and let the moment pass` : `${userName} chose this at the decision point${part.title ? ` (${part.title})` : ""}`;
-      void sendText(said, { sendAs: { type: "user", id: null, name: "" }, reply: { instruction: `${what}. Play out what follows; the people present react, and it shapes what comes later.` } });
+    /* a pick waits in the message box (replacing any other) and goes with what you write; `now`: a timed
+       choice that ran out is sent at once */
+    playPick: (m, key, option, part, now = false) => {
+      if (streaming) return;
+      if (now) return sendPick({ mid: m.id, key, text: option.text, silent: !!option.silent, remember: option.remember, part });
+      setPick({ mid: m.id, key, text: option.text, silent: !!option.silent, remember: option.remember, part });
+      composerRef.current?.focus();
     },
     playQte: (m, key, won, part) => {
-      if (streaming || chainOn || !firstPlay(m, key)) return;
+      if (streaming || !firstPlay(m, key)) return;
       markPlayed(m.id, key, won ? "won" : "lost");
       showToast(won ? `${part.label}: made it` : `${part.label}: too slow`, won ? {} : { tone: "warn" });
       void sendText(won ? `*${userName} makes it.*` : `*${userName} doesn't make it in time.*`, {
@@ -1385,10 +1505,74 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
         reply: { instruction: `${userName} ${won ? "succeeded at" : "failed"} the quick-time event "${part.label}". Play out the result.` },
       });
     },
+    /* a game finished (Game.jsx): its card marked, what it gave or took
+       (the tag's win or lose, and what the game changed as it went) on the
+       persona's line, and that line sent as their turn. `won`: true, false
+       or null for an ending that is neither. */
+    playGame: (m, key, won, part, result = {}) => {
+      if (streaming || !firstPlay(m, key)) return;
+      markPlayed(m.id, key, won === true ? "won" : won === false ? "lost" : "mixed");
+      const effects = gameEffects(part, won, result.changes);
+      const name = part.title || "the game";
+      const said = (result.said || []).filter(Boolean).join("; ");
+      const ending = String(result.ending || "").trim();
+      const notes = (result.notes || []).filter(Boolean).slice(0, 8);
+      const how = said ? ` (${said})` : "";
+      const verb = won === true ? "succeeds" : won === false ? "fails" : "comes out of";
+      const moved = effects.map((e) => `${e.who ? `${e.who}'s` : `${userName}'s`} ${e.thing} ${e.n > 0 ? "+" : ""}${e.n}`);
+      /* the result stands, and the next reply has to feel it */
+      const weight = won === true
+        ? `The win is real: ${userName} gets what they went for, and the scene turns in their favour in a way that lasts (an advantage, an opening, someone's respect or fear).`
+        : won === false
+          ? `The failure is real and stands: it costs ${userName} something right now (hurt, a loss, exposure, a door closing, someone's trust) and the scene turns against them. No softened failure, no second try handed over, no rescue out of nowhere.`
+          : `It ended neither won nor lost: play out exactly the mix it left, what ${userName} got and what it cost.`;
+      const detail = [
+        ending && `The ending reached: "${ending}".`,
+        notes.length && `What happened in it, which the people present saw and react to: ${notes.join("; ")}.`,
+        moved.length && `It changed: ${moved.join(", ")}; these are already counted, show them in the story.`,
+      ].filter(Boolean).join(" ");
+      void sendText(`*${userName} ${verb} ${name}${ending ? `: ${ending}` : ""}${how}.*`, {
+        sendAs: { type: "user", id: null, name: "" },
+        play: effects,
+        outcome: { won: won === true ? true : won === false ? false : null, title: name, ...(said ? { said } : {}), ...(ending ? { ending } : {}), ...(notes.length ? { notes } : {}), mid: m.id, key },
+        reply: { instruction: `${userName} ${won === true ? "succeeded at" : won === false ? "failed" : "finished"} "${name}"${how}. ${detail} ${weight} Open on the consequence, carry it forward in later replies, and play out what follows; never write ${userName}'s reaction.` },
+      });
+    },
+    /* an attempt's game, designed for the scene (replyJob designGame); `again`: the plain one is replaced */
+    designGame: (m, key, again = false) => {
+      if (again) patchChatWith((c) => ({ ...c, messages: c.messages.map((x) => (x.id === m.id && x.games?.[key] ? { ...x, games: Object.fromEntries(Object.entries(x.games).filter(([k]) => k !== key)) } : x)) }));
+      void startChatSide({ getData, update, chatId, kind: "game", opts: { mid: m.id, key, again } });
+    },
+    /* an attempt left to the story: the next reply decides it, fairly */
+    playStory: (m, key, part) => {
+      if (streaming || !firstPlay(m, key)) return;
+      markPlayed(m.id, key, "story");
+      void sendText(`*${userName} goes for it${part.title ? `: ${part.title}` : ""}.*`, {
+        sendAs: { type: "user", id: null, name: "" },
+        reply: { instruction: `${userName} attempts "${part.title || "it"}"${part.stakes ? ` (at stake: ${part.stakes})` : ""} without a game. Decide how it goes from the story so far and everyone's numbers, as fairly as a die would: it can fail, and failing costs something. Open on the result, play out what follows, and move numbers with <gain> and <lose> as it earns; never write ${userName}'s reaction.` },
+      });
+    },
+    /* the people a game may show (the persona first) and the persona's name */
+    gameCast: () => {
+      const names = [userName, ...(isUni ? universe?.characters || [] : [character]).map((c) => c?.name), ...sc.cast.map((c) => c.name)];
+      const seen = new Set();
+      return names.map((n) => String(n || "").trim()).filter((n) => n && !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase())).map((name) => ({ name, src: picOf(name) }));
+    },
+    you: () => userName,
+    /* everyone's numbers, for a game to read (N.stat) */
+    gameStats: () => (playing ? gameStats(stateNow()) : null),
+    /* a finished game again, just to watch or play: the reply's game part with its spec, or null */
+    gamePart: (o) => {
+      const src = o?.mid && chatRef.current.messages.find((x) => x.id === o.mid);
+      const part = src && storyParts(src.content).find((p) => p.type === "game" && p.key === o.key);
+      return part ? { ...part, spec: src.games?.[o.key] || null } : null;
+    },
+    /* a tap on someone's picture in a played universe: their numbers */
+    openStats: (name) => (playing ? () => setMenu({ tab: "stats", who: name || "" }) : null),
     /* a purchase: one narrator line carrying the cost and the item, no reply */
     playBuy: (m, part, item) => {
-      if (streaming || chainOn) return;
-      const state = playState(universe, chatRef.current.messages);
+      if (streaming) return;
+      const state = stateNow();
       const currency = part.currency || state.currency?.name || "";
       if (item.price > 0 && currency && haveOf(state, currency) < item.price) { showToast(`Not enough ${currency}`, { tone: "warn" }); return; }
       const effects = [...(item.price > 0 && currency ? [{ thing: currency, n: -item.price }] : []), { thing: item.name, n: 1 }];
@@ -1417,19 +1601,65 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   const composerActions = useStableActions({
     send,
     /* typing is stepping in: the scene stops playing on its own */
-    typing: () => { stream.set({ stopChain: true }); },
     resetSendAs: () => setSendAs({ type: "user", id: null, name: "", lock: false }),
     openStyle: () => setShowStyle(true),
-    openScope: () => setShowScope(true),
+    toggleGame: () => setForceGame((v) => !v),
+    /* in a universe, Nova Scope is the menu's Cast tab */
+    openScope: () => (isUni ? setMenu({ tab: "cast" }) : setShowScope(true)),
     openNote: () => setChatSettings("note"),
     openPhone: () => (phoneLevel === "off" ? setPhoneOffMenu(true) : setShowPhone(true)),
     openModel: () => setShowModelPick(true),
     openMenu: () => setShowComposerMenu(true),
-    openHub: () => setShowHub(true),
+    openHub: () => setMenu({ tab: playing ? "stats" : "world" }),
     stop: stopAll,
     continueScene,
   });
 
+
+  /* Nova Scope's sheet: alone, or bare as a universe menu's Cast tab */
+  const scopeSheet = (bare) => (
+    <ScopeSheet
+          bare={bare}
+          scope={sc}
+          kind={isUni ? "universe" : "card"}
+          leads={leads}
+          characters={data.characters}
+          suggestions={castCandidates}
+          describing={describing}
+          sceneOn={data.settings.sceneEvery > 0}
+          scanning={scanning}
+          newChats={data.settings.scopeDefault || "off"}
+          onNewChats={(mode) => update((d) => ({ ...d, settings: { ...d.settings, scopeDefault: mode } }))}
+          onClose={() => { setShowScope(false); setMenu(null); }}
+          /* switching on from off reads the card again */
+          onChange={(patch) => patchScope((x) => ({
+            ...x, ...patch,
+            ...(patch.mode && patch.mode !== "off" && x.mode === "off" ? { cardScanned: false } : {}),
+          }))}
+          onAdd={addToScope}
+          onAddCharacter={(c) =>
+            patchScope((x) => (x.cast.some((m) => m.characterId === c.id) ? x : {
+              ...x,
+              /* linked: the whole card is sent, so no description is kept */
+              cast: [...x.cast, castMember({ id: uid(), name: c.name, characterId: c.id })],
+            }))
+          }
+          settings={data.settings}
+          onAutoPics={(on) => update((d) => ({ ...d, settings: { ...d.settings, autoCastPics: on } }))}
+          onEdit={(id, patch) => patchScope((x) => ({ ...x, cast: x.cast.map((c) => (c.id === id ? { ...c, ...patch } : c)) }))}
+          onRemove={(m) => patchScope((x) => ({
+            ...x,
+            cast: x.cast.filter((c) => c.id !== m.id),
+            dismissed: m.characterId ? x.dismissed : [...x.dismissed, m.name],
+          }))}
+          onRedescribe={(m) => {
+            if (scopeBusy.current) return;
+            scopeBusy.current = true;
+            patchScope((x) => ({ ...x, cast: x.cast.map((c) => (c.id === m.id ? { ...c, description: "" } : c)) }));
+            describeMember({ ...m, description: "" }, chat.messages).finally(() => { scopeBusy.current = false; });
+          }}
+        />
+  );
   return (
     <div className="nv-chat-root fixed inset-0 flex flex-col bg-zinc-950 z-40 nv-safe-x" data-moving={movingBg ? "1" : undefined} data-editing={inlineEdit ? "1" : undefined}
       data-plain={plain || undefined}
@@ -1447,9 +1677,9 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
           background: "transparent",
         }}
       >
-        <Button variant="icon" icon={ChevronLeft} onClick={goBack} className="-ml-2 rounded-full [--nv-btn-icon:22px]" style={hasBg ? { filter: "none" } : {}} aria-label="Go back" />
-        {onToggleList && (
-          <Button variant="icon" icon={PanelLeft} onClick={onToggleList} className="rounded-full" style={hasBg ? { filter: "none" } : {}} aria-label={listOpen ? "Hide chats" : "Show chats"} aria-expanded={!!listOpen} title="Chats" />
+        <Button variant="icon" icon={ChevronLeft} onClick={goBack} className="-ml-2 rounded-full [--nv-btn-icon:22px] sm:[--nv-btn-h:46px] sm:[--nv-btn-icon:26px] !text-zinc-100" style={hasBg ? { filter: "none" } : {}} aria-label="Go back" />
+        {onToggleRail && (
+          <Button variant="icon" icon={PanelLeft} onClick={onToggleRail} className="rounded-full sm:[--nv-btn-h:46px] sm:[--nv-btn-icon:24px] !text-zinc-100" style={hasBg ? { filter: "none" } : {}} aria-label={railHidden ? "Show sidebar" : "Hide sidebar"} aria-expanded={!railHidden} title="Sidebar" />
         )}
         {isUni && !headerAvatar ? (
           <div className="nv-hair w-9 h-9 rounded-full flex items-center justify-center shrink-0">
@@ -1458,13 +1688,13 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
         ) : castPeople.length > 1 ? (
           /* several of them: one picture, each in turn */
           <span data-chat-avatar="1" className="shrink-0 rounded-full">
-            <CyclingAvatar people={castPeople.map((c) => ({ name: c.name, src: c.avatar }))} size="w-9 h-9" />
+            <CyclingAvatar people={castPeople.map((c) => ({ name: c.name, src: c.avatar }))} size="w-9 h-9 sm:w-11 sm:h-11" />
           </span>
         ) : (
           /* the picture a view transition carries in from the card you
              tapped (App.jsx navigate) */
           <span data-chat-avatar="1" className="shrink-0 rounded-full">
-            <Pic src={headerAvatar} name={title || "?"} size="w-9 h-9" />
+            <ZoomAvatar src={headerAvatar} name={title || "?"} size="w-9 h-9 sm:w-11 sm:h-11" />
           </span>
         )}
         <div className="min-w-0 flex-1 flex items-center gap-1.5">
@@ -1476,12 +1706,13 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
             accent while a memory or scene note is being written. */}
         <button
           onClick={() => setChatSettings("general")}
-          className={`w-10 h-10 -mr-1.5 flex items-center justify-center rounded-full text-zinc-400 hover:text-zinc-100 hover:bg-[var(--nv-control)]  shrink-0 ${noteBusy ? "nv-breathe" : ""}`}
+          className={`nv-hair h-11 min-w-11 sm:px-4 gap-2 -mr-1 flex items-center justify-center rounded-full text-sm font-medium text-zinc-100 hover:bg-[var(--nv-control)] shrink-0 ${noteBusy ? "nv-breathe" : ""}`}
           style={{ ...(hasBg ? { filter: "none" } : {}), ...(noteBusy ? { color: "var(--acc)" } : {}) }}
           aria-label="Chat settings"
           title={noteBusy ? `Updating ${noteBusy === "memory" ? "the story so far" : "the scene notes"}…` : "Chat settings"}
         >
-          <Cog size={19} />
+          <Cog size={20} />
+          <span className="hidden sm:inline">Settings</span>
         </button>
       </div>
 
@@ -1493,7 +1724,9 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
           className="nv-chat-messages absolute inset-0 overflow-y-auto px-1 sm:px-6 py-6"
         >
           <div className="max-w-3xl lg:max-w-5xl mx-auto space-y-6">
-            {chat.messages.map((m, mi) => {
+            {from > 0 && <div ref={earlierRef} className="h-px" aria-hidden data-testid="earlier-messages" />}
+            {chat.messages.slice(from).map((m, at) => {
+              const mi = from + at;
               /* a reply getting a new version is replaced by the stream */
               if (m.id === swipingId && streaming) return null;
               const av = avatarFor(m);
@@ -1507,8 +1740,8 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
                   look={look}
                   avSrc={av.src}
                   avName={av.name}
-                  avPeople={av.people}
-                  label={av.label || ((m.role === "assistant" || m.role === "system") && m.speaker ? m.speaker : av.name)}
+                  label={(m.role === "assistant" || m.role === "system") && m.speaker ? m.speaker : av.name}
+                  voiced={voiced}
                   editing={inlineEdit?.id === m.id ? inlineEdit : null}
                   anyEditing={!!inlineEdit}
                   isLast={isLast}
@@ -1524,6 +1757,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
                   phone={phoneChips?.get(m.id) || null}
                   phoneBusy={isLast && phoneBusy && m.role === "assistant"}
                   playLive={isUni ? m.id === playTurn : undefined}
+                  turn={gameState?.turns.get(m.id)}
                   store={stream}
                   actions={rowActions}
                 />
@@ -1531,16 +1765,18 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
             })}
 
             {/* the reply arriving, in one bubble */}
-            {streaming && !paused && !continuingId && (
+            {streaming && !continuingId && (
               <StreamingBubble
                 store={stream}
                 look={look}
                 streamSpeaker={streamSpeaker}
                 title={title}
                 isUni={isUni}
+                voiced={voiced}
                 universe={universe}
                 character={character}
                 isThinking={isThinking}
+                showActivity={data.appearance?.replyActivity !== false}
                 thinkOpen={thinkOpen}
                 onToggleThink={() => setThinkOpen((o) => !o)}
                 actions={rowActions}
@@ -1591,10 +1827,17 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
         style={{ background: "transparent" }}
       >
         <div className="max-w-2xl lg:max-w-4xl mx-auto">
+          {/* this chat's notices: every toast while a chat is open lands
+              here, above the message box (Toasts.jsx); only the activity
+              island stays at the top */}
+          <div ref={setToastHome} className="nv-chat-notices" />
+          {/* a universe: what the newest reply waits on (choices, games,
+              shops), right above the message box */}
+          {isUni && <PlayDock key={hubOpen?.m.id || "none"} open={hubOpen} actions={rowActions} busy={streaming} pick={pick} />}
           {/* Nova Scope: who is in this story, above the message box. A
-              chip picks who leads the next reply; a universe offers its
-              characters and the narration this way even with Scope off. */}
-          {(scopeActive || isUni) && (
+              chip picks who leads the next reply. In a universe the play
+              area takes this place; its people and world are in its menu. */}
+          {scopeActive && !isUni && (
             <ScopeStrip
               scope={sc}
               active={scopeActive}
@@ -1604,15 +1847,9 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
               suggestions={scopeActive && sc.mode === "manual" ? castCandidates : []}
               describing={describing}
               scanning={scopeActive && scanning}
-              playing={chainOn}
               chipBlur={chipBlur}
-              world={world}
-              onOpenWorld={() => setShowWorld(true)}
-              game={playing && gameLine ? gameLine : null}
-              onOpenGame={() => setShowHub(true)}
               onAdd={addToScope}
               onLead={toggleLead}
-              onStepIn={stopAll}
             />
           )}
 
@@ -1632,7 +1869,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
           <Composer
             ref={composerRef}
             actions={composerActions}
-            busy={streaming || chainOn || impersonating}
+            busy={streaming || impersonating}
             scopeActive={scopeActive}
             canContinue={chat.messages.length > 0}
             impersonating={impersonating}
@@ -1648,7 +1885,11 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
             look={composerLook}
             phoneUnread={phoneUnread}
             phoneOn={phoneLevel !== "off"}
-            hub={isUni ? movesWaiting(hubOpen) : null}
+            phoneShown={phoneFeature}
+            hub={isUni}
+            pick={pick}
+            forceGame={forceGame}
+            game={playing}
           />
         </div>
       </div>
@@ -1706,7 +1947,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
                     <p className="text-sm text-zinc-100 flex-1 min-w-0 truncate">{greetLabel(g, i)}</p>
                     {on && <Check size={15} style={{ color: "var(--acc)" }} className="shrink-0" />}
                   </div>
-                  <p className="text-[11px] text-zinc-500 mt-1 leading-relaxed line-clamp-3">{g.text}</p>
+                  <p className="text-[11px] text-zinc-500 mt-1 leading-snug line-clamp-1">{g.text}</p>
                 </button>
               );
             })}
@@ -1734,7 +1975,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
                     <p className="nv-label flex-1 min-w-0 truncate" style={{ fontSize: 9.5 }}>{i + 1}{v.via ? ` · via ${short(v.via)}` : ""}</p>
                     {on && <Check size={15} style={{ color: "var(--acc)" }} className="shrink-0" />}
                   </div>
-                  <p className="text-[13px] text-zinc-300 mt-1 leading-snug line-clamp-3 whitespace-pre-wrap break-words">{hideNotes(v.text || "").trim()}</p>
+                  <p className="text-[13px] text-zinc-300 mt-1 leading-snug line-clamp-1 break-words">{hideNotes(v.text || "").trim()}</p>
                 </button>
               );
             })}
@@ -1742,76 +1983,39 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
         </Modal>
       )}
 
-      {showScope && (
-        <ScopeSheet
-          scope={sc}
-          kind={isUni ? "universe" : "card"}
-          leads={leads}
-          characters={data.characters}
-          suggestions={castCandidates}
-          describing={describing}
-          sceneOn={data.settings.sceneEvery > 0}
-          scanning={scanning}
-          newChats={data.settings.scopeDefault || "off"}
-          onNewChats={(mode) => update((d) => ({ ...d, settings: { ...d.settings, scopeDefault: mode } }))}
-          onClose={() => setShowScope(false)}
-          /* switching on from off reads the card again */
-          onChange={(patch) => patchScope((x) => ({
-            ...x, ...patch,
-            ...(patch.mode && patch.mode !== "off" && x.mode === "off" ? { cardScanned: false } : {}),
-          }))}
-          onAdd={addToScope}
-          onAddCharacter={(c) =>
-            patchScope((x) => (x.cast.some((m) => m.characterId === c.id) ? x : {
-              ...x,
-              /* linked: the whole card is sent, so no description is kept */
-              cast: [...x.cast, castMember({ id: uid(), name: c.name, characterId: c.id })],
-            }))
-          }
-          onEdit={(id, patch) => patchScope((x) => ({ ...x, cast: x.cast.map((c) => (c.id === id ? { ...c, ...patch } : c)) }))}
-          onRemove={(m) => patchScope((x) => ({
-            ...x,
-            cast: x.cast.filter((c) => c.id !== m.id),
-            dismissed: m.characterId ? x.dismissed : [...x.dismissed, m.name],
-          }))}
-          onRedescribe={(m) => {
-            if (scopeBusy.current) return;
-            scopeBusy.current = true;
-            patchScope((x) => ({ ...x, cast: x.cast.map((c) => (c.id === m.id ? { ...c, description: "" } : c)) }));
-            describeMember({ ...m, description: "" }, chat.messages).finally(() => { scopeBusy.current = false; });
-          }}
-        />
-      )}
+      {showScope && scopeSheet(false)}
 
-      {showWorld && isUni && (
-        <WorldSheet
+      {menu && isUni && (
+        <UniverseMenu
+          tab={menu.tab}
+          onTab={(tab) => setMenu((m) => ({ ...m, tab }))}
+          who={menu.who || ""}
+          onWho={(who) => setMenu((m) => ({ ...m, who }))}
+          title={universe?.name || "World"}
+          userName={userName}
+          playing={playing}
+          state={gameState}
+          people={statsPeople}
+          onSaveStats={(name, edits) => {
+            const you = !name || name.toLowerCase() === userName.toLowerCase();
+            /* `at`: where the story stood, so later gains and losses add on top (play.js playState) */
+            patchChatWith((c) => ({ ...c, playEdits: [...(c.playEdits || []), ...edits.map((e) => ({ ...e, ...(you ? {} : { who: name }), ...(c.messages.at(-1)?.id ? { at: c.messages.at(-1).id } : {}) }))] }));
+          }}
+          onAddStat={(name, value) => update((d) => ({
+            ...d,
+            universes: d.universes.map((u) => (u.id === universe.id ? { ...u, play: withStat(u.play, name, value, (u.characters || []).map((c) => c.name)) } : u)),
+          }))}
           universe={universe}
           chat={chat}
           lead={lead}
-          busy={worldBusy}
+          worldBusy={worldBusy}
+          news={hubNews}
           /* a row sets that person as the next reply's lead (never unsets) */
-          onLead={(c) => { if (lead?.id !== c.id) toggleLead({ id: c.id, name: c.name }); setShowWorld(false); }}
+          onLead={(c) => { if (lead?.id !== c.id) toggleLead({ id: c.id, name: c.name }); setMenu(null); }}
           onNarrate={() => toggleLead({ id: "narrator", name: "Narrator", narrator: true })}
           onGo={goTo}
-          onClose={() => setShowWorld(false)}
-        />
-      )}
-
-      {showHub && isUni && (
-        <UniverseHub
-          title={universe?.name}
-          userName={userName}
-          open={hubOpen}
-          state={gameState}
-          news={hubNews}
-          happening={hubWorld.happening}
-          log={hubWorld.log}
-          phone={phoneLevel !== "off" ? [...(phoneChips?.values() || [])].at(-1) || "" : ""}
-          busy={streaming || !!chainOn}
-          actions={rowActions}
-          onWorld={() => { setShowHub(false); setShowWorld(true); }}
-          onPhone={phoneLevel !== "off" ? () => { setShowHub(false); setShowPhone(true); } : null}
-          onClose={() => setShowHub(false)}
+          cast={scopeSheet(true)}
+          onClose={() => setMenu(null)}
         />
       )}
 
@@ -1837,7 +2041,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
               placeholder="e.g. shorter, she gets angry, describe the room..."
             />
             {belowCount(regenMsg.msg) > 0 && (
-              <p className="text-[11px] text-zinc-100">Not the last message — the {belowCount(regenMsg.msg)} below it will be deleted.</p>
+              <p className="text-[11px] text-zinc-100">Not the last message: the {belowCount(regenMsg.msg)} below it will be deleted.</p>
             )}
             <AccBtn
               disabled={!regenMsg.text.trim()}
@@ -1882,7 +2086,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
               ["general", "Persona", User], ["look", "Look", Palette],
               ["memory", "Memory", Brain], ["note", "Quick tweaks", SlidersHorizontal],
               ["bookmarks", "Bookmarks", BookMarked],
-              ["tokens", "Tokens", Gauge], ["export", "Export", Download],
+              ["tokens", "Tokens", Gauge],
             ].map(([id, label, Icon]) => {
               const on = chatSettings === id;
               return (
@@ -1921,15 +2125,17 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
             />
           )}
           {chatSettings === "bookmarks" && (
-            <div className="p-4 rounded-3xl nv-glass space-y-3">
-              <p className="text-sm text-zinc-400">Save checkpoints, jump back, or branch your story.</p>
-              <AccBtn className="w-full px-4 py-3" onClick={() => { setChatSettings(null); setBookmarkTarget(null); setShowBookmarks(true); }}>Open bookmarks ({chat.bookmarks?.length || 0})</AccBtn>
-            </div>
-          )}
-          {chatSettings === "export" && (
-            <div className="p-4 rounded-3xl nv-glass space-y-3">
-              <p className="text-sm text-zinc-400">Save this chat as SillyTavern .jsonl, ready to import into Nova or SillyTavern.</p>
-              <AccBtn className="w-full px-4 py-3" onClick={exportChat}>Export chat</AccBtn>
+            <div className="space-y-4">
+              <BookmarksModal
+                bare
+                chat={chat}
+                characterName={charLabel}
+                onJump={(bm) => { setChatSettings(null); handleJump(bm); }}
+                onBranch={(bm) => { setChatSettings(null); handleBranch(bm); }}
+                onAddBookmark={handleAddBookmark}
+                onDeleteBookmark={handleDeleteBookmark}
+              />
+              <Button icon={Download} className="w-full" onClick={exportChat}>Export chat</Button>
             </div>
           )}
           {chatSettings === "look" ? (
@@ -1983,7 +2189,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
               onText={(text) => patchChatWith((c) => ({ ...c, authorsNote: { ...(c.authorsNote || DEFAULT_AUTHORS_NOTE), text } }))}
             />
           ) : (
-            chatSettings === "tokens" && (tokenBreakdown ? <TokenBreakdownView breakdown={tokenBreakdown} historyBudget={tokenMax} /> : <p className="p-4 text-sm text-zinc-500">Token usage is unavailable for this chat right now.</p>)
+            chatSettings === "tokens" && (tokenBreakdown ? <TokenBreakdownView breakdown={tokenBreakdown} historyBudget={tokenMax} /> : <p className="p-4 text-sm text-zinc-500">No token count yet.</p>)
           )}
           </div>
         </Modal>
@@ -2089,6 +2295,20 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
         />
       )}
 
+      {picName && (() => {
+        const side = sc.cast.find((c) => c.name?.trim().toLowerCase() === picName.trim().toLowerCase());
+        return (
+          <CastPicSheet
+            member={side || { name: picName }}
+            settings={data.settings}
+            onClose={() => setPicName(null)}
+            onSave={(avatar) => patchScope((x) => (x.cast.some((c) => c.id === side?.id)
+              ? { ...x, cast: x.cast.map((c) => (c.id === side.id ? { ...c, avatar } : c)) }
+              : { ...x, cast: [...x.cast, { ...castMember({ id: uid(), name: picName }), avatar }] }))}
+          />
+        );
+      })()}
+
       {imageGenOpen && (
         <ImageGenModal
           open={imageGenOpen}
@@ -2175,14 +2395,14 @@ function MemoryPanel({ chat, settings, busy, onSave, onUpdate, books, allBooks, 
       <div className="space-y-6">
         <NoteSection
           title="Story so far"
-          status={!memOn ? "off in Settings" : covered ? `covers the first ${covered} message${covered === 1 ? "" : "s"}` : "nothing summarised yet"}
+          status={!memOn ? "off" : covered ? `first ${covered} message${covered === 1 ? "" : "s"}` : ""}
           error={memory?.error}
         >
           <TextArea
             rows={7}
             value={mem}
             onChange={(e) => { setMemDirty(true); setMem(e.target.value); }}
-            placeholder="Written automatically once old messages start leaving the conversation window. You can also write it yourself."
+            placeholder="Written automatically as old messages leave the window. You can write it too."
           />
           <NoteButtons
             canSave={memDirty}
@@ -2196,7 +2416,7 @@ function MemoryPanel({ chat, settings, busy, onSave, onUpdate, books, allBooks, 
 
         <NoteSection
           title="Scene"
-          status={!sceneOn ? "off in Settings" : `updated every ${settings.sceneEvery} replies`}
+          status={!sceneOn ? "off" : `every ${settings.sceneEvery} replies`}
           error={scene?.error}
         >
           <TextArea
@@ -2231,13 +2451,13 @@ function LoreSection({ chat, settings, books, allBooks, onToggleBook }) {
   const active = [...lore.constant, ...lore.triggered];
 
   return (
-    <NoteSection title="Lorebooks" status={!on ? "off in Settings" : active.length ? `${active.length} entr${active.length === 1 ? "y" : "ies"} active now` : "nothing active now"}>
+    <NoteSection title="Lorebooks" status={!on ? "off" : active.length ? `${active.length} active` : ""}>
       <div className="space-y-1.5">
         {embedded.map((b) => (
           <div key={b.id} className="flex items-center gap-3 px-3 py-2 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)]">
             <BookMarked size={14} className="text-zinc-500 shrink-0" />
             <span className="text-sm text-zinc-200 flex-1 min-w-0 truncate">{b.name}</span>
-            <span className="text-[10px] text-zinc-500 shrink-0">from the card</span>
+            <span className="text-[10px] text-zinc-500 shrink-0">card</span>
           </div>
         ))}
         {allBooks.map((b) => {
@@ -2257,7 +2477,7 @@ function LoreSection({ chat, settings, books, allBooks, onToggleBook }) {
           );
         })}
         {!embedded.length && !allBooks.length && (
-          <p className="text-[11px] text-zinc-600">No lorebooks yet. Make or import one under Create → Your Lorebooks.</p>
+          <p className="text-[11px] text-zinc-600">No lorebooks yet.</p>
         )}
       </div>
       {active.length > 0 && (
@@ -2273,12 +2493,12 @@ function LoreSection({ chat, settings, books, allBooks, onToggleBook }) {
    history is measured against its allowance (Settings → Replies), the only
    budget Nova itself enforces; the model's own window is larger. */
 const TOKEN_PARTS = [
-  { key: "systemTokens", label: "Instructions", sub: "your prompt, reply style and Nova's notes", color: "var(--nv-ink)", opacity: 0.28 },
-  { key: "cardTokens", label: "Card", sub: "who you are talking to, and your persona", color: "var(--nv-ink)", opacity: 0.4 },
-  { key: "loreTokens", label: "Lore", sub: "lorebook entries in play now", color: "var(--nv-ink)", opacity: 0.52 },
+  { key: "systemTokens", label: "Instructions", sub: "", color: "var(--nv-ink)", opacity: 0.28 },
+  { key: "cardTokens", label: "Card", sub: "", color: "var(--nv-ink)", opacity: 0.4 },
+  { key: "loreTokens", label: "Lore", sub: "", color: "var(--nv-ink)", opacity: 0.52 },
   { key: "noteTokens", label: "Quick tweaks", sub: "", color: "var(--nv-ink)", opacity: 0.64 },
-  { key: "memoryTokens", label: "Memory", sub: "the story so far and scene notes", color: "var(--nv-ink)", opacity: 0.78 },
-  { key: "historyTokens", label: "Conversation", sub: "the messages resent each turn", color: "var(--acc)", opacity: 1 },
+  { key: "memoryTokens", label: "Memory", sub: "", color: "var(--nv-ink)", opacity: 0.78 },
+  { key: "historyTokens", label: "Conversation", sub: "", color: "var(--acc)", opacity: 1 },
 ];
 
 function TokenBreakdownView({ breakdown, historyBudget }) {
@@ -2298,7 +2518,7 @@ function TokenBreakdownView({ breakdown, historyBudget }) {
           ))}
         </div>
         <p className="text-[11px] text-zinc-500">
-          Conversation: {formatTokens(breakdown.historyTokens)} of its {formatTokens(historyBudget)} allowance ({histPct}%). Estimates from the text; pictures and provider formatting are not counted.
+          Conversation {formatTokens(breakdown.historyTokens)} of {formatTokens(historyBudget)} ({histPct}%). Estimated from the text.
         </p>
       </div>
       <div className="space-y-1.5">

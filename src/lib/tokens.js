@@ -67,6 +67,8 @@ export const formatTokenBreakdown = formatTokenUsage;
    goes only with those requests and is not counted. */
 export function styleTokens(style) {
   if (!style) return 0;
+  /* a preset kept whole: the blocks switched on (macros counted as written) */
+  if (style.st?.blocks?.length) return style.st.blocks.reduce((n, b) => n + (b.on && !b.marker ? estimateTokens(String(b.content || "").trim()) : 0), 0);
   const sys = Array.isArray(style.layout)
     ? style.layout.filter((x) => !x.marker).map((x) => x.text || "").join("\n\n")
     : style.text || "";

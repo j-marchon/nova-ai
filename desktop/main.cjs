@@ -55,6 +55,9 @@ const TYPES = {
 };
 
 /* The web release's policy, with plain-HTTP model servers on the home network allowed. */
+/* The game page (public/game.html) runs a reply's game code, sandboxed in
+   an iframe: inline scripts only, nothing fetched, framed only by Nova. */
+const GAME_CSP = `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors ${ORIGIN} http://localhost:${PORT}`;
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; connect-src 'self' https: http: ws: wss:; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
 
 function serveNova() {
@@ -78,14 +81,15 @@ function serveNova() {
     let body;
     try { body = fs.readFileSync(file); } catch { res.writeHead(404).end(); return; }
     const immutable = pathname.startsWith("/assets/");
+    const game = file === path.join(root, "game.html");
     res.writeHead(200, {
       "Content-Type": TYPES[path.extname(file).toLowerCase()] || "application/octet-stream",
       "Content-Length": body.length,
       "Cache-Control": immutable ? "public, max-age=31536000, immutable" : "no-cache",
-      "Content-Security-Policy": CSP,
+      "Content-Security-Policy": game ? GAME_CSP : CSP,
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
-      "X-Frame-Options": "DENY",
+      ...(game ? {} : { "X-Frame-Options": "DENY" }),
     });
     res.end(req.method === "HEAD" ? undefined : body);
   });

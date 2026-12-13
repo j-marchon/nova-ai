@@ -9,11 +9,9 @@
    the story has shown of them, and lets them into the scene:
 
      - several people can speak in one reply, and talk to each other, not
-       only to you
-     - with "carry on" on, the scene keeps playing by itself for a few
-       turns while the people in it have reasons to keep going, and hands
-       over when you are addressed, when you would naturally act, or the
-       moment you start typing
+       only to you: a conversation among them plays out inside that one
+       reply, never as extra requests, and hands over when you are
+       addressed or would naturally act
      - everyone works from the scene tracker (time, place, who is present),
        so somebody across town does not chime in
 
@@ -32,8 +30,9 @@
    members linked to their cards (`characterId`). A linked member's whole
    card goes into the prompt, not a description of them (see linkedCards).
 
-   A reply is one message, shown as one bubble. When several people speak
-   in it, each part opens with a **Name:** label, which shows as bold text.
+   A reply is one message. When several people speak in it, each part opens
+   with a **Name:** label, and each part shows as its own bubble with that
+   person's picture and name (MessageRow.jsx).
 
    Off is the fallback for everything: a chat with no `scope` field behaves
    as the plain chat it always was. */
@@ -61,9 +60,6 @@ export const SCOPE_MODES = ["off", "manual", "auto"];
 
 export const SCOPE_DEFAULTS = {
   mode: "off",
-  /* the scene may play on without you, up to `turns` replies in a row */
-  carry: true,
-  turns: 3,
   /* mentions before someone is offered or added */
   threshold: 3,
   /* [{ id, name, description, characterId?, auto?, describing?, fromCard? }]
@@ -109,12 +105,12 @@ export function linkedCards(scope, characters, hostId) {
   return out;
 }
 
-/* The linked cards a card chat sends in full this turn: none with Scope off
-   or in a universe, where the cast is kept but nothing of it runs. */
+/* The linked cards a chat sends in full this turn, a card chat's or a
+   universe's alike: none with Scope off. */
 export function ensembleOf(chat, characters) {
-  if (!chat || chat.kind === "universe") return [];
+  if (!chat) return [];
   const sc = scopeOf(chat);
-  return sc.mode === "off" ? [] : linkedCards(sc, characters, chat.characterId);
+  return sc.mode === "off" ? [] : linkedCards(sc, characters, chat.kind === "universe" ? null : chat.characterId);
 }
 
 /* What a chat with several of your characters is called when it has no
@@ -264,12 +260,9 @@ export function describeRequest({ name, messages, charName, userName }) {
 
 /* ---------- the prompt ---------- */
 
-export const CONTINUE_MARK = "[[continue]]";
-
 /* What the model is told on a Scope turn. It rides at the end of the
    prompt with the scene tracker, so the cached system block is untouched
-   whoever joins. `step` is how many replies in a row the scene has played
-   without the user.
+   whoever joins.
 
    One card: the model voices the card and everyone else. With linked
    members (`ensemble`, their cards already in the system block) it voices
@@ -277,7 +270,7 @@ export const CONTINUE_MARK = "[[continue]]";
    voices the world and its characters, and is told about the side
    characters too. `lead`, for one reply: { name } who leads it, or
    { narrator: true } for world narration (universes). */
-export function scopeNote({ scope, character, universe, ensemble = [], userName, step = 0, lead = null }) {
+export function scopeNote({ scope, character, universe, ensemble = [], userName, lead = null }) {
   const char = universe ? "the world" : character?.name || "the character";
   const linked = new Set(ensemble.map((c) => c.id));
   const cast = scope.cast;
@@ -289,7 +282,7 @@ export function scopeNote({ scope, character, universe, ensemble = [], userName,
   /* "Mira and everyone else", "Mira, Tom and everyone else" */
   const voiced = listOf([char, ...ensemble.map((c) => c.name), "everyone else in the scene"]);
   const opener = universe
-    ? `[Nova Scope. You voice the world of ${universe.name}, its characters, and everyone else the story brings in. People in this story besides the listed characters:`
+    ? `[Nova Scope. You voice the world of ${universe.name}, its characters${ensemble.length ? `, ${listOf(ensemble.map((c) => c.name))}` : ""} and everyone else the story brings in. People in this story besides the listed characters:`
     : `[Nova Scope. You voice ${voiced}. The other people in this story so far:`;
   const lines = [
     opener,
@@ -298,33 +291,17 @@ export function scopeNote({ scope, character, universe, ensemble = [], userName,
     `- Only people physically present right now may speak or act. The scene tracker says where and when this is and who is there; anyone elsewhere stays elsewhere unless the story gives them a reason to arrive.`,
     "- Each person speaks only when they have a real reason to: someone addresses them, something concerns them, or they would naturally react. Nobody butts in. Most replies need one or two voices, never everyone.",
     "- They can talk to each other, not only to " + userName + ". Each keeps their own voice, goals and knowledge: nobody knows what they did not see or hear.",
-    `- When more than one person speaks or acts, begin each one's part with **Name:** on its own line, the first one included. ${universe ? "Narration that belongs to nobody in particular needs no label." : `A reply that is only ${char} needs no label; a reply by anyone else alone still starts with their label.`} That is the only place double asterisks are allowed.`,
+    `- Begin every person's part with **Name:** on its own line, the first one included, even when only one person speaks.${universe ? " Narration that belongs to nobody in particular needs no label." : ""} That is the only place double asterisks are allowed.`,
     `- Never write ${userName}'s words, actions or thoughts.`,
     /* a universe has these in its system block (prompt.js), always */
     ...(universe ? [] : SCENE_VOICE(userName)),
   ];
-  if (scope.carry) {
-    lines.push(
-      step > 0
-        ? `- The scene is playing on by itself (turn ${step + 1}). Carry on from exactly where it stopped, without repeating anything, and hand back to ${userName} as soon as it fits.`
-        : `- The scene may play on without ${userName}.`,
-      `- Hand back to ${userName} whenever ${userName} is spoken to, asked something, or would naturally act now. If instead the people present would naturally keep going among themselves for now, end the reply with the line ${CONTINUE_MARK} on its own. Never use it when ${userName} has been addressed.`
-    );
-  }
   if (lead?.narrator) {
     lines.push("- This reply is world narration only: no character speaks.");
   } else if (lead?.name) {
     lines.push(`- ${lead.name} leads this reply: it opens with ${lead.name} and centres on what ${lead.name} says and does. Others who are present may react if they have reason to.`);
   }
   return lines.join("\n") + "]";
-}
-
-/* The reply with the continue mark taken out, and whether it was there. */
-export function takeContinue(text) {
-  const s = String(text || "");
-  const re = /\[\[\s*continue\s*\]\]/gi;
-  const cont = re.test(s);
-  return { text: s.replace(re, "").replace(/\s+$/, ""), cont };
 }
 
 /* A member added by hand, or from your characters. */
