@@ -1,11 +1,11 @@
-import { activeModel, endpointFor } from "./api.js";
+import { activeModel, endpointFor, prefillMode } from "./api.js";
 import { buildStMessages } from "./stPrompt.js";
 import { DEFAULT_HISTORY_TOKENS } from "./data.js";
 import { genParams, thinkingOn } from "./styles.js";
 import { thinkDirective } from "./thinking.js";
 import { trimHistory } from "./window.js";
 import { activeSummary, memoryCovered } from "./memory.js";
-import { DEFAULT_LORE_BUDGET, DEFAULT_SCAN_DEPTH, selectLore } from "./lore.js";
+import { DEFAULT_LORE_BUDGET, DEFAULT_SCAN_DEPTH, lorePlace, selectLore } from "./lore.js";
 import { runMacros } from "./macros.js";
 import { PLAY_RULES, compactGames, playOf } from "./play.js";
 import { SCENE_VOICE } from "./storyVoice.js";
@@ -167,7 +167,7 @@ const listNames = (names) =>
    note for a chat with Scope on (see scope.js), or nothing. */
 export function buildApiMessages({
   character, universe, ensemble = [], persona, username, history, settings,
-  extra, memory, scene, mode, direction, lorebooks, scope, vars = {}, seed,
+  extra, memory, scene, mode, swipe = false, direction, lorebooks, scope, vars = {}, seed,
   world, phone, play,
   authorsNote, recalledContext, loreTimed, onLoreTimed,
 }) {
@@ -312,21 +312,39 @@ export function buildApiMessages({
     const fmt = (f, value, c) => (f && value ? fill(f.replace(/\{\{(scenario|personality)\}\}|\{0\}/gi, () => value), c?.name) : value);
     const named = (c, t) => (cast.length > 1 && t ? `[${c.name}]\n${t}` : t);
     const opt = style.st.options || {};
-    const wi = lore.constant.concat(lore.triggered).map((e) => fill(e.content.trim())).filter(Boolean).join("\n");
+    /* each entry where its book puts it (lore.js lorePlace), as SillyTavern
+       does: before or after the card, with the author's note, at a depth,
+       or with the example dialogue */
+    const wiAt = { before: [], after: [], anTop: [], anBottom: [], emTop: [], emBottom: [] };
+    const wiDepth = [];
+    for (const e of lore.constant.concat(lore.triggered)) {
+      const text = fill(e.content.trim());
+      if (!text) continue;
+      const at = lorePlace(e);
+      if (at.where === "depth") wiDepth.push({ depth: at.depth, role: at.role, content: text });
+      else wiAt[at.where]?.push(text);
+    }
+    const wiText = (list) => {
+      const wi = list.join("\n");
+      return wi ? fmt(opt.wi_format && opt.wi_format !== "{0}" ? opt.wi_format : "", wi) || wi : "";
+    };
+    const examplesOf = cast.map((c) => fill(c.exampleDialogs, c.name)).filter(Boolean);
     const sections = {
-      worldInfoBefore: wi ? fmt(opt.wi_format && opt.wi_format !== "{0}" ? opt.wi_format : "", wi) || wi : "",
-      worldInfoAfter: "",
+      worldInfoBefore: wiText(wiAt.before),
+      worldInfoAfter: wiText(wiAt.after),
       personaDescription: persona?.description ? fill(String(persona.description)).trim() : "",
       charDescription: universe ? baseSys : cast.map((c) => named(c, fill(c.description, c.name))).filter(Boolean).join("\n\n"),
       charPersonality: cast.map((c) => named(c, fmt(opt.personality_format, fill(c.personality, c.name), c))).filter(Boolean).join("\n\n"),
       scenario: cast.map((c) => named(c, fmt(opt.scenario_format, fill(c.scenario, c.name), c))).filter(Boolean).join("\n\n"),
-      dialogueExamples: cast.map((c) => fill(c.exampleDialogs, c.name)).filter(Boolean).join("\n<START>\n"),
+      dialogueExamples: [...wiAt.emTop, ...examplesOf, ...wiAt.emBottom].join("\n<START>\n"),
     };
     /* Nova's own context, as SillyTavern's extensions add theirs: the
        author's note and the card's note at their depth, notes on the scene
        just above the newest message, Nova Scope right under it */
-    const inject = [];
-    if (authorsNote?.text?.trim()) inject.push({ depth: 4, role: "system", content: fill(authorsNote.text) });
+    const inject = [...wiDepth];
+    /* the author's note with the entries placed at its top and bottom */
+    const anNote = [...wiAt.anTop, authorsNote?.text?.trim() ? fill(authorsNote.text) : "", ...wiAt.anBottom].filter((t) => t.trim()).join("\n");
+    if (anNote) inject.push({ depth: 4, role: "system", content: anNote });
     for (const c of useCard ? cast : []) {
       const note = depthPromptOf(c?.depthPrompt);
       if (note) inject.push({ depth: note.depth, role: note.role, content: fill(note.prompt.trim(), c.name) });
@@ -370,11 +388,12 @@ export function buildApiMessages({
       summary: summary ? `[Story so far]\nWhat happened earlier in this story, before the conversation below:\n${summary}` : "",
       card: useCard && cast.length === 1 ? { system: cardText(character?.systemPrompt), post: cardText(character?.postHistoryInstructions) } : {},
       mode,
+      swipe,
       extra: mode && mode !== "normal" ? "" : extra,
       direction,
       group: !!universe || isEnsemble,
-      names: { user: userName, char: charName },
-      prefill: endpointFor(settings).protocol === "anthropic",
+      names: { user: userName, char: charName, cast: cast.map((c) => c.name).filter(Boolean) },
+      prefill: prefillMode(settings),
     });
     const directive = thinkDirective(activeModel(settings), thinkingOn(settings));
     if (directive) out.unshift({ role: "system", content: directive });
@@ -514,7 +533,10 @@ export function buildApiMessages({
      an older note is ignored. */
   if (authorsNote?.text?.trim()) {
     const at = Math.max(1, msgs.length - 3);
-    msgs.splice(at, 0, { role: "user", content: `[Author's note: ${fill(authorsNote.text)}]` });
+    /* The Bridge takes a later system message as a note (subBridge.js), so a
+       service that gets the chat as one text does not read it as your line */
+    const role = endpointFor(settings).src === "nova-bridge" ? "system" : "user";
+    msgs.splice(at, 0, { role, content: `[Author's note: ${fill(authorsNote.text)}]` });
   }
 
   if (extra) msgs.push({ role: "user", content: extra });

@@ -1025,8 +1025,7 @@ async function chatGeminiWeb(payload, slug, ctx) {
     };
     if (chatOf(payload)) {
       /* a chat keeps one conversation in the app; one the Bridge lets go of is deleted */
-      const forget = (t) => geminiDelete() && readyGemini().then((g) => g.deleteChat(t.id));
-      await inThread(GEMINI, model.slug, payload, reply, forget);
+      await inThread(GEMINI, model.slug, payload, reply);
     } else {
       /* memory, scene notes, the phone: one-off, out of the history at once */
       const { g, final } = await reply(toGeminiWebPrompt(payload.messages, names), null);
@@ -1063,7 +1062,7 @@ const chatCli = (kind) => async (payload, model, ctx) => {
   if (!isConnected(kind)) throw notConnected(CLIS[kind].name);
   ctx.status(`Waiting for ${CLIS[kind].name}`);
   const ask = (prompt, thread) => cliChat(kind, { home: HOME, model, prompt, session: thread?.id, signal: ctx.signal, emit: ctx.emit, open: ctx.open, status: ctx.status });
-  await inThread(kind, "session", payload, ask, (t) => cliDeleteSession(kind, HOME, t.id));
+  await inThread(kind, "session", payload, ask);
 };
 
 async function chatClaude(payload, model, ctx) {
@@ -1097,7 +1096,7 @@ async function chatAgy(payload, model, ctx) {
    only a few (about five, seen Dec 2026). The Bridge keeps only the most
    recent chat's thread open and archives the rest; a chat coming back
    unarchives its thread. A request with no chat (memory, the scene notes,
-   the phone) is archived as soon as it is answered. */
+   the phone) is archived as soon as it is answered (inThread). */
 const HOPLITE_LIVE = 1;
 const archiveHoplite = (t) => {
   if (t.archived) return;
@@ -1129,7 +1128,7 @@ async function chatHoplite(payload, model, ctx) {
   };
   const account = authStore.hoplite;
   try {
-    await inThread("hoplite", model, payload, ask, archiveHoplite);
+    await inThread("hoplite", model, payload, ask);
   } catch (e) {
     if (!e.sandbox) throw e;
     /* the sandbox limit: free the Bridge's own open threads, then once more */
@@ -1138,7 +1137,7 @@ async function chatHoplite(payload, model, ctx) {
     ctx.status("Freeing Hoplite sandboxes");
     await Promise.all(mine.map(archiveHoplite));
     saveStore();
-    await inThread("hoplite", model, payload, ask, archiveHoplite);
+    await inThread("hoplite", model, payload, ask);
   } finally {
     tidyHoplite(authStore.hoplite === account ? account : null);
   }
@@ -1152,18 +1151,31 @@ const chatOf = (payload) => (typeof payload?.nova_chat === "string" && /^[\w-]{1
    the whole chat. `ask(prompt, thread)` (the thread entry, or null) resolves
    { id, answer, extra }; nothing reaches Nova until it succeeds, so a thread
    the service no longer has is forgotten and the reply asked again in a new
-   one. `drop(thread)` gets each thread the Bridge stops keeping. The threads
-   are kept with the account they belong to; resolves the kept entry. */
+   one. A chat whose messages were edited or removed starts over in a new
+   thread, and every thread the Bridge lets go of goes on the service too
+   (dropThread). A request with no chat is never kept: its thread goes as
+   soon as it is answered. The threads are kept with the account they belong
+   to; resolves the kept entry. */
 const threadsBusy = new Set();
-async function inThread(provider, key, payload, ask, drop = () => {}) {
+/* what letting go of a thread means on each service: deleted, or archived
+   where the service only archives (Antigravity has neither) */
+const dropThread = {
+  [GEMINI]: (t) => geminiDelete() && readyGemini().then((g) => g.deleteChat(t.id)),
+  hoplite: archiveHoplite,
+  opencode: (t) => cliDeleteSession("opencode", HOME, t.id),
+  kilo: (t) => cliDeleteSession("kilo", HOME, t.id),
+};
+function letGo(provider, gone) {
+  for (const t of gone) { try { Promise.resolve(dropThread[provider]?.(t)).catch(() => {}); } catch {} }
+}
+async function inThread(provider, key, payload, ask) {
   const names = payload.nova_names || {};
   const chat = chatOf(payload);
   const account = authStore[provider];
   const view = threadView(payload.messages);
-  const found = account && findThread(account.threads, key, view, threadsBusy, chat);
-  const forget = (gone) => {
-    for (const t of gone) { try { Promise.resolve(drop(t)).catch(() => {}); } catch {} }
-  };
+  let found = account && findThread(account.threads, key, view, threadsBusy, chat);
+  /* edited or removed messages: the service's thread would still hold them */
+  if (found?.drop && !found.swipe) found = null;
   let out;
   if (found) {
     threadsBusy.add(found.thread.id);
@@ -1172,7 +1184,7 @@ async function inThread(provider, key, payload, ask, drop = () => {}) {
     } catch (e) {
       if (e.name === "AbortError" || (e.status && e.status !== 502)) throw e;
       account.threads = account.threads.filter((t) => t.id !== found.thread.id);
-      forget([found.thread]);
+      letGo(provider, [found.thread]);
       out = await ask(toGeminiWebPrompt(payload.messages, names), null);
     } finally {
       threadsBusy.delete(found.thread.id);
@@ -1180,13 +1192,33 @@ async function inThread(provider, key, payload, ask, drop = () => {}) {
   } else {
     out = await ask(toGeminiWebPrompt(payload.messages, names), null);
   }
-  /* a reply that came back after the account changed belongs to none */
-  if (!out?.id || authStore[provider] !== account) return null;
+  if (!out?.id) return null;
+  /* not a chat, or a reply that came back after the account changed: kept by none */
+  if (!chat || authStore[provider] !== account) {
+    letGo(provider, [{ id: out.id }]);
+    return null;
+  }
   const before = account.threads || [];
   account.threads = keepThread(before, { id: out.id, key, view, reply: out.answer, chat, extra: out.extra });
-  forget(before.filter((t) => !account.threads.some((k) => k.id === t.id)));
+  letGo(provider, before.filter((t) => !account.threads.some((k) => k.id === t.id)));
   saveStore();
   return account.threads[0];
+}
+
+/* Chats deleted in Nova: their threads go on every service. */
+function forgetChats(chats) {
+  const ids = new Set(chats.filter((c) => typeof c === "string"));
+  let n = 0;
+  for (const provider of Object.keys(dropThread).concat("antigravity")) {
+    const account = authStore[provider];
+    const gone = (account?.threads || []).filter((t) => ids.has(t.chat) && !threadsBusy.has(t.id));
+    if (!gone.length) continue;
+    account.threads = account.threads.filter((t) => !gone.includes(t));
+    letGo(provider, gone);
+    n += gone.length;
+  }
+  if (n) saveStore();
+  return n;
 }
 
 /* ---------- Reserve accounts ----------
@@ -2146,6 +2178,11 @@ export const server = http.createServer(async (req, res) => {
 
     if (pathname === "/v1/sync" || pathname === "/sync" || pathname === "/v1/sync/data" || pathname === "/sync/data") {
       return await handleSync(req, res, pathname);
+    }
+
+    if (req.method === "POST" && (pathname === "/v1/chats/forget" || pathname === "/chats/forget")) {
+      const body = await readBody(req, 256 * 1024);
+      return json(res, 200, { forgotten: forgetChats(Array.isArray(body.chats) ? body.chats : []) });
     }
 
     if (req.method === "POST" && pathname.startsWith("/auth/")) {

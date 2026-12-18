@@ -371,6 +371,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
           memory: chatRef.current?.memory ?? chat.memory, scene: chatRef.current?.scene ?? chat.scene, lorebooks: books,
           authorsNote: chat.authorsNote,
           username: userName, history, settings: scoping ? scopeSettings : mine, extra: turnExtra,
+          swipe: !!swipeOf,
           scope: scoping
             ? scopeNote({ scope: live, character, universe, ensemble, userName, lead })
             : null,

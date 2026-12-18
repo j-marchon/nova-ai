@@ -121,6 +121,22 @@ export function entryFrom(e) {
   });
 }
 
+/* Where SillyTavern puts an entry in the prompt, read from what it was
+   imported with: a World Info file's `position` (0 before the card, 1 after,
+   2 and 3 the author's note's top and bottom, 4 at `depth` in `role`, 5 and
+   6 the example dialogue's top and bottom, 7 an outlet only a macro reads),
+   a card book's before_char / after_char. Made in Nova: before the card. */
+const PLACES = ["before", "after", "anTop", "anBottom", "depth", "emTop", "emBottom", "outlet"];
+export function lorePlace(e) {
+  const x = e?.imported || {};
+  const ext = x.extensions || {};
+  const raw = ext.position ?? x.position;
+  const n = raw === "after_char" ? 1 : raw === "before_char" ? 0 : Number(raw);
+  const where = PLACES[Number.isInteger(n) ? n : 0] || "before";
+  const role = ["system", "user", "assistant"][Number(x.role ?? ext.role)] || "system";
+  return { where, depth: Math.max(0, Math.round(Number(x.depth ?? ext.depth ?? 4) || 0)), role };
+}
+
 /* The SillyTavern fields above, back under the names each format uses. */
 const stFields = (e) => ({
   probability: e.probability ?? 100,

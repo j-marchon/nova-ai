@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildStMessages, injectAtDepth, postProcess, squashSystem } from "../src/lib/stPrompt.js";
+import { buildStMessages, exampleMessages, injectAtDepth, postProcess, squashSystem } from "../src/lib/stPrompt.js";
+import { lorePlace } from "../src/lib/lore.js";
+import { splitSystemAndTurns, toGeminiWebPrompt } from "../src/lib/subBridge.js";
 import { stPresetJson, stPresetOf } from "../src/lib/tavern.js";
 import { googleThinkingConfig, toAnthropicMessages, toGoogleContents } from "../src/lib/api.js";
 
@@ -40,7 +42,7 @@ describe("SillyTavern's prompt, built its way", () => {
 
   it("moves the reply being continued to the end with the nudge, and drops blocks for other kinds", () => {
     const m = buildStMessages({ st: preset, fill, history: [...history, { role: "assistant", content: "She" }], mode: "continue" });
-    expect(roles(m).slice(-3)).toEqual(["system:Gate.", "assistant:She", "system:[Go on from: She]"]);
+    expect(roles(m).slice(-3)).toEqual(["system:Gate.", "assistant:She", "system:[Go on from: She ]"]);
     expect(roles(m)).not.toContain("assistant:Think.");
   });
 
@@ -80,7 +82,7 @@ describe("prompt post-processing", () => {
   it("semi turns a later system message into the user's", () => {
     expect(roles(postProcess(msgs, "semi"))).toEqual(["system:A\n\nB", "assistant:Mira: Hi", "user:Yo\n\nNote", "assistant:Think"]);
   });
-  it("strict opens the chat with a user turn", () => expect(postProcess(msgs, "strict")[1]).toEqual({ role: "user", content: "[Start a new chat]" }));
+  it("strict opens the chat with a user turn", () => expect(postProcess(msgs, "strict")[1]).toEqual({ role: "user", content: "Let's get started." }));
   it("single sends one user message", () => expect(postProcess(msgs, "single").map((m) => m.role)).toEqual(["user"]));
 });
 
@@ -126,5 +128,118 @@ describe("text completion", () => {
     expect(instructFrom(JSON.stringify(t))).toMatchObject({ name: "X", system_sequence: "<u>", system_suffix: "</u>" });
     expect(instructFrom({ instruct: t }).name).toBe("X");
     expect(instructFrom("{}")).toBeNull();
+  });
+});
+
+describe("as SillyTavern does it", () => {
+  const withPost = stPresetOf({
+    prompts: [
+      { identifier: "main", role: "system", content: "Main." },
+      { identifier: "chatHistory", marker: true },
+      { identifier: "jailbreak", role: "system", content: "Post." },
+      { identifier: "swipey", role: "system", content: "Swipe.", injection_position: 1, injection_depth: 0, injection_trigger: ["swipe"] },
+    ],
+    prompt_order: [{ order: ["main", "chatHistory", "jailbreak", "swipey"].map((identifier) => ({ identifier, enabled: true })) }],
+    continue_nudge_prompt: "[Go on.]",
+    assistant_prefill: "Sure:",
+  });
+
+  it("lets the card's own prompts stand in only where the preset has a block for them, switched on and not locked", () => {
+    const card = { system: "Card says {{original}}", post: "Card post." };
+    expect(roles(buildStMessages({ st: withPost, fill, history, card }))).toEqual(["system:Card says Main.", "system:[Start a new Chat]", "assistant:Hi.", "user:Hello.", "system:Card post."]);
+    const noMain = { ...preset, blocks: preset.blocks.filter((b) => b.id !== "main") };
+    expect(roles(buildStMessages({ st: noMain, fill, history, card })).join()).not.toMatch(/Card/);
+    const locked = { ...withPost, blocks: withPost.blocks.map((b) => (b.id === "main" ? { ...b, locked: true } : b)) };
+    expect(roles(buildStMessages({ st: locked, fill, history, card }))[0]).toBe("system:Main.");
+    const off = { ...withPost, blocks: withPost.blocks.map((b) => (b.id === "jailbreak" ? { ...b, on: false } : b)) };
+    expect(roles(buildStMessages({ st: off, fill, history, card })).join()).not.toMatch(/Card post/);
+  });
+
+  it("keeps a preset's forbid overrides and system prompt switch through the editor", () => {
+    const p = stPresetOf({ prompts: [{ identifier: "main", content: "M", forbid_overrides: true }], use_sysprompt: false });
+    expect(p.blocks[0].locked).toBe(true);
+    expect(p.options.use_sysprompt).toBe(false);
+    expect(stPresetOf(JSON.parse(stPresetJson({ name: "P", st: p })))).toEqual(p);
+    expect(stPresetOf({ prompts: [], claude_use_sysprompt: true }).options.use_sysprompt).toBe(true);
+  });
+
+  it("continues after the post-history blocks, and Claude still gets the prefill", () => {
+    const m = buildStMessages({ st: withPost, fill, history: [...history, { role: "assistant", content: "She" }], mode: "continue", prefill: true });
+    expect(roles(m).slice(-4)).toEqual(["system:Post.", "assistant:She", "system:[Go on.]", "assistant:Sure:"]);
+  });
+
+  it("fires swipe blocks on swipes only", () => {
+    expect(roles(buildStMessages({ st: withPost, fill, history }))).not.toContain("system:Swipe.");
+    expect(roles(buildStMessages({ st: withPost, fill, history, swipe: true }))).toContain("system:Swipe.");
+    const normalOnly = buildStMessages({ st: preset, fill, history, swipe: true });
+    expect(roles(normalOnly)).not.toContain("assistant:Think.");
+  });
+
+  it("sends the prefill as the user's on Claude models that refuse one, and a preset's closing assistant block too", () => {
+    expect(roles(buildStMessages({ st: withPost, fill, history, prefill: "user" })).at(-1)).toBe("user:Sure:");
+    const cot = buildStMessages({ st: preset, fill, history: [...history, { role: "user", content: "Go" }], prefill: "user" });
+    expect(roles(cot).slice(-2)).toEqual(["system:Gate.", "user:Sure:"]);
+    const noPre = { blocks: preset.blocks.filter((b) => b.id !== "gate"), options: {} };
+    expect(roles(buildStMessages({ st: noPre, fill, history, prefill: "user" })).at(-1)).toBe("user:Think.");
+    expect(roles(buildStMessages({ st: preset, fill, history, prefill: "user" })).slice(-2)).toEqual(["system:Gate.", "user:Sure:"]);
+    /* a reply from the chat stays the AI's */
+    const plain = stPresetOf({ prompts: [{ identifier: "chatHistory", marker: true }] });
+    expect(buildStMessages({ st: plain, fill, history: [{ role: "user", content: "a" }, { role: "assistant", content: "b" }], prefill: "user" }).at(-1).role).toBe("assistant");
+  });
+
+  it("continues with the nudge, not a prefill, on Claude models that refuse one", () => {
+    const st = { ...withPost, options: { ...withPost.options, continue_prefill: true } };
+    const m = buildStMessages({ st, fill, history: [...history, { role: "assistant", content: "She" }], mode: "continue", prefill: "user" });
+    expect(roles(m).slice(-3)).toEqual(["assistant:She", "system:[Go on.]", "user:Sure:"]);
+    expect(roles(buildStMessages({ st, fill, history: [...history, { role: "assistant", content: "She" }], mode: "continue", prefill: true })).at(-1)).toBe("assistant:Sure:\n\nShe");
+  });
+
+  it("splits example dialogue into one message per speaker, kept apart when squashed", () => {
+    expect(exampleMessages("Ana: hi\nMira: hey\nstill Mira\nAna: bye", { user: "Ana", chars: ["Mira"] })).toEqual([
+      { role: "system", name: "example_user", content: "Ana: hi" },
+      { role: "system", name: "example_assistant", content: "Mira: hey\nstill Mira" },
+      { role: "system", name: "example_user", content: "Ana: bye" },
+    ]);
+    expect(exampleMessages("Just prose.", { user: "Ana", chars: ["Mira"] })).toEqual([{ role: "system", content: "Just prose." }]);
+    const st = stPresetOf({ prompts: [{ identifier: "dialogueExamples", marker: true }, { identifier: "chatHistory", marker: true }], squash_system_messages: true });
+    const m = buildStMessages({ st, fill, sections: { dialogueExamples: "<START>\nAna: hi\nMira: hey" }, history, names: { user: "Ana", char: "Mira" } });
+    expect(m.slice(0, 3).map((x) => x.name || x.content)).toEqual(["[Example Chat]", "example_user", "example_assistant"]);
+  });
+});
+
+describe("where a lorebook entry goes", () => {
+  it("reads SillyTavern's positions from World Info files and card books", () => {
+    expect(lorePlace({ imported: {} }).where).toBe("before");
+    expect(lorePlace({ imported: { position: 1 } }).where).toBe("after");
+    expect(lorePlace({ imported: { position: 4, depth: 2, role: 1 } })).toEqual({ where: "depth", depth: 2, role: "user" });
+    expect(lorePlace({ imported: { position: "after_char" } }).where).toBe("after");
+    expect(lorePlace({ imported: { position: "before_char", extensions: { position: 3 } } }).where).toBe("anBottom");
+  });
+});
+
+describe("names and the system field, per provider", () => {
+  const named = [{ role: "system", content: "Be Mira." }, { role: "assistant", content: "Hi", name: "Mira" }, { role: "user", content: "Yo", name: "Ana" }];
+  it("Claude and Gemini write the speaker into the text", () => {
+    expect(toAnthropicMessages(named, "claude-opus-5").messages.map((m) => m.content)).toEqual(["(The scene begins.)", "Mira: Hi", "Ana: Yo"]);
+    expect(toGoogleContents(named, "gemini-3.5-pro").contents.map((c) => c.parts[0].text)).toEqual(["Mira: Hi", "Ana: Yo"]);
+  });
+  it("with the preset's system prompt off, everything is the user's", () => {
+    const c = toAnthropicMessages(named, "claude-opus-5", { useSystem: false });
+    expect(c.system).toBe("");
+    expect(c.messages[0]).toEqual({ role: "user", content: "Be Mira." });
+    expect(toGoogleContents(named, "gemini-3.5-pro", { useSystem: false }).system).toBe("");
+  });
+  it("Gemini keeps one turn, and its newest Flash models get no closing model turn", () => {
+    expect(toGoogleContents([{ role: "system", content: "Only." }], "gemini-3.5-pro")).toEqual({ contents: [{ role: "user", parts: [{ text: "Only." }] }], system: "" });
+    const g = toGoogleContents([{ role: "user", content: "Yo" }, { role: "assistant", content: "She" }], "gemini-3.7-flash");
+    expect(g.contents).toEqual([{ role: "user", parts: [{ text: "Yo\n\nShe" }] }]);
+  });
+  it("the Bridge reads a prompt as an API does: notes stay where they are and are nobody's line", () => {
+    const msgs = [{ role: "system", content: "Be Mira." }, { role: "assistant", content: "Hi" }, { role: "user", content: "Yo" }, { role: "system", content: "[Note]" }];
+    const s = splitSystemAndTurns(msgs);
+    expect(s.systemPrompt).toBe("Be Mira.");
+    expect(s.turns).toEqual([{ role: "assistant", content: "Hi" }, { role: "user", content: "Yo" }, { role: "user", content: "[Note]", note: true }]);
+    const flat = toGeminiWebPrompt(msgs, { user: "Ana", char: "Mira" });
+    expect(flat).toContain("Ana: Yo\n\n[Note]\n\n[Write Mira's");
   });
 });

@@ -111,14 +111,14 @@ it("explains WSL failures, which wsl.exe prints on stdout", async () => {
 it("keeps a chat in one Hoplite thread and sends only what is new", async () => {
   const sys = { role: "system", content: "You are Mara. Stay in character." };
   const first = [sys, { role: "user", content: "Hello there" }];
-  await chat({ model: "hoplite/thread-test", stream: false, messages: first });
+  await chat({ model: "hoplite/thread-test", stream: false, messages: first, nova_chat: "chatX" });
   const opened = runs().filter((x) => x.args[0] === "ask").pop();
   expect(opened.args.some((a) => a.startsWith("--resume"))).toBe(false);
   const id = store().hoplite.threads[0].id;
 
   /* Nova tidied the reply's spacing: still the same chat */
   const next = [...first, { role: "assistant", content: "Hello  from Hoplite\n" }, { role: "system", content: "[Scene: the pier, dusk]" }, { role: "user", content: "Walk with me" }];
-  const r = await (await chat({ model: "hoplite/thread-test", stream: false, messages: next })).json();
+  const r = await (await chat({ model: "hoplite/thread-test", stream: false, messages: next, nova_chat: "chatX" })).json();
   const resumed = runs().filter((x) => x.args[0] === "ask").pop();
   expect(resumed.args).toContain(`--resume=${id}`);
   expect(resumed.input).toMatch(/Walk with me/);
@@ -128,14 +128,14 @@ it("keeps a chat in one Hoplite thread and sends only what is new", async () => 
   expect(r.usage).toMatchObject({ prompt_tokens: 7, completion_tokens: 4 });
 
   /* the same request again is a swipe: the same thread, told the last reply went */
-  await chat({ model: "hoplite/thread-test", stream: false, messages: next });
+  await chat({ model: "hoplite/thread-test", stream: false, messages: next, nova_chat: "chatX" });
   const swiped = runs().filter((x) => x.args[0] === "ask").pop();
   expect(swiped.args).toContain(`--resume=${id}`);
   expect(swiped.input).toMatch(/discarded/);
   expect(swiped.input).not.toMatch(/Walk with me|\[Scene/);
 
-  /* another character: a thread of its own */
-  await chat({ model: "hoplite/thread-test", stream: false, messages: [{ role: "system", content: "You are Iris." }, ...next.slice(1)] });
+  /* another chat: a thread of its own */
+  await chat({ model: "hoplite/thread-test", stream: false, messages: next, nova_chat: "chatY" });
   expect(runs().filter((x) => x.args[0] === "ask").pop().args.some((a) => a.startsWith("--resume"))).toBe(false);
 });
 
@@ -184,10 +184,11 @@ it("keeps Nova's chat in one thread, archives the rest, and frees sandboxes at t
     await send([sys, { role: "user", content: "Morning" }], "chatB");
     expect(asks().pop().args.some((x) => x.startsWith("--resume"))).toBe(false);
     await expect.poll(() => patched.some(([id, v]) => id === a.id && v === true)).toBe(true);
-    /* a background request: answered, then archived */
+    /* a background request: answered, archived at once and never tracked */
     await send([{ role: "user", content: "Summarise" }]);
-    const oneOff = store().hoplite.threads.find((t) => !t.chat && t.turns.length === 2 && !t.key.includes("thread-test"));
-    await expect.poll(() => patched.some(([id, v]) => id === oneOff.id && v === true)).toBe(true);
+    const oneOff = `thr_${runs().length + 1}`;
+    await expect.poll(() => patched.some(([id, v]) => id === oneOff && v === true)).toBe(true);
+    expect(store().hoplite.threads.every((t) => t.chat)).toBe(true);
     /* a third chat: chat B's thread is archived too */
     await send([sys, { role: "user", content: "Evening" }], "chatC");
     const b = store().hoplite.threads.find((t) => t.chat === "chatB");
@@ -196,6 +197,11 @@ it("keeps Nova's chat in one thread, archives the rest, and frees sandboxes at t
     await send([sys, { role: "user", content: "Morning" }, { role: "assistant", content: "Hello from Hoplite" }, { role: "user", content: "Tea?" }, { role: "assistant", content: "Hello from Hoplite" }, { role: "user", content: "Milk?" }], "chatA");
     expect(patched).toContainEqual([a.id, false]);
     expect(asks().pop().args).toContain(`--resume=${a.id}`);
+
+    /* a chat deleted in Nova: its thread is archived and forgotten */
+    const gone = await (await fetch(`${base}/v1/chats/forget`, { method: "POST", headers: H, body: JSON.stringify({ chats: ["chatC"] }) })).json();
+    expect(gone.forgotten).toBe(1);
+    expect(store().hoplite.threads.some((t) => t.chat === "chatC")).toBe(false);
 
     /* the sandbox limit: no reserve account takes over; the Bridge's open threads are archived and it tries again */
     process.env.FAKE_HOPLITE_FAIL = "sandbox";

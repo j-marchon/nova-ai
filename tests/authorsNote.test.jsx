@@ -170,6 +170,18 @@ describe("Author's Note prompt assembly injection", () => {
     expect(msgs[2].content).toBe("Alone here.");
   });
 
+  it("goes to the Bridge as a note, which a one-text service does not label as the user's line", async () => {
+    const bridged = { ...settings, providers: [{ id: "b", preset: "nova-bridge", protocol: "openai", model: "gemini-web/auto" }], activeProvider: "b" };
+    const msgs = buildApiMessages({ character: mira, username: "Player", history, settings: bridged, authorsNote: { text: "Tone: dark" } });
+    const idx = msgs.findIndex((m) => m.content === "[Author's note: Tone: dark]");
+    expect(msgs[idx].role).toBe("system");
+    expect(msgs.length - 1 - idx).toBe(3);
+    const { toGeminiWebPrompt } = await import("../src/lib/subBridge.js");
+    const flat = toGeminiWebPrompt(msgs, { user: "Player", char: "Mira" });
+    expect(flat).toContain("\n\n[Author's note: Tone: dark]\n\n");
+    expect(flat).not.toContain("Player: [Author's note");
+  });
+
   it("is sent every turn, whatever interval an old note stored", () => {
     for (const h of [history, history.slice(0, 3)]) {
       const msgs = buildApiMessages({ character: mira, username: "Player", history: h, settings, authorsNote: { text: "Interval 2", interval: 2 } });

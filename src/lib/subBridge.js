@@ -184,24 +184,32 @@ export function textOfContent(content) {
   return String(content ?? "");
 }
 
-/* Split OpenAI messages into { systemPrompt, turns } while preserving every
-   instruction block and merging consecutive same-role messages cleanly. */
+/* Split OpenAI messages into { systemPrompt, turns }, the way an API reads
+   them: the system messages that open the prompt are the system prompt; one
+   further down (an author's note, a tracker, an instruction) stays where it
+   is, as a user turn marked `note`, never merged with what someone said.
+   A speaker in OpenAI's `name` field is written into the text, as
+   SillyTavern's conversions write it. Same-role neighbours are merged. */
 export function splitSystemAndTurns(messages = []) {
   const sys = [];
   const turns = [];
+  let opening = true;
   for (const m of messages) {
-    const text = textOfContent(m?.content).trim();
+    let text = textOfContent(m?.content).trim();
     if (!text && (!m?.images || !m.images.length)) continue;
-    if (m.role === "system" || m.role === "developer") {
+    const system = m.role === "system" || m.role === "developer";
+    if (system && opening) {
       sys.push(text);
       continue;
     }
+    opening = false;
+    if (!system && text && m.name && !/^example_/.test(m.name) && !text.startsWith(`${m.name}: `)) text = `${m.name}: ${text}`;
     const role = m.role === "assistant" ? "assistant" : "user";
     const prev = turns[turns.length - 1];
-    if (prev && prev.role === role && (!m.images || !m.images.length) && (!prev.images || !prev.images.length)) {
+    if (prev && prev.role === role && !!prev.note === system && (!m.images || !m.images.length) && (!prev.images || !prev.images.length)) {
       prev.content += `\n\n${text}`;
     } else {
-      turns.push({ role, content: text, ...(m.images?.length ? { images: m.images } : {}) });
+      turns.push({ role, content: text, ...(system ? { note: true } : {}), ...(m.images?.length ? { images: m.images } : {}) });
     }
   }
   return {
@@ -512,6 +520,8 @@ export function toGeminiWebPrompt(messages = [], names = {}) {
   const body = turns.map((t) => {
     const pics = (t.images || []).map((_, i) => `[Attached image ${i + 1}]`).join("\n");
     const text = [t.content, pics].filter(Boolean).join("\n");
+    /* a note (an author's note, a tracker) is nobody's line */
+    if (t.note) return text;
     /* a turn the preset already names keeps its own label */
     return text.startsWith(`${who(t.role)}: `) ? text : `${who(t.role)}: ${text}`;
   });

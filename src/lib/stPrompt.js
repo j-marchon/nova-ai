@@ -26,12 +26,12 @@ const ROLES = ["system", "user", "assistant"];
 /* Blocks the preset fills from the chat rather than from its own text. */
 export const ST_MARKERS = ["chatHistory", "dialogueExamples", "worldInfoBefore", "worldInfoAfter", "charDescription", "charPersonality", "scenario", "personaDescription"];
 
-/* Which kinds of request a block fires on (empty: all of them). Swipes and
-   regenerations are ordinary replies here. */
+/* Which kinds of request a block fires on (empty: all of them). A swipe
+   is SillyTavern's swipe or regenerate, never a normal reply. */
 const firesOn = (b, kind) => {
   const t = Array.isArray(b.triggers) ? b.triggers : [];
   if (!t.length) return true;
-  return t.some((k) => (k === "swipe" || k === "regenerate" ? "normal" : k) === kind);
+  return t.some((k) => (kind === "swipe" ? k === "swipe" || k === "regenerate" : k === kind));
 };
 
 /* A name the OpenAI `name` field accepts. */
@@ -44,6 +44,32 @@ export function exampleBlocks(text) {
     .split(/<START>/i)
     .map((b) => b.trim())
     .filter(Boolean);
+}
+
+/* One <START> block as SillyTavern's parseExampleIntoIndividual reads it:
+   a message per speaker, `example_user` or `example_assistant`, so squashing
+   keeps them apart. The "Name: " stays on each line, which is what its
+   Claude, Gemini and merge conversions put back anyway. A block with no
+   speaker SillyTavern knows is sent whole rather than dropped. */
+export function exampleMessages(block, { user = "", chars = [] } = {}) {
+  const out = [];
+  let lines = [];
+  let who = null;
+  const flush = () => {
+    const content = lines.join("\n").trim();
+    if (who && content) out.push({ role: "system", name: who, content });
+    lines = [];
+  };
+  for (const line of String(block || "").split("\n")) {
+    const next = user && line.startsWith(`${user}:`) ? "example_user"
+      : chars.some((c) => c && line.startsWith(`${c}:`)) ? "example_assistant" : null;
+    if (next && who && next !== who) flush();
+    if (next) who = next;
+    lines.push(line);
+  }
+  flush();
+  const whole = String(block || "").trim();
+  return out.length ? out : whole ? [{ role: "system", content: whole }] : [];
 }
 
 /* In-chat prompts into the conversation, exactly as SillyTavern's
@@ -86,25 +112,31 @@ export function injectAtDepth(history, prompts) {
      extra        a one-off instruction, last of all
      direction    an idea for Impersonate
      group        a chat with more than one character
-     names        { user, char }
-     prefill      true when the provider takes an assistant prefill (Claude) */
-export function buildStMessages({ st, fill = (t) => t, sections = {}, history = [], inject = [], summary = "", card = {}, mode = "normal", extra = "", direction = "", group = false, names = {}, prefill = false }) {
+     swipe        a new version of the last reply (fires swipe blocks)
+     names        { user, char, cast }: cast, everyone the examples may quote
+     prefill      how a "start the reply with" line can go: true, as the
+                  start of Claude's turn; "user", as the user's (Claude
+                  models that refuse a prefill, as SillyTavern sends it);
+                  false, not at all (SillyTavern sends it to Claude only) */
+export function buildStMessages({ st, fill = (t) => t, sections = {}, history = [], inject = [], summary = "", card = {}, mode = "normal", swipe = false, extra = "", direction = "", group = false, names = {}, prefill = false }) {
   const opt = st?.options || {};
   const kind = mode === "impersonate" ? "impersonate" : mode === "continue" ? "continue" : "normal";
+  const trigger = kind === "normal" && swipe ? "swipe" : kind;
+  const asPrefill = prefill === true;
   const blocks = (st?.blocks || []).filter((b) => b && b.on !== false);
-  const ids = new Set(blocks.map((b) => b.id));
 
   const before = [];
   const after = [];
   const depthPrompts = [];
   let pastHistory = false;
-  /* the card's own prompt stands in for the main prompt, its post-history
-     for the post-history block ({{original}} is what the block said); with
-     no such block it goes with the card, and after the conversation */
-  const cardSystem = String(card.system || "").trim();
-  const cardPost = String(card.post || "").trim();
+  /* The card's own prompt stands in for the main prompt, its post-history
+     for the post-history block ({{original}} is what the block said), only
+     where SillyTavern lets it: the block is in the preset, switched on and
+     not locked. Anywhere else the preset wins and the card's is not sent. */
+  const takes = (id) => blocks.some((b) => b.id === id && !b.locked);
+  const cardSystem = takes("main") ? String(card.system || "").trim() : "";
+  const cardPost = takes("jailbreak") ? String(card.post || "").trim() : "";
   const withOriginal = (own, original) => fill(own.replace(/\{\{original\}\}/gi, () => original || ""));
-  if (cardSystem && !ids.has("main")) sections = { ...sections, charDescription: [sections.charDescription, fill(cardSystem.replace(/\{\{original\}\}/gi, ""))].filter((t) => t && t.trim()).join("\n\n") };
 
   for (const b of blocks) {
     if (b.id === "chatHistory") { pastHistory = true; continue; }
@@ -112,18 +144,22 @@ export function buildStMessages({ st, fill = (t) => t, sections = {}, history = 
     if (b.marker || ST_MARKERS.includes(b.id)) {
       if (b.id === "dialogueExamples") {
         const ex = exampleBlocks(sections.dialogueExamples);
+        const speakers = { user: names.user, chars: names.cast?.length ? names.cast : [names.char] };
         for (const e of ex) {
           const head = fill(opt.new_example_chat_prompt ?? "[Example Chat]");
           if (head.trim()) into.push({ role: "system", content: head, keep: true });
-          into.push({ role: "system", content: e });
+          into.push(...exampleMessages(e, speakers));
         }
       } else if (sections[b.id]?.trim()) {
         into.push({ role: "system", content: sections[b.id].trim() });
       }
       continue;
     }
-    if (!firesOn(b, kind)) continue;
-    const raw = String(b.content ?? "");
+    /* a main prompt that does not fire still takes the card's (SillyTavern
+       keeps an empty one in its place) */
+    const fires = firesOn(b, trigger);
+    if (!fires && !(b.id === "main" && cardSystem)) continue;
+    const raw = fires ? String(b.content ?? "") : "";
     const text = b.id === "main" && cardSystem ? withOriginal(cardSystem, raw)
       : b.id === "jailbreak" && cardPost ? withOriginal(cardPost, raw)
       : fill(raw);
@@ -132,7 +168,6 @@ export function buildStMessages({ st, fill = (t) => t, sections = {}, history = 
     if (b.depth != null) depthPrompts.push({ depth: Math.max(0, Math.round(Number(b.depth) || 0)), order: Number.isFinite(Number(b.order)) ? Number(b.order) : 100, role, content: text.trim() });
     else into.push({ role, content: text.trim() });
   }
-  if (cardPost && !ids.has("jailbreak")) after.push({ role: "system", content: fill(cardPost.replace(/\{\{original\}\}/gi, "")) });
 
   /* the conversation, named the way the preset asks */
   const nb = Number(opt.names_behavior ?? 0);
@@ -145,34 +180,40 @@ export function buildStMessages({ st, fill = (t) => t, sections = {}, history = 
     else if (nb === 1 && m.role !== "system" && who) out.name = safeName(who);
     out.content = content;
     if (m.images?.length) out.images = m.images;
+    out.fromChat = true;
     return out;
   });
 
   /* Continue with "continue prefill": the reply being continued is the
-     last thing sent, as itself, and the model carries on from it */
+     last thing sent, as itself, and the model carries on from it. A Claude
+     model that refuses a prefill gets the nudge below instead, the one way
+     it still carries on the same reply. */
   let continued = null;
-  if (kind === "continue" && opt.continue_prefill && chat.length) {
+  if (kind === "continue" && opt.continue_prefill && prefill !== "user" && chat.length) {
     const last = chat.pop();
-    const pre = last.role === "assistant" && prefill && opt.assistant_prefill ? fill(opt.assistant_prefill) : "";
-    continued = { ...last, content: [pre, last.content].filter(Boolean).join("\n\n") + (opt.continue_postfix ?? "") };
+    const pre = last.role === "assistant" && asPrefill && opt.assistant_prefill ? fill(opt.assistant_prefill) : "";
+    continued = { ...last, content: [pre, last.content].filter(Boolean).join("\n\n") };
   }
 
   chat = injectAtDepth(chat, [...depthPrompts, ...inject]);
 
-  /* Continue without it: the reply moves to the end with the nudge after it */
+  /* Continue without it: the reply goes to the very end, after the
+     post-history blocks, with the nudge after it */
   const tail = [];
   if (kind === "continue" && !continued) {
     const i = chat.findLastIndex((m) => !m.injected);
     if (i >= 0) {
       const [msg] = chat.splice(i, 1);
       tail.push(msg);
-      const nudge = fill(String(opt.continue_nudge_prompt ?? "[Continue your last message without repeating its original content.]").replace(/\{\{lastChatMessage\}\}/gi, () => msg.content));
+      /* SillyTavern's continue postfix, on the text the nudge quotes */
+      const said = /\s$/.test(msg.content) ? msg.content : msg.content + (opt.continue_postfix ?? " ");
+      const nudge = fill(String(opt.continue_nudge_prompt ?? "[Continue your last message without repeating its original content.]").replace(/\{\{lastChatMessage\}\}/gi, () => said));
       if (nudge.trim()) tail.push({ role: "system", content: nudge });
     }
   }
 
   const empty = String(opt.send_if_empty || "");
-  if (empty.trim() && kind === "normal" && chat.at(-1)?.role === "assistant") chat.push({ role: "user", content: fill(empty) });
+  if (empty.trim() && chat.at(-1)?.role === "assistant") chat.push({ role: "user", content: fill(empty) });
 
   const start = fill(group ? opt.new_group_chat_prompt ?? "[Start a new group chat. Group members: {{group}}]" : opt.new_chat_prompt ?? "[Start a new Chat]");
   const msgs = [
@@ -180,8 +221,8 @@ export function buildStMessages({ st, fill = (t) => t, sections = {}, history = 
     ...(summary?.trim() ? [{ role: "system", content: summary.trim() }] : []),
     ...(start.trim() ? [{ role: "system", content: start, keep: true }] : []),
     ...chat,
-    ...tail,
     ...after,
+    ...tail,
   ];
 
   /* control prompts, always last */
@@ -192,12 +233,17 @@ export function buildStMessages({ st, fill = (t) => t, sections = {}, history = 
   if (extra?.trim() && kind === "normal") msgs.push({ role: "system", content: extra.trim() });
   if (continued) msgs.push(continued);
   else if (prefill) {
-    const pre = fill(kind === "impersonate" ? opt.assistant_impersonation || "" : kind === "normal" ? opt.assistant_prefill || "" : "");
-    if (pre.trim()) msgs.push({ role: "assistant", content: pre });
+    const pre = fill(kind === "impersonate" ? opt.assistant_impersonation || "" : opt.assistant_prefill || "");
+    if (pre.trim()) msgs.push({ role: asPrefill ? "assistant" : "user", content: pre });
   }
+  /* Claude models that refuse a prefill: a closing assistant block from the
+     preset is read as the user's, as SillyTavern sends it. A closing reply
+     from the chat stays the AI's (api.js asks it to go on). */
+  const lastOne = msgs.findLast((m) => m.images?.length || String(m.content || "").trim());
+  if (prefill === "user" && lastOne?.role === "assistant" && !lastOne.fromChat) lastOne.role = "user";
 
   const sent = opt.squash_system_messages ? squashSystem(msgs) : msgs;
-  return sent.filter((m) => m.images?.length || String(m.content || "").trim()).map(({ keep, injected, ...m }) => m);
+  return sent.filter((m) => m.images?.length || String(m.content || "").trim()).map(({ keep, injected, fromChat, ...m }) => m);
 }
 
 /* SillyTavern's "squash system messages": neighbouring unnamed system
@@ -227,7 +273,7 @@ export function squashSystem(msgs) {
    Names (`name`) become "Name: " prefixes, since most of these providers
    drop the field. Pictures ride on the message they were sent with. */
 export const PROMPT_PROCESSING = ["none", "merge", "semi", "strict", "single"];
-export const PLACEHOLDER = "[Start a new chat]";
+export const PLACEHOLDER = "Let's get started.";
 
 export function postProcess(messages, type) {
   if (!type || type === "none") return messages;

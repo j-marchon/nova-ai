@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.5.1] - 2026-12-18
+
+### Imported presets
+- **Card prompts follow the preset**: a card's system prompt and post-history instructions replace the preset's Main and post-history blocks only where the preset allows it. A locked or missing block keeps the preset's own text, so replies keep the preset's length and style.
+- **Continue picks up mid-sentence**: the reply being continued is now the last thing the model reads, after the preset's closing blocks. Claude also gets the preset's prefill on Continue.
+- **Speaker names on Claude and Gemini**: with a preset that sends names in their own field, every message now carries its speaker on Claude and Gemini too.
+- **"Use system prompt" off is followed**: Claude and Gemini then get the preset's instructions as messages.
+- **Prefills on the newest Claude models**: a "start the reply with" line is sent as a message instead of being refused.
+- **Lorebook placement**: entries go before or after the character, at a depth near the newest message, with the author's note or with the example dialogue, as the book sets.
+- **Examples and triggers**: example dialogue is one message per speaker, swipe-only and normal-only blocks fire only on their kind of reply, and Continue works on Gemini 3.6/3.7 Flash and 3.5 Flash-Lite.
+
+### Nova Bridge
+- **Prompts read like an API call**: the preset's opening instructions are the system prompt. Later notes (author's note, quick tweaks, trackers) stay where they are as notes and are never labelled as your message in the Gemini app, Antigravity or Hoplite.
+- **One thread per chat**: a chat has a single thread on the service, also across model changes. A new model replaces the chat's old thread.
+- **Edits and deletions reach the service**: editing or deleting a message starts the chat's thread over from the chat as it is now, and the old thread is deleted (archived on Hoplite). A swipe stays in the same thread.
+- **Deleted chats leave the service too**: deleting a chat in Nova deletes its thread in the Gemini app, OpenCode and Kilo, and archives it on Hoplite, once Undo has passed.
+- **Only the chat you are in is active**: Hoplite keeps only the current chat's thread open. Background requests (memory, scene notes, the phone) are never kept or tracked: their thread is deleted or archived as soon as they finish.
+- **Older chats stay reachable**: the Bridge keeps a small record for up to 1000 chats, so deleting an old chat still removes its thread.
+
 ## [1.5.0] — 2026-12-13
 
 ### Games and stories
@@ -29,11 +48,11 @@
 - **A picture for each side character** — a Nova Scope cast member can now have their own: choose one from the device, or describe them in a line and have it drawn, and remove it again.
 - **A start guide** — the Info page lists nine short steps in the order a new person needs them (model, character, chat, more people, story, universe, phone, replies, backup); each says what it is for, opens the right screen and ticks off.
 
-### Presets, the way SillyTavern sends them
-- **A SillyTavern preset is kept whole** — every block with its switch, role, depth and triggers. Turn blocks on and off, edit their text or role, and change the preset's own lines (new chat, Continue, Impersonate, Claude prefill), speaker names, squashing and post-processing in Replies → Your prompts. Presets imported before this keep working as before; import them again to get the blocks.
-- **Built the way SillyTavern builds it** — each block its own message in its own role, the conversation as real turns, in-chat blocks at their depth grouped by order and role, blocks after the chat after it. Nothing of Nova's own wording is added around a preset (no frame, style reminder or language line). The author's note, the card's note, the tracker and Nova Scope join as SillyTavern's extensions would.
-- **Prompt post-processing** — SillyTavern's None / Merge / Semi / Strict / Single, with Auto picking what each provider takes, so a local chat template or a host behind OpenRouter no longer errors on a system message mid-chat or a chat opening with the greeting.
-- **Text completion** — a custom server can be set to Text completion with an instruct template (ChatML, Llama 3, Mistral V7, Gemma, Alpaca, or one loaded from SillyTavern). SillyTavern text-completion exports import as a prompt.
+### Presets
+- **Imported presets are kept whole** — every block with its switch, role, depth and triggers. Turn blocks on and off, edit their text or role, and change the preset's own lines (new chat, Continue, Impersonate, Claude prefill), speaker names, squashing and post-processing in Replies → Your prompts. Presets imported before this keep working as before; import them again to get the blocks.
+- **Prompts are sent as the preset lays them out** — each block is its own message in its own role, the conversation goes as real turns, in-chat blocks sit at their depth grouped by order and role, and blocks after the chat come after it. Nothing of Nova's own wording is added around a preset (no frame, style reminder or language line). The author's note, the card's note, the tracker and Nova Scope are added alongside.
+- **Prompt post-processing** — None / Merge / Semi / Strict / Single, with Auto picking what each provider takes, so a local chat template or a host behind OpenRouter no longer errors on a system message mid-chat or a chat opening with the greeting.
+- **Text completion** — a custom server can be set to Text completion with an instruct template (ChatML, Llama 3, Mistral V7, Gemma, Alpaca, or one loaded from a file). Text-completion exports import as a prompt.
 
 ### Speed
 - **Long chats open at once** — a chat draws its newest 60 messages and loads earlier ones a step at a time as you near the top, holding your place on the row you were reading. Opening a 400-message chat no longer waits on all of it.
@@ -45,7 +64,7 @@
 - **Fallback is a list you keep** — Settings → Model → Fallback (also behind the notice after a failed reply) holds models from any service you have saved. When a reply fails, is refused or comes back empty, they are tried in the order you set or at random; a notice says which one answered and opens the list. The list is kept in settings and backups.
 
 ### Providers
-- **Gemini (AI Studio) talks Google's own format** — Google's safety filters are off, as in SillyTavern, so replies are no longer cut off or blank. Thinking is set per model the way SillyTavern sets it. Gemini through OpenRouter has the filters off too.
+- **Gemini (AI Studio) talks Google's own format** — Google's safety filters are off, so replies are no longer cut off or blank. Thinking is set per model. Gemini through OpenRouter has the filters off too.
 - **Claude** keeps an instruction placed mid-chat where it was put, takes a preset's prefill where the model allows it, and caches the character prompt.
 
 ### Nova Bridge

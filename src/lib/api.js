@@ -6,7 +6,7 @@ import { findBridgeOnce, pageHost } from "./bridgeFind.js";
 import { genParams, thinkingOn } from "./styles.js";
 import { makeThinkFilter, thinkDirective } from "./thinking.js";
 import { activityModelLabel, startActivity } from "./activity.js";
-import { postProcess, PROMPT_PROCESSING } from "./stPrompt.js";
+import { PLACEHOLDER, postProcess, PROMPT_PROCESSING } from "./stPrompt.js";
 import { renderInstruct, templateOf } from "./instruct.js";
 import { candidateKey, clearCooling, coolingUntil, isExhausted, isRefusal, markExhausted, noteLimit, openFallbackCard, serviceKey, tally } from "./fallback.js";
 import { showToast } from "./toast.js";
@@ -406,6 +406,16 @@ export async function sendTo(ep, settings, path, init = {}) {
     ep.base = hit.base;
     return send(`${hit.base}${path}`, init);
   }
+}
+
+/* Chats deleted on this device: the Bridge deletes (or archives) their
+   threads on the services that keep one. Best effort: a Bridge that is off
+   or older just keeps them. */
+export function forgetBridgeChats(settings, chats) {
+  const ep = endpointFor(settings);
+  if (ep.src !== "nova-bridge" || !chats.length) return;
+  const headers = { "Content-Type": "application/json", ...(ep.key ? { Authorization: `Bearer ${ep.key}` } : {}) };
+  sendTo(ep, settings, "/chats/forget", { method: "POST", headers, body: JSON.stringify({ chats }) }).catch(() => {});
 }
 
 /* What the Nova Bridge's subscriptions have left, from its /usage. Same
@@ -872,9 +882,28 @@ export function promptProcessingFor(settings, ep = endpointFor(settings)) {
   /* the app-wide choice, else the active preset's own */
   const picked = settings?.promptProcessing || genParams(settings).st?.options?.prompt_processing;
   if (PROMPT_PROCESSING.includes(picked)) return picked;
-  if (ep.protocol === "anthropic" || ep.src === "google") return "none";
-  if (ep.src === "nova-bridge") return "semi";
+  /* the Bridge converts for each service itself, as an API does */
+  if (ep.protocol === "anthropic" || ep.src === "google" || ep.src === "nova-bridge") return "none";
   return "strict";
+}
+
+/* A speaker named in OpenAI's `name` field, written into the text the way
+   SillyTavern's Claude and Gemini conversions write it, since neither API
+   has the field. Example lines already carry theirs (stPrompt.js). */
+export const namedText = (m, text) =>
+  m?.name && m.role !== "system" && !/^example_/.test(m.name) && !String(text).startsWith(`${m.name}: `) ? `${m.name}: ${text}` : text;
+
+/* The active imported preset's "Use system prompt" (Claude, Gemini). Off,
+   every system message goes as the user's, as SillyTavern sends it; a
+   preset that does not say keeps the system field. */
+export const usesSystem = (settings) => genParams(settings).st?.options?.use_sysprompt !== false;
+
+/* How a preset's "start the reply with" line goes (stPrompt.js): as the
+   start of Claude's turn, as the user's on a Claude model that refuses a
+   prefill, and not at all elsewhere, as SillyTavern sends it. */
+export function prefillMode(settings) {
+  if (endpointFor(settings).protocol !== "anthropic") return false;
+  return CLAUDE_ADAPTIVE.test(activeModel(settings) || "") ? "user" : true;
 }
 
 async function streamChatRequest({ settings, messages, onToken, onReasoning, onStatus, signal, sessionId, names }) {
@@ -1761,14 +1790,14 @@ const CLAUDE_NO_SAMPLING = /^claude-(fable|mythos|opus-(5|4-[78])|sonnet-5|haiku
    conversation lacks one — a chat usually opens on the character's greeting,
    and a trailing assistant turn would be read as a prefill, which current
    Claude models refuse. */
-export function toAnthropicMessages(messages, model, { prefill = false } = {}) {
+export function toAnthropicMessages(messages, model, { prefill = false, useSystem = true } = {}) {
   const system = [];
   const out = [];
   const visionSupported = !model || supportsVision(model);
 
   /* the system messages that open the prompt are the system prompt; one
      further down is an instruction at that point, sent as the user's */
-  let opening = true;
+  let opening = useSystem;
   for (const m of messages) {
     if (!m) continue;
     if (m.role === "system" && opening) {
@@ -1800,6 +1829,8 @@ export function toAnthropicMessages(messages, model, { prefill = false } = {}) {
     } else {
       content = typeof m.content === "string" ? m.content.trim() : (m.content || "");
     }
+    if (typeof content === "string" && content) content = namedText(m, content);
+    else if (Array.isArray(content) && content[0]?.type === "text" && content[0].text) content = [{ ...content[0], text: namedText(m, content[0].text) }, ...content.slice(1)];
 
     if (!content || (typeof content === "string" && !content.trim()) || (Array.isArray(content) && !content.length)) {
       continue;
@@ -1839,8 +1870,8 @@ function anthropicSampling(model, { temperature, topP, topK }) {
 
 /* One streamed request in Anthropic's format. Text and thinking are handed
    out as they arrive; the result has the same shape streamChat returns. */
-export async function anthropicRequest({ ep, model, system = "", messages, maxTokens, temperature, topP, topK, thinking, signal, onText, onThinking, cacheSystem = false, prefill = false }) {
-  const conv = toAnthropicMessages(messages, model, { prefill: prefill && !thinking });
+export async function anthropicRequest({ ep, model, system = "", messages, maxTokens, temperature, topP, topK, thinking, signal, onText, onThinking, cacheSystem = false, prefill = false, useSystem = true }) {
+  const conv = toAnthropicMessages(messages, model, { prefill: prefill && !thinking, useSystem });
   const sys = [system, conv.system].filter(Boolean).join("\n\n");
   const adaptive = CLAUDE_ADAPTIVE.test(model);
   const body = {
@@ -1951,6 +1982,7 @@ function streamAnthropic({ settings, ep, messages, onToken, onReasoning, signal 
     onThinking: onReasoning,
     prefill: true,
     cacheSystem: true,
+    useSystem: usesSystem(settings),
   });
 }
 
@@ -1965,29 +1997,35 @@ function streamAnthropic({ settings, ep, messages, onToken, onReasoning, signal 
 export const GEMINI_SAFETY = ["HARASSMENT", "HATE_SPEECH", "SEXUALLY_EXPLICIT", "DANGEROUS_CONTENT", "CIVIC_INTEGRITY"]
   .map((c) => ({ category: `HARM_CATEGORY_${c}`, threshold: "OFF" }));
 
-export function toGoogleContents(messages, model = "") {
+export function toGoogleContents(messages, model = "", { useSystem = true } = {}) {
   const sys = [];
   const contents = [];
   const gemma = /gemma/i.test(model);
-  let opening = !gemma;
-  for (const m of messages) {
-    const text = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((p) => p?.text || "").join("") : String(m.content ?? "");
-    if (m.role === "system" && opening) { if (text.trim()) sys.push(text.trim()); continue; }
+  let opening = !gemma && useSystem;
+  /* the newest Flash models refuse a closing model turn (a prefill): it
+     goes as the user's, as SillyTavern sends it */
+  const noPrefill = /gemini-3\.[67]-flash|gemini-3\.5-flash-lite/.test(model);
+  const lastAt = messages.findLastIndex((m) => m && (String(m.content ?? "").trim() || m.images?.length));
+  messages.forEach((m, i) => {
+    const raw = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((p) => p?.text || "").join("") : String(m.content ?? "");
+    /* the last message always stays a turn, as SillyTavern keeps one */
+    if (m.role === "system" && opening && i < lastAt) { if (raw.trim()) sys.push(raw.trim()); return; }
     opening = false;
-    const role = m.role === "assistant" ? "model" : "user";
+    const text = raw.trim() ? namedText(m, raw) : raw;
+    const role = m.role === "assistant" && !(noPrefill && i === lastAt) ? "model" : "user";
     const parts = text.trim() ? [{ text }] : [];
     for (const img of m.images || []) {
       const hit = String(typeof img === "string" ? img : img?.url || "").match(/^data:([^;]+);base64,(.+)$/);
       if (hit) parts.push({ inlineData: { mimeType: hit[1], data: hit[2] } });
     }
-    if (!parts.length) continue;
+    if (!parts.length) return;
     const prev = contents.at(-1);
     if (prev?.role === role) {
       const t = parts[0].text != null ? prev.parts.find((p) => typeof p.text === "string") : null;
       if (t) { t.text += `\n\n${parts[0].text}`; prev.parts.push(...parts.slice(1)); } else prev.parts.push(...parts);
     } else contents.push({ role, parts });
-  }
-  if (!contents.length) contents.push({ role: "user", parts: [{ text: "[Start a new chat]" }] });
+  });
+  if (!contents.length) contents.push({ role: "user", parts: [{ text: PLACEHOLDER }] });
   return { contents, system: sys.join("\n\n") };
 }
 
@@ -2011,7 +2049,7 @@ async function streamGoogle({ settings, ep, messages, onToken, onReasoning, sign
   const tuned = style.tuned;
   const model = activeModel(settings).replace(/^models\//, "");
   const thinking = thinkingOn(settings);
-  const { contents, system } = toGoogleContents(messages, model);
+  const { contents, system } = toGoogleContents(messages, model, { useSystem: usesSystem(settings) });
   const generationConfig = { candidateCount: 1, maxOutputTokens: style.max_tokens + googleThinkingRoom(thinking) };
   if (!/gemini-3\.[67]-flash|gemini-3\.5-flash-lite/.test(model)) {
     generationConfig.temperature = style.temperature;

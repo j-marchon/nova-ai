@@ -22,6 +22,7 @@ import { edgeBack, isIOS } from "./lib/platform.js";
 import { ChatSkeleton, NovaMark, useNeedsSetup, PageSkeleton, ScreenSkeleton, topModal } from "./components/ui.jsx";
 import { findBridgeOnce, pageHost } from "./lib/bridgeFind.js";
 import { activeProvider, bridgeTrusted, learnBridge, patchProvider } from "./lib/providers.js";
+import { forgetBridgeChats } from "./lib/api.js";
 import { saveFile, fillNames } from "./lib/cards.js";
 import { DEFAULT_AUTHORS_NOTE, greetingsOf, userNameOf } from "./lib/data.js";
 import { castMember } from "./lib/scope.js";
@@ -255,6 +256,21 @@ function Nova({ data, setData }) {
       return next;
     });
   }, [save]);
+
+  /* A chat deleted here takes its threads on the Bridge's services with it,
+     once its Undo has passed (a chat brought back keeps them). */
+  const chatIds = useRef(null);
+  useEffect(() => {
+    if (!data?.chats) return;
+    const now = new Set(data.chats.map((c) => c.id));
+    const gone = chatIds.current ? [...chatIds.current].filter((id) => !now.has(id)) : [];
+    chatIds.current = now;
+    if (!gone.length) return;
+    setTimeout(() => {
+      const still = gone.filter((id) => !chatIds.current.has(id));
+      if (still.length) forgetBridgeChats(dataRef.current.settings, still);
+    }, 10000);
+  }, [data?.chats]);
 
   /* Leaving the app saves at once: Android may stop a backgrounded app
      before the timer above runs, and the last change would be lost. */

@@ -151,6 +151,8 @@ export function stPresetOf(o) {
         if (Number.isFinite(Number(p.injection_order)) && p.injection_order !== "") b.order = Number(p.injection_order);
       }
       if (Array.isArray(p.injection_trigger) && p.injection_trigger.length) b.triggers = p.injection_trigger.map(String);
+      /* a card's own prompt may not stand in for this block */
+      if (p.forbid_overrides === true) b.locked = true;
     }
     return b;
   });
@@ -159,6 +161,9 @@ export function stPresetOf(o) {
   for (const k of ST_TEXT) if (typeof o[k] === "string") options[k] = o[k];
   if (o.names_behavior != null && Number.isFinite(Number(o.names_behavior))) options.names_behavior = Number(o.names_behavior);
   for (const k of ["squash_system_messages", "continue_prefill"]) if (typeof o[k] === "boolean") options[k] = o[k];
+  /* Claude's and Gemini's system field; older presets name it per provider */
+  const sys = [o.use_sysprompt, o.claude_use_sysprompt, o.use_makersuite_sysprompt].find((v) => typeof v === "boolean");
+  if (sys != null) options.use_sysprompt = sys;
   return { blocks, options };
 }
 
@@ -170,6 +175,7 @@ export function stPresetJson(c) {
     identifier: b.id, name: b.name, role: b.role, content: b.content,
     ...(b.depth != null ? { injection_position: 1, injection_depth: b.depth, ...(b.order != null ? { injection_order: b.order } : {}) } : {}),
     ...(b.triggers ? { injection_trigger: b.triggers } : {}),
+    ...(b.locked ? { forbid_overrides: true } : {}),
   }));
   return JSON.stringify({ name: c.name, ...options, prompts, prompt_order: [{ order: blocks.map((b) => ({ identifier: b.id, enabled: !!b.on })) }] }, null, 2);
 }
