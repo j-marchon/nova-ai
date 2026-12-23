@@ -74,6 +74,18 @@ it("keeps listing agy's models when a later read of them fails", async () => {
   }
 });
 
+it("answers two long chats at once from their own text, and a third with busy, not used up", async () => {
+  const { bridgeInfo } = await import("../bridge/bridge.mjs");
+  const ask = async (word) => {
+    const r = await realFetch(`${base}/v1/chat/completions`, { method: "POST", headers: { Authorization: "Bearer test-bridge-key", "Content-Type": "application/json" }, body: JSON.stringify({ model: "antigravity/gemini-4-hydrogen-high", stream: false, messages: [{ role: "user", content: `${"long ".repeat(26000)}${word}` }] }) });
+    const body = await r.json();
+    return `${r.status} ${body.error?.message || body.choices[0].message.content.split(" ").at(-1)}`;
+  };
+  expect((await Promise.all(["first", "second", "third"].map(ask))).map((s, i) => (s.startsWith("503") ? s : s.replace(["first", "second", "third"][i], "its own"))).sort())
+    .toEqual(["200 its own", "200 its own", expect.stringMatching(/^503 Antigravity is already writing two replies/)]);
+  expect(JSON.stringify(bridgeInfo().subscriptions.find((p) => p.id === "antigravity"))).not.toMatch(/already writing/);
+});
+
 it("picks agy up again from Sign in, after a sign-out here", async () => {
   const { bridgeSignIn, bridgeSignOut } = await import("../bridge/bridge.mjs");
   bridgeSignOut("antigravity");

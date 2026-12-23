@@ -1,9 +1,10 @@
 /* ---------- Nova's own reply prompt: "Default" ----------
 
-   A small version of the Shiro-Mixtape preset (see the natural-roleplay
-   skill): its roleplay rules and hover tags, without the trackers, in about
-   a thousand tokens. The prompt is distilled from it; the look and the
-   scripts are Nova's own. It is an ordinary preset (blocks with switches,
+   Short on purpose (about 1,400 tokens with every block on): small local
+   models follow a few plain rules and ignore or parrot a long list. The rules
+   are in Nova's own words, after the natural-roleplay skill and what the
+   SillyTavern community found works on Gemma (Voyage, Geechan, Moonlight).
+   The look and the scripts are Nova's own. It is an ordinary preset (blocks with switches,
    regex scripts), so it is listed, toggled and edited
    like an imported one; an edited copy is saved under the same id and
    replaces this one (customStyleList), and removing that copy restores it. */
@@ -11,22 +12,36 @@
 export const DEFAULT_PRESET_ID = "nova-default";
 
 const MAIN = `[ROLEPLAY]
-- {{user}} is the player's persona. Never write {{user}}'s words, thoughts or choices. Their inner narration is for you only: characters know just what {{user}} says, does or shows.
-- You play {{char}} and every other character. They decide and act on their own, can refuse, err, disagree and call {{user}} out. They know only what they saw, heard or can infer.
+You write {{char}} and everyone else in an ongoing story. {{user}} belongs to the player alone.
+- {{user}}: never write their words, actions, thoughts or choices, and never decide how something feels to them. Their inner narration is for you only; nobody in the story can react to it.
+- Knowledge: each character knows only what they have seen, heard, been told or could work out. They can guess wrong, and secrets stay secret until someone finds them out.
 - Side characters (not {{char}} or {{user}}): wrap only their quoted speech in <side name="Their name">, every time they speak, e.g. <side name="Megan">"You're late,"</side> Megan said. The app gives each name its own colour.
-- Prose: specific, grounded, strong verbs, varied sentences. No melodrama, cliches or em-dashes. Adults are "woman" or "man", never "girl" or "boy".
-- Length follows the moment: about 120 to 300 words, 200 to 400 with several characters, short for a simple exchange. End at the hand-off where {{user}} would reply. No padding or recap. Answer OOC out of character.`;
+- Answer OOC out of character.`;
+
+const WORLD = `[LIVING WORLD]
+- Everyone wants something of their own right now and acts to get it, whether or not it suits {{user}}. They can refuse, lie, bargain, lose their temper, walk off or change their mind for a reason.
+- What happens leaves a mark. Injuries, promises, debts, lies and kindnesses carry over, and people treat {{user}} by what {{user}} has done to them. Trust and attraction are earned in small steps.
+- People who are not in the scene carry on with their own plans and may turn up, call or be heard about.
+- Every reply adds something new: a decision, a fact, a complication, a move. It grows out of what is already in play. When the scene stalls, a character or the world acts first.
+- Success is not guaranteed, for {{user}} or anyone. Danger is real, and so is luck.
+- Keep track of the room: who is where, what they hold and wear, what time it is. New people get ordinary names that fit the place.`;
 
 const DIALOGUE = `[DIALOGUE]
-- People talk in fragments: they trail off, interrupt, dodge, answer a different question. Short lines; speeches are rare.
-- Every voice is distinct in rhythm, slang and what it notices. Nobody echoes the line before or sounds like the narrator.
-- Feelings come sideways: a hint, a joke, a silence. Names are rare. One question at a time.
-- Gestures carry the pauses, not "she said softly".
-- Keep each speaker's lines in their own paragraph.
-- Let a line land: after something heavy, the next beat is a look, a silence or a change of subject, not an explanation.`;
+- People speak to get, hide, protect or hurt something, and rarely say which. They trail off, interrupt, dodge, answer a different question. Speeches are rare.
+- Every voice has its own rhythm, vocabulary and blind spots, taken from who they are. Drink, pain, anger and a full mouth change how they talk.
+- Answer what was said without repeating it back. Not "Tired? You think I'm tired?" but "I've been up since four."
+- Nobody explains their own feelings like a therapist. Not "I push people away because I'm scared" but "You should go. Bus stops at ten."
+- One question at a time. Names are rare. After something heavy, the next beat is a look, a silence or a change of subject.`;
+
+const STYLE = `[PROSE]
+- Match the scene's tone: light scenes stay light, tense ones run short and hard, quiet ones may stay quiet.
+- Plain, concrete words. Say what a thing is and what a body does; pick one telling detail over three pretty ones. Leave the meaning for the reader to find.
+- Vary how replies open, move and close. Adults are "woman" or "man". Use commas or full stops where an em-dash would go.
+- Length follows the moment: about 120 to 300 words, 200 to 400 with several characters, short for a quick exchange. Start with what happens next.
+- Characters answer each other too. Stop when {{user}} is spoken to or would act, with something to respond to.`;
 
 const HOVER = `[HOVER TAGS]
-Hidden layers the reader hovers or taps. Every reply carries at least one, usually two or three, wherever a character hides, flinches, hints or reaches for a word. This is where inner thoughts live: show what a character feels under what they say by putting it in a tag, not in narration. Never for {{user}}.
+Hidden layers the reader taps. Use zero to three a reply, only where a character hides, flinches or hints and the tag reveals something the line does not. Never for {{user}}.
 - <retract>words</retract> = said, then swallowed: "<retract>I missed you.</retract> You're late."
 - <subtext thought="private thought">line or action</subtext> = <subtext thought="If she opens that drawer, it's over.">"Everything's fine."</subtext>
 - <tell note="involuntary giveaway">short action</tell> = He <tell note="Knuckles white">smoothed his coat</tell>.
@@ -36,20 +51,26 @@ Attributes use double quotes and hold none inside. Never nest one tag in another
 
 const FORMAT = `[FORMAT: every reply]
 - Narration and actions go in *asterisks*. Spoken words go in "double quotes", never in asterisks.
-- Paragraphs follow beats: a line of dialogue stays with its action beat; a new speaker or a new beat starts a new paragraph. Never a blank line after every sentence.
-- A character's inner life lives in hover tags, not in plain narration.`;
+- A line of dialogue stays with its action beat; a new speaker or a new beat starts a new paragraph. Never a blank line after every sentence.
+- Private thoughts go in hover tags, not in plain narration.`;
 
 const PROPS_GUIDE = `[PROPS]
 When something readable is the focus (text thread, note, letter, receipt, post, sign), render it as HTML between <!-- HTML_START --> and <!-- HTML_END --> instead of quoting it. Compact, one unique class, inline CSS and svg only, no JS, images or URLs, readable on a phone, styled like the object. Rare: skip passing mentions. Example: <!-- HTML_START --><div class="note-4f2" style="max-width:100%;padding:10px 14px;background:#f4ecd8;color:#2b2118;border-radius:4px;transform:rotate(-1deg);font-family:cursive">Meet me at the pier. Come alone.</div><!-- HTML_END -->`;
 
-const POST = `- Check before finishing: does anyone react to something {{user}} only thought? Remove it. Do not hand off while another present character would still react.`;
+/* last, where a small model still listens: only the rules it breaks most */
+const POST = `[Continue the scene as {{char}} and anyone else present, never as {{user}}. They know only what they saw or heard, not what {{user}} thought. Stay true to who they are and what already happened, add something new, and stop where {{user}} would answer. *Actions*, "speech".]`;
+
+/* "Write my reply": SillyTavern's own line leaves a small model writing the other characters too */
+const AS_USER = `[For this one message, write {{user}}'s next turn instead of a reply: only what {{user}} does and says next, as {{user}}, about as long as {{user}}'s earlier messages and in the same format. Stop before anyone else speaks, moves or reacts. No tags and no name label.]`;
 
 const marker = (id, name) => ({ id, name, on: true, marker: true });
 const block = (id, name, content, role = "system", extra = {}) => ({ id, name, on: true, content, role, ...extra });
 
 const BLOCKS = [
   block("rules", "Roleplay rules", MAIN),
+  block("world", "Living world", WORLD),
   block("dialogue", "Dialogue", DIALOGUE),
+  block("prose", "Prose", STYLE),
   block("format", "Format", FORMAT),
   block("hover", "Hover tags", HOVER),
   block("props", "Props", PROPS_GUIDE),
@@ -61,7 +82,8 @@ const BLOCKS = [
   marker("dialogueExamples", "Chat Examples"),
   marker("worldInfoAfter", "World Info (after)"),
   marker("chatHistory", "Chat History"),
-  block("post", "Reminder", POST, "user"),
+  /* about the characters' replies, so not sent when writing as {{user}} */
+  block("post", "Reminder", POST, "user", { triggers: ["normal", "swipe", "continue"] }),
 ];
 
 /* ---- the scripts: how each tag looks in a bubble ----
@@ -119,12 +141,6 @@ const icon = (kind) => `<svg class='nv-ico' viewBox='0 0 24 24' fill='none' stro
 const hover = (kind, label) => `<span tabindex="0" class="nv-tag nv-k-${kind}"><span class="nv-trig">$3${icon(kind)}</span><span class="nv-card"><span class="nv-lab">${icon(kind)}${label}</span><span class="nv-txt">$2</span></span></span>`;
 const script = (name, find, replace) => ({ name, find, sub: 0, replace, trim: [], roles: ["assistant"], minDepth: null, maxDepth: null });
 
-/* a capitalised name (its first, second and last letters captured, as the tagged voices do) that is not the lead, the user or a word that starts a sentence */
-const NAME = "(?!(?:{{char}}|{{user}}|She|He|They|It|Its|The|A|An|I|You|We|Her|His|Their|Then|But|And|As|When|After|Before|Now|Just|Not|No|Yes|This|That|There|What|Who|Why|How|If|So|For|With|Without|In|On|At|To|Maybe|Perhaps|Still|Only|Even)(?![a-z]))([A-Z])([a-z])?[a-z]*?([a-z])?(?![a-z])";
-
-/* the *action* the name may open (07 has made it an <em> by then) */
-const EM = "(?:<em\\b[^>]*>)?";
-
 /* in this order: tags first, then *actions* across them, then the quotes, then the look */
 const DISPLAY = [
   script("00 Tags: repair split quotes", `/<(retract|swallow|subtext|tell|lore|translate)\\b([^>]*)>(\\s*)"([^"<\\n]*)<\\/\\1\\s*>(?=[^"<\\n]*")/gi`, `$3"<$1$2>$4</$1>`),
@@ -133,21 +149,35 @@ const DISPLAY = [
   script("03 Tags: tell", ATTR("tell", "(?:note|tell)"), hover("tell", "Tell")),
   script("04 Tags: lore", ATTR("lore", "(?:entry|note)"), hover("lore", "Lore")),
   script("05 Tags: translation", ATTR("translate", "(?:meaning|translation)"), hover("translation", "Translation")),
+  /* a quote the model left untagged goes to the person who says it (storyVoice.js) */
+  { ...script("06 Voices: untagged speech", "", ""), voices: true },
   /* the lead tagged as a side character speaks in the lead's own colour */
   { ...script("06 Side characters: the lead", `/<side\\b[^>]*?\\bname\\s*=\\s*["']{{char}}["'][^>]*>([\\s\\S]*?)<\\/side\\s*>/gi`, "$1"), sub: 2 },
   /* single-quoted, so an empty letter ('') is never read as speech by the dialogue colour */
   script("06 Side characters", `/<side\\b(?=(?:[^>]*?\\bname\\s*=\\s*["']([^"'])([^"'])?[^"']*?([^"'])?["'])?)(?=(?:[^>]*?\\b(?:hue|colou?r)\\s*=\\s*["']?([a-z]+))?)[^>]*>([\\s\\S]*?)<\\/side\\s*>/gi`, `<span class='nv-v nv-v-$4' data-f='$1' data-s='$2' data-l='$3'>$5</span>`),
   /* an action holding a hover tag is out of reach of Nova's own *italics*, which stop at tags */
   script("07 Actions", `/(?<![*\\w])\\*(?![\\s*])((?:[^*\\n]|\\n(?!\\n))+?)(?<![\\s*])\\*(?![*\\w])/g`, `<em class="nv-act">$1</em>`),
-  /* untagged speech (a greeting, a model that forgot <side>): a quote followed by "Name said", where the name is not the lead, the user or a pronoun, takes that name's colour; a second quote after the same name in the paragraph too */
-  { ...script("07b Untagged voices: two quotes", `/(?<![=\\w])(["“])((?:[^"“”<>\\n]|<[^>]*>){1,500}?)(["”])([ \\t]+${EM}${NAME}(?:[^"“”<>\\n]|<[^>]*>)*?[ \\t]*)(["“])((?:[^"“”<>\\n]|<[^>]*>){1,500}?)(["”])(?![ \\t]+${EM}${NAME}[ \\t]+[a-z])/g`, `<span class='nv-v' data-f='$5' data-s='$6' data-l='$7'>$1$2$3</span>$4<span class='nv-v' data-f='$5' data-s='$6' data-l='$7'>$8$9$10</span>`), sub: 2 },
-  { ...script("07c Untagged voices", `/(?<![=\\w])(["“])((?:[^"“”<>\\n]|<[^>]*>){1,500}?)(["”])(?=[ \\t]+${EM}${NAME}[ \\t]+[a-z])/g`, `<span class='nv-v' data-f='$4' data-s='$5' data-l='$6'>$1$2$3</span>`), sub: 2 },
   script("Dialogue colour",`/(?<![=\\w])(["“])((?:[^"“”<>\\n]|<[^>]*>){1,500}?)(["”])/g`, `<span class="nv-say">$1$2$3</span>`),
   script("08 Look", `/^(?=[\\s\\S]*class=["']nv-)/`, `<style>${CSS}</style>`),
 ];
 
-/* sent to the model: an older prop stays in the history as a one-line marker, so it stops costing tokens */
-const PROPS = { ...script("Props: shrink old ones", `/<!--\\s*HTML_START\\s*-->[\\s\\S]*?<!--\\s*HTML_END\\s*-->/gi`, "[prop shown here]"), minDepth: 2 };
+/* Settings → Look, One colour per character: the same voices on any other
+   prompt, in place of the colours its model picks line by line. Runs after the
+   prompt's own scripts, on the story text only (tavern.js outsidePanels). A
+   colour tag goes when it opens on a quote or right inside one; the rest stay. */
+export const VOICE_COLOURS = {
+  ...script("One colour per character", "", ""),
+  outside: [
+    script("The model's colours", `/<(font|span)\\b(?=[^>]*(?<![-\\w])color\\s*[=:])[^>]*>(?:(?<=["“]<[^>]*>)|(?=[\\s*_]*["“]))((?:(?!<\\/?\\1\\b)[\\s\\S])*)(?:<\\/\\1\\s*>|$)/gi`, "$2"),
+    ...DISPLAY.filter((r) => /^(?:06|Dialogue|08)/.test(r.name)),
+  ],
+};
+
+/* sent to the model: an older prop keeps its words (a text's "at my place" still counts) and loses its HTML, which is what costs the tokens */
+const PROPS = [
+  script("Props: shrink old ones", `/\\s*(?:<style\\b[\\s\\S]*?<\\/style\\s*>|<(?!!--)[^>]*>)\\s*(?=(?:(?!<!--\\s*HTML_START)[\\s\\S])*?<!--\\s*HTML_END\\s*-->)/gi`, " "),
+  script("Props: mark old ones", `/<!--\\s*HTML_START\\s*-->\\s*([\\s\\S]*?)\\s*<!--\\s*HTML_END\\s*-->/gi`, "[prop: $1]"),
+].map((r) => ({ ...r, minDepth: 2 }));
 
 export const DEFAULT_PRESET = {
   id: DEFAULT_PRESET_ID,
@@ -157,6 +187,6 @@ export const DEFAULT_PRESET = {
   temperature: 1,
   maxTokens: 1500,
   display: DISPLAY,
-  regex: [PROPS],
-  st: { blocks: BLOCKS, options: { names_behavior: 0 } },
+  regex: PROPS,
+  st: { blocks: BLOCKS, options: { names_behavior: 0, impersonation_prompt: AS_USER } },
 };

@@ -22,8 +22,8 @@ function Harness({ initial }) {
   saved = settings;
   return <ProvidersPanel settings={settings} onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))} />;
 }
-const mount = async (providers = []) => {
-  await act(async () => root.render(<Harness initial={{ providers, bridgeCardOpen: true }} />));
+const mount = async (providers = [], activeProvider) => {
+  await act(async () => root.render(<Harness initial={{ providers, activeProvider, bridgeCardOpen: true }} />));
 };
 
 beforeEach(() => {
@@ -71,6 +71,12 @@ it("saves a device key before requesting access, polls the comparison code and u
   expect(host.textContent).not.toContain("Manage subscription connections");
   expect(button("Connect")).toBeUndefined();
   expect(button("Disconnect")).toBeUndefined();
+});
+
+it("switches to the Bridge when access is asked for by hand, even with another provider in use", async () => {
+  await mount([{ id: "other", preset: "openrouter", name: "OpenRouter", key: "k" }], "other");
+  await act(async () => button("Request access").click());
+  expect(saved.activeProvider).toBe(saved.providers.find((p) => p.preset === "nova-bridge").id);
 });
 
 it.each(["expired", "rejected"])("resumes a saved request, reports %s and generates a new key on retry", async (status) => {

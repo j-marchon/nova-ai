@@ -9,6 +9,7 @@ import { Media } from "../components/media.jsx";
 import { useReorder } from "../components/reorder.js";
 import { toLayout } from "../lib/uiScale.js";
 import { importCardFile } from "../lib/cards.js";
+import { calculateCardTokens, formatTokens } from "../lib/tokens.js";
 import { clip } from "../lib/util.js";
 import { greetingsOf } from "../lib/data.js";
 import { parseLorebook } from "../lib/lore.js";
@@ -36,14 +37,6 @@ export function CreatePage({ data, update, onEdit, startChat, startGroupChat, op
   const [tab, setTab] = useState("characters");
   useWheelScroll(tabRow);
   useSelectionMarker(tabRow, tab);
-  /* a tab picked further along the row glides into view */
-  useLayoutEffect(() => {
-    const row = tabRow.current, pill = row?.querySelector('[aria-pressed="true"]');
-    if (!pill) return;
-    const left = pill.offsetLeft - row.offsetLeft, right = left + pill.offsetWidth;
-    const to = left < row.scrollLeft ? left - 8 : right > row.scrollLeft + row.clientWidth ? right - row.clientWidth + 8 : null;
-    if (to != null) tween(row, { scrollLeft: Math.max(0, to), duration: .4 });
-  }, [tab]);
   const [charView, setCharView] = useState("mine");
   /* "mine" | "chub" — the second tab inside Characters */
 
@@ -781,6 +774,8 @@ const GalleryCard = memo(function GalleryCard({ kind, item, image, name, lastId,
   /* too small to hold it over the picture: it goes underneath instead */
   const under = blurb && !big;
   const corner = "nv-card-corner w-7 min-h-7 px-0";
+  /* what a chat card's own text costs; a story is not sent as one */
+  const tokens = useMemo(() => (kind === "story" ? 0 : calculateCardTokens({ [kind]: item })), [kind, item]);
   return (
     <div
       data-chat-card
@@ -806,6 +801,7 @@ const GalleryCard = memo(function GalleryCard({ kind, item, image, name, lastId,
         <div className={`nv-card-caption absolute inset-x-0 bottom-0 ${big ? "p-3 pt-8" : "p-2 pt-6"} flex flex-col gap-2`}>
           <div className="min-w-0">
             <p className={`${wide ? "text-lg" : big ? "text-[15px]" : "text-[12.5px]"} font-semibold tracking-tight text-[var(--nv-ink)] truncate`}>{name}</p>
+            {tokens > 0 && <p className="text-[10px] text-[var(--nv-muted)]">~{formatTokens(tokens)} tokens</p>}
             {blurb && big && <p className={`text-[11.5px] text-[var(--nv-muted)] leading-snug ${wide ? "line-clamp-3" : "line-clamp-2"} mt-0.5`}>{blurb}</p>}
           </div>
           {kind === "story" ? (

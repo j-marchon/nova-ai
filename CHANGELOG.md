@@ -1,5 +1,56 @@
 # Changelog
 
+## [1.5.2] - 2026-12-23
+
+### Local models
+- **Easier setup**: Nova finds a model running on your computer or Wi-Fi, and tells you what to check if it can't.
+- **The model by name**: the model you have loaded shows by name, and Nova picks the right format for it from the first message.
+- **More models**: more are supported, with a thinking switch where the model has one.
+- **Faster replies**: replies start much sooner, and Continue is much faster.
+- **Live progress**: you can see when a reply is being read, thought about or written.
+- **Long chats fit better**: the character is kept and the reply gets shorter if space runs out.
+- **Better results**: card creation works better, and repeated phrases are reduced without punishing names.
+
+### Chat
+- **Auto-scroll that lets go**: it stops when you touch the screen or scroll, then returns you to the start of the finished reply.
+- **Nothing lost**: text you typed is kept, and a dropped connection keeps what already arrived.
+- **More remembered**: more of your conversation is included with each reply.
+- **Undo**: regenerating in the middle of a chat can be undone.
+- **Write my reply**: it now writes only your character.
+- **Steadier messages**: they no longer jump or flicker when they finish.
+- **A new default preset**: the world moves on its own and the writing is tighter.
+- **Thinking**: you can choose how much the model thinks.
+
+### Colours
+- **One colour each**: every character keeps their own colour throughout a chat.
+- **On any preset**: a new switch in Settings gives one colour per character on any preset. It is off by default.
+
+### Memory
+- **On by default**: memory keeps a running list of what happened and who knows what.
+- **Quicker and roomier**: it updates faster, has more room in long stories and loses fewer details.
+- **Older notes**: characters now remember what an older note or text message said.
+- **Recall**: it finds more. It is still off until you turn it on.
+
+### Cards
+- **Token size**: it now shows on your library cards, in the character editor and in the online card browser.
+- **To check**: the card studio lists what a card is missing or repeats, and can ask for fixes.
+- **Better cards**: generated cards are more detailed and no longer get names or instructions you didn't ask for.
+
+### Your library
+- **Saving** recovers on its own after a storage problem.
+- **Sync** keeps messages from both devices.
+- **Stories** keep writing when you leave the page.
+
+### Phone and layout
+- **Light mode**: the clock and battery icons are readable.
+- **Phone updates** report correctly and likes are no longer sent twice.
+- **Layout**: bigger buttons, clearer menus and better keyboard spacing.
+
+### Fixes and safety
+- **Preset switches** can be turned back on after you turn them off.
+- **Shared cards** can't contact outside servers or cover the app.
+- **Nova Bridge** no longer mixes up two replies written at once.
+
 ## [1.5.1] - 2026-12-18
 
 ### Imported presets

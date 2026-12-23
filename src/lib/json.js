@@ -230,11 +230,16 @@ export function parseModelJson(text, { root = "object" } = {}) {
       wrongRoot = true;
       continue;
     }
+    /* the last block that would not read: a small piece inside it is not the answer */
+    let bad = { start: 0, end: 0 };
     for (const start of startsOf(cand, open)) {
       const block = balancedAt(cand, start);
+      const end = block ? start + block.length : cand.length;
+      if (start < bad.end && end - start < (bad.end - bad.start) / 2) continue;
       if (block) {
         const got = readBlock(block);
         if (got && rootOk(got.value, root)) return { value: got.value, truncated: false, repaired: got.repaired };
+        if (start >= bad.end) bad = { start, end };
         continue;
       }
       /* Never closes: a reply cut off at the token cap. Taken here, before any later start, so the finished
@@ -242,6 +247,7 @@ export function parseModelJson(text, { root = "object" } = {}) {
       const cut = truncatedBlock(repairOutsideStrings(cand.slice(start)), 0);
       const got = cut && tryParse(cut);
       if (got && got.ok && rootOk(got.value, root)) return { value: got.value, truncated: true, repaired: true };
+      if (start >= bad.end) bad = { start, end };
     }
   }
 

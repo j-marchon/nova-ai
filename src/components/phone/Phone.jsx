@@ -278,7 +278,7 @@ export function Phone({ chat, data, persona, userName, character, ensemble, univ
               type="button"
               onClick={() => back()}
               aria-label="Back"
-              className="nv-ios-back flex items-center shrink-0 min-h-10 pr-1 text-[17px] text-zinc-100"
+              className="nv-ios-back flex items-center shrink-0 min-h-11 pr-1 text-[17px] text-zinc-100"
               data-testid="phone-back"
             >
               <ChevronLeft size={28} strokeWidth={2.2} aria-hidden className="-mr-1" />
@@ -290,7 +290,7 @@ export function Phone({ chat, data, persona, userName, character, ensemble, univ
             onClick={() => ctx.openAccount(YOU)}
             aria-label="Your profile"
             data-testid="phone-you"
-            className="flex items-center gap-2 min-w-0 min-h-10 rounded-full pr-2 pl-2"
+            className="flex items-center gap-2 min-w-0 min-h-11 rounded-full pr-2 pl-2"
           >
             <PhoneAvatar src={persona?.avatar} name={userName} size={18} />
             <span className="font-semibold text-[14px] text-zinc-100 truncate">{userName}</span>

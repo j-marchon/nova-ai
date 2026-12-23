@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { activeModel, completeText, endpointFor, fetchProviderModels, hasKey, savedProviderModels, sourceOf, streamChat } from "../src/lib/api.js";
+import { activeModel, completeText, endpointFor, fetchProviderModels, hasKey, savedProviderModels, sentSampler, sourceOf, streamChat } from "../src/lib/api.js";
 import { emptyData, normalizeData } from "../src/lib/data.js";
 import { clearActivity, startActivity } from "../src/lib/activity.js";
 import { BRIDGE_LOCAL, bridgeCandidates, bridgeUrl, isLoopbackBase, newProvider, presetForKey, presetForUrl, providersFromLegacy } from "../src/lib/providers.js";
@@ -269,6 +269,30 @@ describe("fine tuning per model", () => {
     expect(styleTuning(kimi, neutral)).toMatchObject({ on: false, temperature: 0.95 });
   });
 
+  it("switching it on starts from what was being sent", async () => {
+    const { samplerPreset, styleTuning, withTuning, DEFAULT_ADVANCED_SAMPLERS } = await import("../src/lib/styles.js");
+    const local = withProvider({ id: "k", preset: "custom", base: "http://localhost:5001/v1", local: true, model: "local" });
+    const imported = { stylePreset: "custom", customStyleId: "i", customStyles: [{ id: "i", name: "I", text: "x", sampler: { temperature: 0.8, top_p: 0.9 } }] };
+    /* off, the light sampler leaves out what does nothing; on, it is spelled out */
+    const nothing = { top_p: 1, min_p: 0, frequency_penalty: 0, presence_penalty: 0, repetition_penalty: 1, rep_pen: 1 };
+    for (const base of [local, on("z-ai/glm-4.6"), withProvider(newProvider("openai", { key: "k", model: "m" }))]) {
+      for (const style of [{ stylePreset: "neutral" }, { stylePreset: "custom", customStyleId: "a", customStyles: [{ id: "a", name: "A", text: "x" }] }, imported]) {
+        const s = { ...base, ...style };
+        const preset = samplerPreset(s);
+        const off = sentSampler(s).sent;
+        const after = sentSampler(withTuning(s, preset.id, { ...styleTuning(s, preset), on: true })).sent;
+        for (const k of new Set([...Object.keys(off), ...Object.keys(after)])) {
+          if (k === "repetition_penalty" && off.rep_pen) continue; // the same value under its other name
+          expect([k, after[k] ?? nothing[k]]).toEqual([k, off[k] ?? nothing[k]]);
+        }
+      }
+    }
+    expect(sentSampler(local).sent).toMatchObject({ dry_multiplier: 0.8, dry_sequence_breakers: DEFAULT_ADVANCED_SAMPLERS.dry_sequence_breakers, rep_pen: 1.05, min_p: 0.05 });
+    /* a prompt with its own sampler sends the same one everywhere */
+    expect(sentSampler({ ...local, ...imported }).sent).toMatchObject({ temperature: 0.8, top_p: 0.9, rep_pen: 1 });
+    expect(sentSampler({ ...local, ...imported }).sent.dry_multiplier).toBeUndefined();
+  });
+
   it("moves the old single set under the model in use", () => {
     const s = on("z-ai/glm-4.6");
     const d = normalizeData({ settings: { ...s, styleTuning: { neutral: { on: true, temperature: 0.7 } } } });
@@ -358,5 +382,44 @@ describe("Nova Bridge over Tailscale", () => {
     /* a stranger's health does not teach anything */
     expect(learnBridge(paired, "http://192.168.1.99:5005/v1", { tailnet: "http://100.66.6.6:5005/v1" })).toBeNull();
     expect(bridgeTrusted({ preset: "nova-bridge" }, "http://anything")).toBe(true);
+  });
+});
+
+describe("KoboldCpp text completion, as SillyTavern sends it", () => {
+  const kcpp = (extra = {}) => withProvider({ id: "k", preset: "custom", name: "KoboldCpp", base: "http://localhost:5001/v1", protocol: "text", local: true, model: "koboldcpp/x", instruct: { name: "Gemma 4", input_sequence: "<|turn>user\n", input_suffix: "<turn|>\n", output_sequence: "<|turn>model\n", output_suffix: "<turn|>\n", system_sequence: "<|turn>system\n", system_suffix: "<turn|>\n", stop_sequence: "<turn|>" } }, extra);
+
+  it("sends every sampler explicitly, KoboldCpp's order, trim_stop and the bans", async () => {
+    const calls = stubStream([{ choices: [{ text: "Hi" }] }, { choices: [{ text: "", finish_reason: "stop" }] }]);
+    let text = "";
+    await streamChat({ settings: kcpp({ bannedPhrases: "Shivers down\n x \nA testament to" }), messages: [{ role: "user", content: "Yo" }], onToken: (t) => { text += t; }, names: { user: "Ana" } });
+    expect(text).toBe("Hi");
+    const gen = calls.find((c) => c.url.endsWith("/v1/completions"));
+    const b = gen.body;
+    expect(b.prompt).toBe("<|turn>user\nYo<turn|>\n<|turn>model\n");
+    expect(b.stop).toEqual(["\nAna:", "<turn|>", "<|turn>user", "<|turn>model", "<|turn>system"]);
+    expect(b).toMatchObject({ top_k: 0, top_p: 1, typical: 1, tfs: 1, rep_pen_slope: 1, xtc_probability: 0, mirostat: 0, trim_stop: true, sampler_order: [6, 0, 1, 3, 4, 2, 5] });
+    expect(b.banned_strings).toEqual(["Shivers down", "A testament to"]);
+  });
+
+  it("keeps Gemma 4's thought channel out of the reply", async () => {
+    stubStream([{ choices: [{ text: "<|channel>" }] }, { choices: [{ text: "thought\n" }] }, { choices: [{ text: "<channel|>" }] }, { choices: [{ text: "The harbor" }] }]);
+    let text = "";
+    await streamChat({ settings: kcpp(), messages: [{ role: "user", content: "Yo" }], onToken: (t) => { text += t; } });
+    expect(text).toBe("The harbor");
+  });
+
+  it("tells KoboldCpp to stop when the reply is stopped", async () => {
+    const urls = [];
+    const ctrl = new AbortController();
+    vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+      urls.push(url);
+      if (url.endsWith("/abort")) return new Response("{}");
+      return new Response(new ReadableStream({ start(c) { init.signal.addEventListener("abort", () => c.error(new DOMException("Aborted", "AbortError"))); } }));
+    }));
+    const p = streamChat({ settings: kcpp(), messages: [{ role: "user", content: "Yo" }], onToken: () => {}, signal: ctrl.signal });
+    await new Promise((r) => setTimeout(r, 20));
+    ctrl.abort();
+    await expect(p).rejects.toThrow();
+    expect(urls).toContain("http://localhost:5001/api/extra/abort");
   });
 });

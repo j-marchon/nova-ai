@@ -5,7 +5,7 @@ import { useLongPress } from "../components/gestures.js";
 import { CyclingAvatar } from "../components/CyclingAvatar.jsx";
 import { AccBtn, ActionMenu, Avatar, Button, EmptyState, Modal, MoreBtn, TopBar } from "../components/ui.jsx";
 import { ensembleTitle, linkedCards } from "../lib/scope.js";
-import { hideNotes } from "../lib/text.js";
+import { plainText } from "../lib/text.js";
 import { clip } from "../lib/util.js";
 import { userNameOf } from "../lib/data.js";
 import { fileSafe, saveFile } from "../lib/cards.js";
@@ -32,7 +32,7 @@ const searchText = (chat) => {
 /* the last message as the row shows it: one truncated line, so a long reply
    does not go into the page whole */
 const PREVIEW_MAX = 200;
-const previewOf = (content) => hideNotes(content).replace(/\*+/g, "").replace(/\s+/g, " ").trim().slice(0, PREVIEW_MAX);
+const previewOf = (content) => plainText(content).replace(/\*+/g, "").replace(/\s+/g, " ").trim().slice(0, PREVIEW_MAX);
 
 export function HistoryPage({ data, update, openChat, activeId = null }) {
   const all = useMemo(() => [...data.chats].sort((a, b) => b.updatedAt - a.updatedAt), [data.chats]);
@@ -233,7 +233,7 @@ export function HistoryPage({ data, update, openChat, activeId = null }) {
             preview={
               <div className="flex items-center gap-3 p-3 rounded-xl nv-hair">
                 <Avatar src={target?.avatar} name={name} size="w-11 h-11" />
-                <p className="text-xs text-zinc-400 line-clamp-3 leading-relaxed flex-1 min-w-0">{(last && clip(hideNotes(last.content), 400)) || "Empty chat"}</p>
+                <p className="text-xs text-zinc-400 line-clamp-3 leading-relaxed flex-1 min-w-0">{(last && clip(plainText(last.content), 400)) || "Empty chat"}</p>
               </div>
             }
           />

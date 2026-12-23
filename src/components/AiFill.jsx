@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Cpu, PenLine, Upload, Wand2 } from "lucide-react";
 import { Disclosure } from "./motion/Disclosure.jsx";
+import { useLocalServers } from "./LocalServer.jsx";
 import { ModelPicker } from "./models.jsx";
 import { AccBtn, Button, Field, TextArea, ToggleRow, Segmented } from "./ui.jsx";
 import { activity, activityModelLabel, cancelActivity, dismissActivity, runActivity, updateActivityResult, takeActivityOpen, takeActivityResult, useActivity, useActivityFocus } from "../lib/activity.js";
-import { completeJson, hasKey, short, writerModelOf, writerModelPatch } from "../lib/api.js";
+import { completeJson, hasKey, writerModelOf, writerModelPatch } from "../lib/api.js";
 import { undoToast } from "../lib/toast.js";
+import { cardChecks } from "../lib/cardChecks.js";
 import { AI_SCHEMAS, DEFAULT_STUDIO_PROMPT, STUDIO_PROMPTS, cardJobOf, fieldOf, resultFill, writeCard } from "../lib/cardStudio.js";
 
 /* The engine (schemas, prompts, coercion) lives in lib/cardStudio.js. */
@@ -34,6 +36,8 @@ const promptOptions = [
    offers a result that finished while the form was closed. */
 
 export function AiFill({ kind, itemId = null, settings, current, onFill, onSettings }) {
+  "use no memo"; // reads the local server cache while drawing (useLocalServers)
+  useLocalServers();
   const schema = AI_SCHEMAS[kind];
   const job = useActivity((jobs) => jobs.findLast((j) => cardJobOf(j, kind, itemId)));
   const [open, setOpen] = useState(() => !!cardJob(kind, itemId) || !!takeActivityOpen((j) => cardJobOf(j, kind, itemId)));
@@ -73,6 +77,10 @@ export function AiFill({ kind, itemId = null, settings, current, onFill, onSetti
 
   /* the form only knows a part while it has content */
   useEffect(() => { if (!current && part) setPart(null); }, [current, part]);
+
+  /* worked out after the typing that changed the card is drawn */
+  const settled = useDeferredValue(kind === "characters" ? current : null);
+  const checks = useMemo(() => (settled ? cardChecks(settled) : []), [settled]);
 
   const fillRef = useRef(onFill);
   fillRef.current = onFill;
@@ -166,6 +174,7 @@ export function AiFill({ kind, itemId = null, settings, current, onFill, onSetti
     ? job.phase || "Writing…"
     : pending ? "Interview questions are ready"
     : held ? "A result is ready"
+    : checks.length ? `${checks.length} to check`
     : "";
 
   return (
@@ -227,6 +236,19 @@ export function AiFill({ kind, itemId = null, settings, current, onFill, onSetti
                   />
                 </label>
 
+                {checks.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="nv-label">To check</p>
+                    <ul className="space-y-1 text-[12px] text-zinc-300 leading-relaxed">
+                      {checks.map((c) => <li key={c.id}>{c.label}</li>)}
+                    </ul>
+                    <Button type="button" size="sm" onClick={() => {
+                      setPart(null);
+                      setBrief((b) => [b.trim(), ...checks.map((c) => c.fix).filter((fix) => !b.includes(fix))].filter(Boolean).join("\n"));
+                    }}>Ask for fixes</Button>
+                  </div>
+                )}
+
                 {current && (
                   <div className="space-y-1.5">
                     <p className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">Part</p>
@@ -255,7 +277,7 @@ export function AiFill({ kind, itemId = null, settings, current, onFill, onSetti
                 <button type="button" onClick={() => setShowModel(true)} className="nv-hair w-full min-h-11 rounded-xl px-3 flex items-center gap-2.5 text-left">
                   <Cpu size={16} className="text-zinc-500 shrink-0" />
                   <span className="text-sm text-zinc-400">Written by</span>
-                  <span className="text-sm truncate flex-1">{short(writer)}</span>
+                  <span className="text-sm truncate flex-1">{activityModelLabel(settings, writer)}</span>
                   <ChevronRight size={15} className="text-zinc-600 shrink-0" />
                 </button>
                 <ToggleRow title="Interview questions" sub="Let the writer ask for clarification before drafting."

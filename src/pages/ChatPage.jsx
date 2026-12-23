@@ -26,8 +26,9 @@ import { AccBtn, ActionMenu, ZoomAvatar, Button, Modal, Pic, ScrollTabs, TextAre
 import { providerOf, short } from "../lib/api.js";
 import { fileSafe, fillNames, saveFile } from "../lib/cards.js";
 import { chatToJsonl } from "../lib/chatFile.js";
-import { DEFAULT_AUTHORS_NOTE, DEFAULT_HISTORY_TOKENS, addBookmark, bgListOf, castBgListOf, createChatBranch, greetingsOf, removeBookmark, themeOf, userNameOf } from "../lib/data.js";
-import { activeSummary, afterDeleting, cleanNote, keepIfCovered, memoryConflicts, memoryCovered, memoryOffEverywhere } from "../lib/memory.js";
+import { DEFAULT_AUTHORS_NOTE, addBookmark, bgListOf, castBgListOf, createChatBranch, greetingsOf, removeBookmark, themeOf, userNameOf } from "../lib/data.js";
+import { historyBudget, withPromptRoom } from "../lib/prompt.js";
+import { activeSummary, afterDeleting, cleanNote, keepIfCovered, memoryConflicts, memoryCovered, memoryOffEverywhere, withChatMemory } from "../lib/memory.js";
 import { MemoryConflict } from "../components/MemoryConflict.jsx";
 import { buildSceneVisualPrompt } from "../lib/imageGen.js";
 import { runMacros } from "../lib/macros.js";
@@ -37,11 +38,13 @@ import { translateText } from "../lib/translate.js";
 import { canSpeak, speak, speechOptions, speechProblem, stopSpeech } from "../lib/tts.js";
 import { activePreset, genParams, styleLabel, thinkingOn, withThinking } from "../lib/styles.js";
 import { applyRegex, chatRegex } from "../lib/tavern.js";
+import { chatVoices } from "../lib/storyVoice.js";
+import { VOICE_COLOURS } from "../lib/defaultPreset.js";
 import { DEFAULT_LORE_BUDGET, DEFAULT_SCAN_DEPTH, chatBooks, entryLabel, selectLore } from "../lib/lore.js";
 import { castMember, ensembleOf, ensembleTitle, leadNames, linkedCards, scopeCandidates, scopeOf } from "../lib/scope.js";
 import { ScopeSheet, ScopeStrip } from "../components/Scope.jsx";
 import { editMessage, showSwipe, swipeIndex, swipeList } from "../lib/swipes.js";
-import { RP_SPAN, hideNotes, notesOf, tidyRP } from "../lib/text.js";
+import { RP_SPAN, hideNotes, notesOf, plainText, tidyRP } from "../lib/text.js";
 import { uid } from "../lib/util.js";
 import { setToastHome, undoToast, showToast } from "../lib/toast.js";
 import { PlayDock } from "./chat/StoryText.jsx";
@@ -206,11 +209,18 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   const scopeBusy = useRef(false);
   /* the active prompt's display regex (html.js); empty for every prompt
      but an imported SillyTavern preset that has some */
-  const display = useMemo(() => {
+  const displayRules = useMemo(() => {
     const rules = chatRegex(genParams(data.settings), character, "display");
+    return data.settings.voiceColours && !rules.some((r) => r.voices) ? [...rules, VOICE_COLOURS] : rules;
+  }, [data.settings, character?.regexScripts]);
+  const cast = [character?.description, character?.scenario, character?.firstMessage].filter(Boolean).join("\n");
+  const leadName = character?.name || universe?.name;
+  /* who has spoken so far, as one string: a new list only when someone new speaks */
+  const voices = useMemo(() => displayRules.some((r) => r.voices || r.outside) ? chatVoices(chat.messages, { user: userName, char: leadName, cast }).join("\n") : "", [displayRules, chat.messages, userName, leadName, cast]);
+  const display = useMemo(() => {
     /* patterns and replacements that name {{user}} or {{char}} are filled from this chat */
-    return rules.some((r) => r.sub || [r.replace, ...(r.trim || [])].join("").includes("{{")) ? Object.assign([...rules], { ctx: { user: userName, char: character?.name || universe?.name } }) : rules;
-  }, [data.settings, userName, character?.name, character?.regexScripts, universe?.name]);
+    return displayRules.some((r) => r.sub || r.outside || [r.replace, ...(r.trim || [])].join("").includes("{{")) ? Object.assign([...displayRules], { ctx: { user: userName, char: leadName, cast, voices: voices.split("\n").filter(Boolean) } }) : displayRules;
+  }, [displayRules, userName, leadName, cast, voices]);
   const scopeSettings = scopeActive && !(data.settings.sceneEvery > 0) ? { ...data.settings, sceneEvery: 2 } : data.settings;
   const [thinkOpen, setThinkOpen] = useState(false);
   const error = chat.lastError;
@@ -285,7 +295,10 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   const [translations, setTranslations] = useState({});
   /* Built only while the Tokens tab is open: it assembles the whole request,
      which is too much to redo on every paint of a reply being continued. */
-  const tokenMax = data.settings?.historyTokens || DEFAULT_HISTORY_TOKENS;
+  const tokenSettings = useMemo(() => (chatSettings !== "tokens" ? data.settings : withPromptRoom(withChatMemory(data.settings, chat), {
+    character: isUni ? null : character, universe: isUni ? universe : null, ensemble, persona, username: userName, lorebooks: books, authorsNote: chat.authorsNote, vars: chat.vars, seed: chatId, memory: chat.memory,
+  })), [chatSettings, data.settings, character, universe, isUni, ensemble, persona, userName, books, chat.authorsNote, chat.vars, chat.memoryOff, chat.memory, chatId]);
+  const tokenMax = chatSettings === "tokens" ? historyBudget(tokenSettings) : 0;
   const tokenBreakdown = useMemo(() => {
     if (chatSettings !== "tokens") return null;
     return breakdownTokens({
@@ -304,10 +317,10 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
       phone: data.settings.phoneOn !== false ? phoneNote(chat, { userName, nameOf: phoneAccounts({ chat, character, ensemble, universe, userName }).nameOf }) || undefined : undefined,
       play: isUni ? playNote(universe, chat.messages, userName, chat.playEdits) || undefined : undefined,
       history: chat.messages,
-      settings: data.settings,
+      settings: tokenSettings,
       maxTokens: tokenMax,
     });
-  }, [chatSettings, character, universe, isUni, ensemble, persona, userName, books, chat.authorsNote, chat.vars, chat.loreTimed, chat.memory, chat.scene, chat.world, chat.handset, chat.messages, data.settings, tokenMax]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [chatSettings, character, universe, isUni, ensemble, persona, userName, books, chat.authorsNote, chat.vars, chat.loreTimed, chat.memory, chat.scene, chat.world, chat.handset, chat.messages, tokenSettings, tokenMax]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleTranslate = useCallback(async (msg) => {
     const targetLang = data.settings?.translateTargetLang || "en";
@@ -1066,7 +1079,8 @@ ${extra}` : said, {
     if (i < 0) return;
     const current = chat.messages[i];
     const history = chat.messages.slice(0, i);
-    if (i < chat.messages.length - 1) commit([...history, current]);
+    const below = belowCount(msg);
+    if (below) changeWithUndo(`${below} message${below > 1 ? "s" : ""} deleted`, (c) => withMessages(c, [...history, current]));
     generate(history, { swipeOf: current, ...(instruction ? { instruction } : {}) });
   };
 
@@ -1245,7 +1259,7 @@ ${extra}` : said, {
       if (!streaming) {
         acts.push({
           icon: Play, label: "Continue this reply", sub: "pick up where it stopped",
-          run: () => withForkWarning(msg, "Continue", () => continueMessage(msg)),
+          run: () => continueMessage(msg),
         });
       }
     }
@@ -1306,7 +1320,7 @@ ${extra}` : said, {
   const menuPreview = (msg) => (
     <div className="rounded-xl px-3.5 py-2.5" style={{ background: "var(--nv-control)", boxShadow: "inset 2px 0 0 var(--nv-ink)" }}>
       <p className="nv-label mb-1" style={{ fontSize: 9.5 }}>{msg.role === "user" ? userName || "You" : msg.speaker || charLabel || "Reply"}</p>
-      <p className="text-[13px] leading-snug text-zinc-300 line-clamp-3 whitespace-pre-wrap break-words">{hideNotes(msg.content || "").trim() || "(a picture)"}</p>
+      <p className="text-[13px] leading-snug text-zinc-300 line-clamp-3 whitespace-pre-wrap break-words">{plainText(msg.content) || "(a picture)"}</p>
     </div>
   );
 
@@ -1823,10 +1837,10 @@ ${extra}` : said, {
       {/* composer */}
       <div
         ref={dockRef}
-        className="nv-chat-dock relative px-4 pt-2 z-10"
+        className="nv-chat-dock relative px-4 sm:px-6 pt-2 z-10"
         style={{ background: "transparent" }}
       >
-        <div className="max-w-2xl lg:max-w-4xl mx-auto">
+        <div className="max-w-3xl lg:max-w-5xl mx-auto">
           {/* this chat's notices: every toast while a chat is open lands
               here, above the message box (Toasts.jsx); only the activity
               island stays at the top */}
@@ -1975,7 +1989,7 @@ ${extra}` : said, {
                     <p className="nv-label flex-1 min-w-0 truncate" style={{ fontSize: 9.5 }}>{i + 1}{v.via ? ` · via ${short(v.via)}` : ""}</p>
                     {on && <Check size={15} style={{ color: "var(--acc)" }} className="shrink-0" />}
                   </div>
-                  <p className="text-[13px] text-zinc-300 mt-1 leading-snug line-clamp-1 break-words">{hideNotes(v.text || "").trim()}</p>
+                  <p className="text-[13px] text-zinc-300 mt-1 leading-snug line-clamp-1 break-words">{plainText(v.text)}</p>
                 </button>
               );
             })}

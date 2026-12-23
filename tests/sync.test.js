@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applySync, mergeLibrary, replaceLibrary, syncEndpoint, syncSettings } from "../src/lib/sync.js";
+import { applySync, chatStamps, mergeLibrary, replaceLibrary, syncEndpoint, syncSettings } from "../src/lib/sync.js";
 import { backupParts, readBackup } from "../src/lib/backup.js";
 import { emptyData } from "../src/lib/data.js";
 import { newProvider } from "../src/lib/providers.js";
@@ -20,6 +20,36 @@ describe("syncing a library", () => {
     expect(patch.characters.map((c) => c.name)).toEqual(["New Juno", "Silas", "Wren"]);
     expect(patch.chats).toBeUndefined(); // this device's chat is newer
     expect({ added, updated }).toEqual({ added: 1, updated: 1 });
+  });
+
+  describe("a chat on both devices", () => {
+    const chat = (ids, updatedAt, over = {}) => ({ id: "x", messages: ids.split(" ").map((id) => ({ id, content: id })), updatedAt, ...over });
+    const merge = (mine, theirs, seen) => {
+      const { patch, updated } = mergeLibrary(lib({ chats: [mine] }), lib({ chats: [theirs] }), seen);
+      const c = patch.chats?.[0];
+      return c ? { ids: c.messages.map((m) => m.id).join(" "), at: c.updatedAt, updated } : null;
+    };
+
+    it("written in on both: keeps the messages of both, each after the one it followed", () => {
+      expect(merge(chat("a b mine1 mine2", 60), chat("a b theirs1", 70), { x: 50 })).toEqual({ ids: "a b mine1 mine2 theirs1", at: 71, updated: 1 });
+      expect(merge(chat("a b mine1", 70), chat("start a b theirs1", 60), { x: 50 })).toEqual({ ids: "start a b theirs1 mine1", at: 71, updated: 1 });
+      /* on both: the newer copy's wording */
+      const edited = mergeLibrary(lib({ chats: [chat("a b", 60)] }), lib({ chats: [{ ...chat("a", 70), messages: [{ id: "a", content: "edited" }] }] }), { x: 50 }).patch.chats[0];
+      expect(edited.messages.map((m) => m.content)).toEqual(["edited", "b"]);
+    });
+
+    it("written in on one only: that copy whole, so what was deleted there stays deleted", () => {
+      expect(merge(chat("a b c", 50), chat("a b2", 70), { x: 50 })).toEqual({ ids: "a b2", at: 70, updated: 1 });
+      expect(merge(chat("a b2", 70), chat("a b c", 50), { x: 50 })).toBeNull();
+    });
+
+    it("the merged chat wins on the device it came from, and a second Get changes nothing", () => {
+      const a = lib({ chats: [chat("a b mine", 60)] });
+      const b = lib({ chats: [chat("a b theirs", 70)] });
+      const merged = mergeLibrary(a, b, { x: 50 }).patch;
+      expect(mergeLibrary(b, merged, chatStamps(b.chats)).patch.chats).toEqual(merged.chats);
+      expect(mergeLibrary(merged, merged, chatStamps(merged.chats)).patch).toEqual({});
+    });
   });
 
   it("keeps this device's copy when neither says when it changed", () => {
@@ -70,6 +100,12 @@ describe("syncing settings", () => {
     const out = syncSettings(mine, theirs);
     expect(out.providers[0]).toMatchObject({ key: "sk-local", model: "new/model" });
     expect(out.voice).toEqual({ key: "voice-local", on: false });
+    /* a list in another order: each key goes back to its own entry */
+    const lists = syncSettings(
+      { ...mine, servers: [{ id: "a", key: "key-a" }, { id: "b", key: "key-b" }] },
+      { ...theirs, servers: [{ id: "b", key: "" }, { id: "new", key: "" }] },
+    );
+    expect(lists.servers).toEqual([{ id: "b", key: "key-b" }, { id: "new", key: "" }]);
   });
 
   it("travels as the same file Back up now writes, keys only when asked", () => {

@@ -365,7 +365,7 @@ async function runBatch(chatId, request) {
       const over = res.overflow || [];
       const later = new Set(over.map((o) => o.src).filter(Boolean));
       const answered = mine.filter((id) => !later.has(id));
-      outcome = applyResult(chatId, { res, mode, req: run.req, anchor, answered, ctx, update });
+      outcome = await applyResult(chatId, { res, mode, req: run.req, anchor, answered, ctx, update });
       if (outcome === "merged") {
         const back = over.map((o) => o.action).filter(Boolean);
         if (back.length) st.actions = [...back, ...st.actions];
@@ -406,16 +406,18 @@ async function runBatch(chatId, request) {
    merges at that now; no world log line. Setup sets clock.sync to the last
    message. Respond, more and replies never move the clock. A batch that
    fails or is dropped changes nothing. */
-function applyResult(chatId, { res, mode, req, anchor, answered, ctx, update }) {
+async function applyResult(chatId, { res, mode, req, anchor, answered, ctx, update }) {
   let outcome = "dropped";
   let follow = null;
-  update((d) => ({
-    ...d,
-    chats: d.chats.map((c0) => {
+  /* React may run the updater later: outcome and follow are read once it has */
+  await new Promise((resolve) => update((d) => {
+    const chats = d.chats.map((c0) => {
       if (c0.id !== chatId) return c0;
       const c1 = merged1(c0);
       return c1 === c0 || !c1.handset ? c1 : { ...c1, handset: withFollowers(c1.handset, c1.messages) };
-    }),
+    });
+    resolve();
+    return { ...d, chats };
   }));
   if (follow) enqueue(stateOf(chatId), follow);
   return outcome;
@@ -667,23 +669,16 @@ function withEvent(c, { kind, text, span, anchor }, { time } = {}) {
   return next;
 }
 
-/* The user's story event: written at once (no model call, no reply).
-   Returns the entry, or null for an empty line or an unknown chat. */
+/* The user's story event: written at once (no model call, no reply). An
+   empty line or an unknown chat changes nothing. */
 export function worldEvent(chatId, text, deps) {
   const st = remember(chatId, deps);
   const line = String(text || "").replace(/\s+/g, " ").trim().slice(0, 300);
-  if (!st.deps || !line) return null;
-  let entry = null;
+  if (!st.deps || !line) return;
   st.deps.update((d) => ({
     ...d,
-    chats: d.chats.map((c) => {
-      if (c.id !== chatId) return c;
-      const next = withEvent(c, { kind: "event", text: line, anchor: looseAnchorOf(c.messages?.at(-1)) });
-      entry = next.world.log.at(-1);
-      return next;
-    }),
+    chats: d.chats.map((c) => (c.id !== chatId ? c : withEvent(c, { kind: "event", text: line, anchor: looseAnchorOf(c.messages?.at(-1)) }))),
   }));
-  return entry;
 }
 
 /* A time skip: one "world" batch through the phone queue (it waits for a

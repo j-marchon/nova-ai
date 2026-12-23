@@ -4,7 +4,7 @@
    Nova's scene machinery and nothing else; "Your prompts" adds one you wrote
    or imported (a SillyTavern preset included). */
 
-import { activeModel } from "./api.js";
+import { activeModel, sourceOf } from "./api.js";
 import { readTavernPreset, stPresetOf } from "./tavern.js";
 import { DEFAULT_PRESET, DEFAULT_PRESET_ID } from "./defaultPreset.js";
 
@@ -22,8 +22,8 @@ export function activePreset(settings) {
 /* ---------- fine tuning ----------
 
    Per style, and off by default. Off, a style samples exactly as it always
-   has — its own temperature and cap, plus the light penalties and min_p that
-   streamChat adds. On, the values below replace all of that, and nothing
+   has — its own temperature and cap, plus the light sampler below
+   (lightSampler). On, the values below replace all of that, and nothing
    else is added behind them: what the panel shows is what is sent.
 
    That last part is the point. A preset from the community comes with its
@@ -166,23 +166,49 @@ export function normalizeAdvancedSamplers(src = {}) {
 }
 
 
-/* What a style sends with fine tuning off, written in fine-tuning terms, so
-   switching it on starts from where the style already was. An imported
-   prompt brings its whole sampler. */
-export function styleDefaults(preset) {
-  const base = {
+/* What a style that brings no sampler of its own is sent with, by where it
+   goes. The request (api.js samplerBody) and the panel (styleDefaults) both
+   read it here.
+
+   A local server gets DRY, the proper fix for roleplay repetition, and a
+   touch of repetition penalty. DRY looks for repeats over the whole prompt,
+   so it needs its breakers: without them a speaker's tag, a name before a
+   colon or an *action* counts as a phrase said too often.
+
+   OpenRouter gets the closest it has to that. Frequency grows with each reuse
+   of a token, which is what wears down a pet phrase; presence is a flat nudge
+   toward new words. Both kept low: past about 0.5 they start breaking names
+   and punctuation. Not for "No prompt", which shows the model untouched.
+
+   min_p drops any word less than 5% as likely as the top choice. That cuts
+   the incoherent tail, which is what makes a higher temperature safe, and
+   leaves the plausible alternatives, where variety comes from, alone. */
+export function lightSampler(src, bare) {
+  if (src === "local") {
+    const { dry_base, dry_allowed_length, dry_sequence_breakers } = DEFAULT_ADVANCED_SAMPLERS;
+    return { min_p: 0.05, repetition_penalty: 1.05, dry_multiplier: 0.8, dry_base, dry_allowed_length, dry_sequence_breakers };
+  }
+  if (src === "openrouter" && !bare) return { min_p: 0.05, frequency_penalty: 0.3, presence_penalty: 0.2 };
+  return {};
+}
+
+/* What a style sends to `src` with fine tuning off, written in fine-tuning
+   terms, so switching it on starts from where the style already was. An
+   imported prompt brings its whole sampler, the same one everywhere. */
+export function styleDefaults(preset, src) {
+  return {
     temperature: preset.temperature,
     top_p: 1,
     top_k: 0,
-    min_p: preset.bare ? 0 : 0.05,
-    frequency_penalty: preset.bare ? 0 : 0.3,
-    presence_penalty: preset.bare ? 0 : 0.2,
+    min_p: 0,
+    frequency_penalty: 0,
+    presence_penalty: 0,
     repetition_penalty: 1,
     max_tokens: preset.maxTokens,
     ...DEFAULT_ADVANCED_SAMPLERS,
+    ...lightSampler(preset.sampler ? "openrouter" : src, preset.bare),
+    ...preset.sampler,
   };
-  if (preset.sampler) return { ...base, ...preset.sampler };
-  return base;
 }
 
 /* Tuning is saved per model, and within a model per style:
@@ -207,10 +233,12 @@ export function withTuning(settings, presetId, tune) {
 
 /* Thinking on or off, remembered per model like the tuning above. A model
    never switched starts from the old app-wide switch. */
-export const thinkingOn = (settings) => !!(settings?.modelThinking?.[tuningKey(settings)] ?? settings?.thinking);
+/* false, true (the model's own amount) or "low" / "medium" / "high" (api.js thinkingControl) */
+export const thinkingValue = (settings) => settings?.modelThinking?.[tuningKey(settings)] ?? settings?.thinking ?? false;
+export const thinkingOn = (settings) => !!thinkingValue(settings);
 
-export const withThinking = (settings, on) =>
-  ({ ...settings, modelThinking: { ...(settings.modelThinking || {}), [tuningKey(settings)]: on } });
+export const withThinking = (settings, value) =>
+  ({ ...settings, modelThinking: { ...(settings.modelThinking || {}), [tuningKey(settings)]: value } });
 
 /* A style's saved tuning over its defaults, with anything unreadable or out
    of range put back in bounds. */
@@ -218,7 +246,7 @@ export function styleTuning(settings, preset) {
   const saved = savedTuning(settings, preset.id) || {};
   /* strict: OpenRouter only, route to providers that honour every value */
   const out = { on: !!saved.on, strict: !!saved.strict };
-  const def = styleDefaults(preset);
+  const def = styleDefaults(preset, sourceOf(settings));
   const cap = outputLimit(activeModel(settings));
   for (const f of [...STYLE_TUNING, ...ADVANCED_TUNING]) {
     const v = Number(saved[f.key]);
@@ -242,9 +270,8 @@ export function styleTuning(settings, preset) {
    the device with everything else and travel with a backup. */
 /* The built-in Default always comes from the app; a saved copy of it only carries which parts and scripts were switched off, by name, so a newer Default is never hidden behind an older copy */
 function withSwitches(base, mine) {
-  const off = (list, key) => new Set((list || []).filter((x) => x?.[key] === false || (key === "disabled" && x?.disabled)).map((x) => x.name));
   const parts = new Set((mine.st?.blocks || []).filter((b) => b.on === false).map((b) => b.name));
-  const scripts = Object.fromEntries(["regex", "display", "saved"].map((k) => [k, off(mine[k], "disabled")]));
+  const scripts = Object.fromEntries(["regex", "display", "saved"].map((k) => [k, new Set((mine[k] || []).filter((x) => x?.disabled).map((x) => x.name))]));
   return {
     ...base,
     ...(mine.name ? { name: mine.name } : {}),

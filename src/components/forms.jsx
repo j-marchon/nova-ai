@@ -13,6 +13,7 @@ import { readImage, snapshotFile, uid } from "../lib/util.js";
 import { completeText, hasKey } from "../lib/api.js";
 import { parsePlaySetup, playOf, playSetupRequest } from "../lib/play.js";
 import { showToast } from "../lib/toast.js";
+import { calculateCardTokens, formatTokens } from "../lib/tokens.js";
 
 import { DESCRIPTION, PERSONALITY, dialogueEntries, dialogueText, profileSections, profileText, strings } from "../lib/characterTemplate.js";
 import { EntryList, ProfileFields } from "./CharacterProfile.jsx";
@@ -39,7 +40,7 @@ export function GreetingsEditor({ value, onChange, single = "First message", plu
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-medium tracking-wide text-zinc-400 uppercase">
+        <span className="nv-label">
           {many ? `${plural} (${rows.length})` : single}
         </span>
       </div>
@@ -320,6 +321,9 @@ export function CharacterForm({ initial, settings, onSave, onSettings, onClose, 
             return () => { if (before) setF(before); };
           }}
         />
+
+        {/* the card's own text; its lorebook only goes in when its words come up, so it is not counted */}
+        <p className="text-[11px] text-zinc-500 px-1">Card size: ~{formatTokens(calculateCardTokens({ character: card() }))} tokens</p>
 
         <Group i={0} title="Identity">
           <AvatarPicker value={f.avatar} onChange={(v) => set("avatar", v)} action={
@@ -818,7 +822,7 @@ export function UniverseForm({ initial, existingCharacters, settings, onSave, on
         <div className="space-y-3">
           {(f.characters.length > 10 || f.locations.length > 10) && <p role="status" className="text-xs text-amber-300">Every character and place is sent with every reply, so replies use more tokens, get slower and cost more. Scope only scans the first part of a very large universe.</p>}
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium tracking-wide text-zinc-400 uppercase">
+            <span className="nv-label">
               Characters ({f.characters.length})
             </span>
             <div className="flex items-center gap-2">
@@ -861,7 +865,7 @@ export function UniverseForm({ initial, existingCharacters, settings, onSave, on
         <div className="space-y-3">
           {(f.characters.length > 10 || f.locations.length > 10) && <p role="status" className="text-xs text-amber-300">Every character and place is sent with every reply, so replies use more tokens, get slower and cost more. Scope only scans the first part of a very large universe.</p>}
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium tracking-wide text-zinc-400 uppercase">Places ({f.locations.length})</span>
+            <span className="nv-label">Places ({f.locations.length})</span>
             <Button size="sm" icon={Plus} onClick={() => set("locations", [...f.locations, { id: uid(), name: "", description: "" }])}>
               Add place
             </Button>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  activeSummary, afterDeleting, cleanNote, keepIfCovered, memoryCovered, memoryDue,
+  activeSummary, afterDeleting, cleanNote, keepIfCovered, memoryCovered, memoryDue, memoryStep, mergeMemory, newestMemory,
   sceneDue, sceneWindow, summaryRequest, transcript,
 } from "../src/lib/memory.js";
 import { historyCut } from "../src/lib/window.js";
@@ -47,6 +47,75 @@ describe("memory", () => {
     const req = summaryRequest({ previous: "", messages: h, userName: "Ana", charName: "Group" });
     expect(req.system).toMatch(/language the story itself is written in/);
     expect(transcript(h, { userName: "Ana", charName: "X" })).toBe("Ana: Olá\n\nMira: Oi");
+  });
+
+  const ask = (previous, extra = {}) => summaryRequest({ previous, messages: [msg("user", "Hi")], userName: "Ana", charName: "Mira", ...extra });
+
+  it("adds the new lines to the memory and leaves the rest word for word", () => {
+    const previous = "[BEGINNING= They met.]\n[RECENT=\n- Ana lost her ring.\n- Mira lied about it.]";
+    expect(ask("").system).toContain("[BEGINNING=");
+    expect(ask(previous).system).not.toContain("[BEGINNING=");
+    expect(ask(previous).user).toContain(`[Memory so far]\n[BEGINNING= They met.]\n- Ana lost her ring.\n- Mira lied about it.\n\n`);
+    /* cut off: the last bracket is missing; one line is there already */
+    expect(mergeMemory(previous, "[RECENT=\n- Mira lied about it.\n- Ana found the ring.")).toBe(previous.replace(/\]$/, "\n- Ana found the ring.]"));
+    /* out of format */
+    expect(mergeMemory(previous, "Ana left town.")).toBe(previous.replace(/\]$/, "\n- Ana left town.]"));
+    expect(mergeMemory("My own notes.", "[RECENT= x]")).toBe("[RECENT=\n- My own notes.\n- x]");
+    expect(mergeMemory("", "[BEGINNING= They met.]\n[RECENT=\n- Ana sat down.]")).toBe("[BEGINNING= They met.]\n[RECENT=\n- Ana sat down.]");
+  });
+
+  it("turns the state blocks of an older memory into lines, and keeps blocks the user added", () => {
+    const old = "[BEGINNING= They met.]\n[House rules= no magic]\n[RECENT=\n- Ana lost her ring.]\n[Mira=\n- Appearance: tall.\n- Demeanor: ashamed.]\n[IMPORTANT STRINGS= Ana owes Mira 20.]\n[WHO KNOWS WHAT= None.]\n[CURRENTLY: Monday | noon]";
+    expect(mergeMemory(old, "[RECENT=\n- New.]")).toBe("[BEGINNING= They met.]\n[House rules= no magic]\n[RECENT=\n- Mira: ashamed.\n- Ana owes Mira 20.\n- Ana lost her ring.\n- New.]");
+  });
+
+  const line = (dashes, i) => `${dashes} Event ${i}: ${"something happened to someone ".repeat(4)}`.trim();
+  const many = (k, dashes = "-", from = 0) => Array.from({ length: k }, (_, i) => line(dashes, i + from));
+  const memoryOf = (...all) => `[RECENT=\n${all.flat().join("\n")}]`;
+
+  it("shortens the oldest lines of a long memory, keeping the rest word for word", () => {
+    const events = many(20), previous = memoryOf(events);
+    const req = ask(previous);
+    expect(req.system).toMatch(/\[OLDER= .*in half as many words: 4 lines at most,/);
+    expect(req.user).toContain(`[Lines to shorten]\n${events.slice(0, 10).join("\n")}\n\n`);
+    expect(mergeMemory(previous, "[OLDER=\n- Something happened to someone at every event.]\n[RECENT=\n- New.]"))
+      .toBe(memoryOf("-- Something happened to someone at every event.", events.slice(10), "- New."));
+    /* a bigger window has room for all of it */
+    expect(ask(previous, { room: 3000 }).system).not.toContain("OLDER=");
+    /* an answer that copied the lines, or the whole memory, changes nothing, nor does one that skipped them */
+    const roomy = memoryOf(many(13));
+    expect(mergeMemory(roomy, `[OLDER=\n${many(13).join("\n")}]\n[RECENT=\n- New.]`)).toBe(memoryOf(many(13), "- New."));
+    expect(mergeMemory(roomy, "[RECENT=\n- New.]")).toBe(memoryOf(many(13), "- New."));
+    /* until the memory is a quarter over its room: then those lines go */
+    expect(mergeMemory(previous, "[RECENT=\n- New.]")).toBe(memoryOf(events.slice(10), "- New."));
+  });
+
+  it("keeps a line word for word when the shortened ones left it out", () => {
+    const secret = "- Tomas buried the silver compass under the chapel floor.";
+    const events = [secret, ...many(19)];
+    expect(mergeMemory(memoryOf(events), "[OLDER=\n- Something happened to someone at every event.]\n[RECENT=\n- New.]"))
+      .toBe(memoryOf("-- Something happened to someone at every event.", `-${secret}`, events.slice(10), "- New."));
+  });
+
+  it("does not shorten the same opening lines again and again", () => {
+    const once = many(4, "--"), never = many(14, "-", 4);
+    expect(mergeMemory(memoryOf(once, never), "[OLDER=\n- Something happened to someone at every event.]\n[RECENT=\n- New.]"))
+      .toBe(memoryOf(once, "-- Something happened to someone at every event.", never.slice(7), "- New."));
+  });
+
+  it("gives a short prompt the newest lines", () => {
+    const text = `[BEGINNING= They met.]\n${memoryOf(many(20))}`;
+    expect(newestMemory(text, 300)).toBe(many(2, "-", 18).join("\n"));
+    expect(newestMemory("They met.", 300)).toBe("They met.");
+  });
+
+  it("covers a long chat in parts that fit the window", () => {
+    const h = chatOf(40);
+    const first = memoryStep(h, 0, 30, 300);
+    expect(first).toBeGreaterThan(0);
+    expect(first).toBeLessThan(30);
+    expect(memoryStep(h, 0, 30, 1)).toBe(1);
+    expect(memoryStep(h, 0, 30, 1e6)).toBe(30);
   });
 
   it("cleans think blocks and headings from a note", () => {

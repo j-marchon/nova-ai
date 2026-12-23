@@ -40,6 +40,18 @@ function LiveRow(props) {
    thinking row, still. A preset's display scripts for SillyTavern
    placement 6 restyle it (html.js). Its own taps never reach the bubble.
    Faint by opacity, since a bubble's text takes the bubble's colour. */
+/* A voice's bubble reads its own lines as the lead's (storyVoice.js
+   tagVoices), so one person keeps one colour. Kept per rule list and name:
+   the bubble HTML is remembered by the rule list's identity. */
+const byVoice = new WeakMap();
+function displayFor(display, name) {
+  if (!name || !display?.ctx) return display;
+  let names = byVoice.get(display);
+  if (!names) byVoice.set(display, (names = new Map()));
+  if (!names.has(name)) names.set(name, Object.assign([...display], { ctx: { ...display.ctx, char: name } }));
+  return names.get(name);
+}
+
 function Thought({ m, display, depth }) {
   const [open, setOpen] = useState(false);
   const secs = m.reasoningMs ? Math.max(1, Math.round(m.reasoningMs / 1000)) : 0;
@@ -123,7 +135,9 @@ function RowBody({
     outlineOffset: speaking ? "3px" : undefined,
   };
   const dropShadow = look.hasBg ? { filter: "none" } : {};
-  const contained = !speaking && !highlight && !editing;
+  /* not the newest row: a finished reply replacing the stream must land at
+     its real height, or the 120px estimate clamps the scroll to its top */
+  const contained = !speaking && !highlight && !editing && !isLast;
   const preview = (url) => actions.preview(url);
   /* A scene (Nova Scope, a universe, or any reply with two named voices):
      every voice its own bubble under its own head, every game or phone
@@ -135,7 +149,7 @@ function RowBody({
   const outcome = !!m.outcome && !editing;
   const split = !editing && !!segs && (voiced ? segs.length > 1 || !!segs[0]?.name : manyVoices(m.content));
   const live = (playLive ?? isLast) && !busy;
-  const body = (content) => <StoryText m={content === m.content ? m : { ...m, content }} look={look} depth={depth} actions={actions} />;
+  const body = (content, who) => <StoryText m={content === m.content ? m : { ...m, content }} look={who ? { ...look, display: displayFor(look.display, who) } : look} depth={depth} actions={actions} />;
   const extras = (
     <>
       {m.images && m.images.length > 0 && <MessageImages images={m.images} onPreview={preview} />}
@@ -187,6 +201,7 @@ function RowBody({
       id={`msg-${m.id}`}
       data-msg-id={m.id}
       data-chat-message="1"
+      data-role={m.role}
       data-highlight={highlight ? "1" : undefined}
       className={`nv-bubble group flex flex-col ${m.role === "user" ? "items-end" : "items-start"} ${
         highlight ? "rounded-2xl" : ""
@@ -232,7 +247,7 @@ function RowBody({
                   </VoiceHead>}
                   <div {...bubbleProps} className={`${bubbleCls} max-w-full`} style={bubbleStyle}>
                     {i === firstVoice ? extras : null}
-                    {body(seg.text)}
+                    {body(seg.text, seg.name)}
                   </div>
                 </div>
               ))}

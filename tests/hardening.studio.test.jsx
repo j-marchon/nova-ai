@@ -383,6 +383,35 @@ describe("writing into the form", () => {
   });
 });
 
+describe("card checks", () => {
+  it("lists what to check on a card and puts the fixes in the brief", async () => {
+    vi.stubGlobal("fetch", route(() => ({ reply: sample.characters })));
+    const initial = { id: "c1", name: "Edda", description: "Edda keeps the lamp for {{user}}. She waits for {{user}} and hides it from {{user}}.", firstMessage: "*Fog.*" };
+    await mount(form("characters", { initial }));
+    expect(toggle().textContent).toContain("2 to check");
+    await click(toggle());
+    expect(panel().textContent).toContain("The profile mentions {{user}} 3 times");
+    expect(panel().textContent).toContain("Only one opening");
+    await type(briefBox(), "Make her older.");
+    await click(button("Ask for fixes"));
+    await click(button("Ask for fixes"));
+    expect(briefBox().value.split("\n")).toHaveLength(3);
+    expect(briefBox().value).toMatch(/^Make her older\.\nTake \{\{user\}\} out/);
+    expect(requests).toHaveLength(0);
+    await click(button("Rewrite"));
+    expect(JSON.stringify(requests[0].messages)).toContain("Make her older.");
+  });
+
+  it("stays out of personas, universes and new cards", async () => {
+    for (const kind of KINDS) {
+      await mount(form(kind, { key: kind }));
+      expect(toggle().textContent).toBe("Card studio");
+    }
+    await mount(form("personas", { key: "p", initial: { id: "p1", name: "Ana", description: "{{user}} {{user}} {{user}}" } }));
+    expect(toggle().textContent).toBe("Card studio");
+  });
+});
+
 describe("JSON repair and continue", () => {
   it("parses a reply with a thinking preamble and prose around a fence without any repair call", async () => {
     const reply = '<think>Plan: {name}</think>Here you go:\n```json\n{"name":"Edda","description":"Fine."}\n```\nHope it helps }';

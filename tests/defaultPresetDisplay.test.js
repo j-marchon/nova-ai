@@ -2,6 +2,7 @@
 import { expect, it } from "vitest";
 import { DEFAULT_PRESET as P } from "../src/lib/defaultPreset.js";
 import { displayHtml } from "../src/lib/html.js";
+import { applyPromptRegex } from "../src/lib/tavern.js";
 
 const html = (t) => displayHtml(t, P.display, "assistant", 0);
 const show = (t) => html(t).replace(/<style>.*?<\/style>/g, "");
@@ -43,4 +44,11 @@ it("colours a side character by name, the same name the same way, and the lead i
   /* Jule is the lead: plain quotes, the lead's colour */
   expect(h).toMatch(/<span class="pv-nv-say">"Mine\."<\/span>/);
   expect(h.match(/class="pv-nv-v /g)).toHaveLength(3);
+});
+
+it("an older drawn text reaches the model as its words, without the HTML", () => {
+  const prop = `*<tell note="slow">She types.</tell>*\n\n<!-- HTML_START --><style>.a{color:red}</style><div class="a"><b>Mara</b><br>At my place. Don't be late.</div><!-- HTML_END -->`;
+  const sent = applyPromptRegex(["assistant", "user", "assistant"].map((role) => ({ role, content: role === "user" ? "On it." : prop })), P.regex, { user: "Ana", char: "Mara" });
+  expect(sent[0].content).toBe(`*<tell note="slow">She types.</tell>*\n\n[prop: Mara  At my place. Don't be late.]`);
+  expect(sent[2].content).toBe(prop);
 });

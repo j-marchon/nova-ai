@@ -4,6 +4,7 @@ import { ArrowLeft, Check, ExternalLink, Link2, RefreshCw, Search, ShieldCheck, 
 import { AccBtn, Button, EmptyState, Modal, Skeleton } from "../components/ui.jsx";
 import { Media } from "../components/media.jsx";
 import { CHUB_PAGE, chubCreator, chubImport, chubNotes, chubPicture, chubSearch, isAdultHit, parseChubPath, parseChubQuery } from "../lib/chub.js";
+import { calculateCardTokens } from "../lib/tokens.js";
 
 /* ---------- create: build and manage everything ---------- */
 
@@ -340,7 +341,7 @@ export function ChubBrowser({ data, update, layout, controls, onStartChat }) {
                   d.chats != null && `${compact(d.chats)} chats`,
                   d.favorites != null && `${compact(d.favorites)} favourites`,
                   d.rating != null && `${d.rating.toFixed(1)}★${d.ratings ? ` (${compact(d.ratings)})` : ""}`,
-                  d.tokens != null && `${compact(d.tokens)} tokens`,
+                  d.tokens != null ? `${compact(d.tokens)} tokens` : dLocal && `~${compact(calculateCardTokens({ character: dLocal }))} tokens`,
                   d.createdAt && `made ${new Date(d.createdAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}`,
                 ].filter(Boolean).join(" · ")}
               </p>
@@ -431,11 +432,12 @@ const ChubTile = memo(function ChubTile({ h, mine, fav, big, showDesc, actions }
           <div className="nv-card-caption absolute inset-x-0 bottom-0 p-2">
             <p className={`${big ? "text-sm" : "text-xs"} font-medium text-white truncate`}>{h.name}</p>
             {big && showDesc && h.tagline && <p className="text-[11px] text-zinc-300/90 leading-snug line-clamp-2 mt-0.5">{h.tagline}</p>}
-            {big && (h.stars != null || h.chats != null) && (
+            {big && (h.stars != null || h.chats != null || h.tokens != null) && (
               <p className="text-[10px] text-zinc-400 mt-1">
-                {[h.stars != null && `${compact(h.stars)} downloads`, h.chats != null && `${compact(h.chats)} chats`].filter(Boolean).join(" · ")}
+                {[h.stars != null && `${compact(h.stars)} downloads`, h.chats != null && `${compact(h.chats)} chats`, h.tokens != null && `${compact(h.tokens)} tokens`].filter(Boolean).join(" · ")}
               </p>
             )}
+            {!big && h.tokens != null && <p className="text-[10px] text-zinc-400">{compact(h.tokens)} tokens</p>}
           </div>
         </div>
         {!big && showDesc && h.tagline && (

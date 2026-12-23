@@ -2,15 +2,16 @@ import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useSta
 import { ArrowDownUp, Ban, Check, ChevronRight, CircleAlert, CircleCheck, RefreshCw, Search, Star, X } from "lucide-react";
 import { AccBtn, Button, Modal, Segmented, Skeleton, TextInput, ToggleRow, selStyle } from "./ui.jsx";
 import { activeModel, fetchOpenAIModels, fetchProviderModels, priceLabel, providerOf, savedProviderModels, sourceOf } from "../lib/api.js";
-import { activeProvider, patchProvider } from "../lib/providers.js";
+import { activeProvider, isLocalProvider, patchProvider } from "../lib/providers.js";
 import { forgetHealth, healthRev, loadHealth, peekHealth, retirement, subscribeHealth } from "../lib/modelHealth.js";
 
 import { modelLabel } from "../lib/models.js";
 import { SERVICES, serviceOf } from "./serviceMarks.jsx";
+import { LocalServerCard } from "./LocalServer.jsx";
 export { modelLabel };
 
-/* What is actually answering right now. A local server with no model picked
-   runs whatever it has loaded, so it is asked. */
+/* What is actually answering right now. A local server runs whatever it has
+   loaded, whatever was picked, so it is asked. */
 export function useEndpointLabel(settings) {
   const [loaded, setLoaded] = useState(null);
   /* "loading" | "ok" | "fail" — only meaningful for a local server */
@@ -19,7 +20,7 @@ export function useEndpointLabel(settings) {
   const src = sourceOf(settings);
   const id = activeModel(settings);
   /* only a local server with nothing picked is asked what it has loaded */
-  const ask = src === "local" && (!id || id === "local") ? p.base : "";
+  const ask = src === "local" ? p.base : "";
 
   useEffect(() => {
     if (!ask) { setLoaded(null); setStatus("loading"); return; }
@@ -170,7 +171,19 @@ export function ModelPicker({ settings, onChange, onClose, onProviders, current,
    provider row is a dropdown that switches the active provider in place;
    it is left out when picking for something other than the chat, because
    that pick must not move the chat's own provider. */
-export function ModelList({ settings, onChange, onDone, onProviders, current, onPick, kind = "text", providerId }) {
+/* A server on your own machine has one model, the one it loaded: it gets
+   its server card in place of a list to pick from. */
+export function ModelList(props) {
+  const { settings, onChange, kind = "text", providerId } = props;
+  const providers = settings.providers || [];
+  const provider = (providerId && providers.find((p) => p.id === providerId)) || activeProvider(settings);
+  if (isLocalProvider(provider) && kind === "text" && !props.onPick) {
+    return <LocalServerCard provider={provider} bridgeLan={settings.bridgeLan} onChange={(patch) => onChange(patchProvider(settings, provider.id, patch))} />;
+  }
+  return <ProviderModelList {...props} />;
+}
+
+function ProviderModelList({ settings, onChange, onDone, onProviders, current, onPick, kind = "text", providerId }) {
   const providers = settings.providers || [];
   const provider = (providerId && providers.find((p) => p.id === providerId)) || activeProvider(settings);
   const isOR = provider?.preset === "openrouter";

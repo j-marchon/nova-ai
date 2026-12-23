@@ -1,16 +1,17 @@
 import { activeModel, endpointFor, prefillMode } from "./api.js";
+import { localServerOf } from "./localServer.js";
 import { buildStMessages } from "./stPrompt.js";
-import { DEFAULT_HISTORY_TOKENS } from "./data.js";
+import { DEFAULT_HISTORY_TOKENS, MAX_HISTORY_TOKENS } from "./data.js";
 import { genParams, thinkingOn } from "./styles.js";
-import { thinkDirective } from "./thinking.js";
-import { trimHistory } from "./window.js";
-import { activeSummary, memoryCovered } from "./memory.js";
+import { LOCAL_THINKING_ROOM, thinkDirective } from "./thinking.js";
+import { estTokens, msgTokens, trimHistory } from "./window.js";
+import { MEMORY_MIN, activeSummary, memoryCovered } from "./memory.js";
 import { DEFAULT_LORE_BUDGET, DEFAULT_SCAN_DEPTH, lorePlace, selectLore } from "./lore.js";
 import { runMacros } from "./macros.js";
 import { PLAY_RULES, compactGames, playOf } from "./play.js";
 import { SCENE_VOICE } from "./storyVoice.js";
 import { applyPromptRegex, chatRegex, depthPromptOf } from "./tavern.js";
-import { searchRelevantContext } from "./rag.js";
+import { recallPassages } from "./rag.js";
 
 /* ---------- prompt assembly ---------- */
 
@@ -38,6 +39,88 @@ import { searchRelevantContext } from "./rag.js";
    repetition and asks for something new, which gives a small model nothing
    to copy. */
 export const REPEAT_WINDOW = 6;
+
+/* over the memory (memory.js): a list that is only ever added to */
+const STORY_SO_FAR = "[Story so far]\nWhat happened earlier in this story, before the conversation below, oldest first. Where two lines disagree, the later one is true.";
+
+/* What stands in a prompt beside the chat, held back from a local server's
+   context along with the reply: this much where no chat was measured
+   (withPromptRoom), about Nova's own preset with a short card. */
+export const LOCAL_PROMPT_ROOM = 1900;
+/* and the notes that come and go: the scene, the world log */
+const NOTES_ROOM = 400;
+const RECALL_ROOM = 350;
+
+/* The settings with this chat's own preset, cards, lore and memory measured, so
+   the window takes what they leave: a flat guess wasted context on a short card
+   and ran past it with a long one. Everyone who asks about one chat's window
+   has to pass these, or the memory and the prompt disagree on where it starts. */
+export function withPromptRoom(settings, { memory, ...parts }) {
+  if (endpointFor(settings).src !== "local" || !(parts.character || parts.universe)) return settings;
+  const fixed = buildApiMessages({ ...parts, settings, history: [], vars: { ...parts.vars } }).reduce((n, m) => n + msgTokens(m), 0);
+  /* keyword lore is seldom all there at once: half, and the reply's room covers a busy turn */
+  const keyed = settings.loreOn === false ? 0 : (parts.lorebooks || []).flatMap((b) => b?.entries || []).reduce((n, e) => n + (!e || e.constant || e.enabled === false ? 0 : estTokens(e.content)), 0);
+  return { ...settings, memoryTokens: estTokens(memory?.summary), promptRoom: fixed + Math.floor(Math.min(settings.loreBudget || DEFAULT_LORE_BUDGET, keyed) / 2) };
+}
+
+/* The history window for a reply: the Context window setting, held under
+   what a local server was started with (its context less the reply and the
+   rest of the prompt), so it never cuts the card off the front. Left on
+   automatic (0), a local server's window is most of that (the rest is for
+   messages still waiting for their summary, historyCeiling), and any other
+   service, which charges for it, gets the default. */
+export function historyBudget(settings) {
+  const cap = localHistoryCap(settings);
+  const want = settings?.historyTokens || (cap ? Math.min(Math.floor(cap * 0.9), MAX_HISTORY_TOKENS) : DEFAULT_HISTORY_TOKENS);
+  return cap ? Math.min(want, cap) : want;
+}
+
+/* How far messages still waiting for their summary may grow the window
+   (window.js trimHistory). On a local server they may borrow half the
+   reply's room and no more: past its context it drops the card. */
+export function historyCeiling(settings) {
+  const cap = localHistoryCap(settings);
+  const twice = historyBudget(settings) * 2;
+  return cap ? Math.min(twice, cap + Math.floor(localRoom(settings).reply / 2)) : twice;
+}
+
+/* What a local server's context leaves for the chat and its memory; null when
+   the server is not local or has not said its context */
+function localLeft(settings) {
+  const room = localRoom(settings);
+  return room && room.ctx - room.reply - (thinkingOn(settings) ? LOCAL_THINKING_ROOM : 0) - (settings.promptRoom ?? LOCAL_PROMPT_ROOM) - NOTES_ROOM - (settings.ragOn ? RECALL_ROOM : 0);
+}
+
+/* How long the memory may grow before older lines are shortened: a quarter of
+   the window that was set, or on a local server's automatic one two fifths of
+   what is left. At a smaller fixed size a long story pushed everything but its
+   last part out of the memory. */
+export function memoryRoom(settings) {
+  const left = localLeft(settings);
+  const quarter = Math.floor((settings?.historyTokens || DEFAULT_HISTORY_TOKENS) / 4);
+  return Math.max(MEMORY_MIN, left == null ? quarter : Math.min(Math.floor(left * 0.4), settings.historyTokens ? quarter : Infinity));
+}
+
+/* The most the window may take there. The memory takes its room from it only
+   as it fills, a quarter at a time: a window that shrank with every note would
+   start somewhere else each time, and the cache would be lost. */
+export function localHistoryCap(settings) {
+  const left = localLeft(settings);
+  if (left == null) return null;
+  if (settings.memoryOn === false) return Math.max(1000, left);
+  const room = memoryRoom(settings);
+  const quarters = Math.min(4, Math.max(1, Math.ceil((4 * (settings.memoryTokens || 0)) / room)));
+  return Math.max(1000, Math.floor(left - (room * quarters) / 4));
+}
+
+/* A preset made for large models can ask for 8,000 tokens of reply, more
+   than some local contexts hold: at most an eighth is kept free for it. A
+   reply may still run longer, into whatever the prompt left (api.js). */
+function localRoom(settings) {
+  const ep = endpointFor(settings);
+  const ctx = ep.src === "local" ? localServerOf(ep.base)?.ctx : null;
+  return ctx ? { ctx, reply: Math.min(genParams(settings).max_tokens || 1000, Math.floor(ctx / 8)) } : null;
+}
 
 /* The ban list, one phrase per line in Settings. Matched case-insensitively
    anywhere in the reply. It is never put in the prompt up front — naming a
@@ -299,14 +382,14 @@ export function buildApiMessages({
   const summary = memoryOn ? activeSummary(history, memory) : "";
   /* {{summary}}, as SillyTavern's Summarize fills it */
   fields.summary = summary;
-  if (summary) sys += `\n\n[Story so far]\nWhat happened earlier in this story, before the conversation below:\n${summary}`;
+  if (summary) sys += `\n\n${STORY_SO_FAR}\n${summary}`;
 
   /* An imported SillyTavern preset kept whole is built its own way
      (stPrompt.js), with nothing of Nova's wording around it. */
   if (style.st) {
     const covered = memoryOn ? memoryCovered(history, memory) : Infinity;
     /* a game's code is read back only for the newest game (play.js compactGames) */
-    const inWindow = trimHistory(compactGames(history), settings.historyTokens || DEFAULT_HISTORY_TOKENS, covered);
+    const inWindow = trimHistory(compactGames(history), historyBudget(settings), covered, historyCeiling(settings));
     const kept = applyPromptRegex(inWindow.filter((m) => !m.hidden), chatRegex(style, universe ? null : character, "prompt"), { user: userName, char: charName });
     const cast = universe ? [] : [character, ...linked];
     const fmt = (f, value, c) => (f && value ? fill(f.replace(/\{\{(scenario|personality)\}\}|\{0\}/gi, () => value), c?.name) : value);
@@ -354,7 +437,7 @@ export function buildApiMessages({
     let recalled = recalledContext;
     if (!recalled && settings?.ragOn && cut > 0) {
       const query = history.findLast((m) => !m.hidden)?.content || "";
-      const hits = query.trim() ? searchRelevantContext(query, history.slice(0, cut).filter((m) => !m.hidden), { topK: 3, threshold: 0.25 }) : [];
+      const hits = query.trim() ? recallPassages(query, history.slice(0, cut).filter((m) => !m.hidden)) : [];
       if (hits.length) recalled = hits;
     }
     if (recalled) {
@@ -385,7 +468,7 @@ export function buildApiMessages({
         ...(m.images?.length ? { images: m.images } : {}),
       })),
       inject,
-      summary: summary ? `[Story so far]\nWhat happened earlier in this story, before the conversation below:\n${summary}` : "",
+      summary: summary ? `${STORY_SO_FAR}\n${summary}` : "",
       card: useCard && cast.length === 1 ? { system: cardText(character?.systemPrompt), post: cardText(character?.postHistoryInstructions) } : {},
       mode,
       swipe,
@@ -445,7 +528,7 @@ export function buildApiMessages({
       parts.push(text);
     }
     sys = parts.join("\n\n");
-    if (summary) sys += `\n\n[Story so far]\nWhat happened earlier in this story, before the conversation below:\n${summary}`;
+    if (summary) sys += `\n\n${STORY_SO_FAR}\n${summary}`;
   } else if (style.prompt) sys += `\n\n[Style]\n${fill(style.prompt)}`;
 
   /* One closing line. Skipped for Bare along with [Style]: it is a style
@@ -473,7 +556,7 @@ export function buildApiMessages({
      prefix and reprocessed the whole prompt on the busiest turns. */
   const covered = memoryOn ? memoryCovered(history, memory) : Infinity;
   /* a message hidden from the AI stays in the chat and is never sent */
-  const inWindow = trimHistory(compactGames(history), settings.historyTokens || DEFAULT_HISTORY_TOKENS, covered);
+  const inWindow = trimHistory(compactGames(history), historyBudget(settings), covered, historyCeiling(settings));
   const kept = inWindow.filter((m) => !m.hidden);
   /* In a multi-character chat the model has to know who said what, and an
      assistant turn carries no name of its own, so one spoken by anyone but
@@ -556,8 +639,8 @@ export function buildApiMessages({
     ? `[World info, relevant right now:\n${lore.triggered.map((e) => fill(e.content.trim())).join("\n\n")}]`
     : "";
 
-  /* Recall (rag.js): older messages that share the most words with the
-     newest one, from those no longer resent, so nothing is sent twice. */
+  /* Recall (rag.js): passages of older messages that share the most words with
+     the newest one, from those no longer resent, so nothing is sent twice. */
   let recalledNote = "";
   let recalled = recalledContext;
   const cut = history.length - inWindow.length;
@@ -565,7 +648,7 @@ export function buildApiMessages({
     const query = history.findLast((m) => !m.hidden)?.content || "";
     const gone = history.slice(0, cut).filter((m) => !m.hidden);
     if (query.trim()) {
-      const hits = searchRelevantContext(query, gone, { topK: 3, threshold: 0.25 });
+      const hits = recallPassages(query, gone);
       if (hits.length > 0) recalled = hits;
     }
   }

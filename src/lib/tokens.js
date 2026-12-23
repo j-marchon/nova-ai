@@ -1,8 +1,7 @@
-import { DEFAULT_HISTORY_TOKENS } from "./data.js";
 import { MSG_OVERHEAD, trimHistory } from "./window.js";
 import { activeSummary, memoryCovered } from "./memory.js";
 import { DEFAULT_LORE_BUDGET, DEFAULT_SCAN_DEPTH, selectLore, withLoreMemo } from "./lore.js";
-import { buildApiMessages, repetitionNotes } from "./prompt.js";
+import { buildApiMessages, historyBudget, historyCeiling, repetitionNotes } from "./prompt.js";
 import { genParams } from "./styles.js";
 import { runMacros } from "./macros.js";
 
@@ -250,8 +249,9 @@ function historyTokens(history, settings, maxTokens, coveredOf) {
   if (!Array.isArray(history) || history.length === 0) return 0;
   const memoryOn = settings?.memoryOn !== false;
   const covered = memoryOn ? coveredOf() : Infinity;
-  const budget = settings?.historyTokens || maxTokens || DEFAULT_HISTORY_TOKENS;
-  const kept = trimHistory(history, budget, covered);
+  const real = historyBudget(settings);
+  const budget = settings?.historyTokens ? real : maxTokens || real;
+  const kept = trimHistory(history, budget, covered, budget === real ? historyCeiling(settings) : budget * 2);
   return kept.reduce((sum, m) => (m.hidden ? sum : sum + estimateTokens(m.content || "") + (MSG_OVERHEAD || 4)), 0);
 }
 
@@ -286,7 +286,7 @@ export function breakdownTokens({
   phone,
   loreTimed,
 } = {}) {
-  const max = Number(maxTokens) || settings?.historyTokens || DEFAULT_HISTORY_TOKENS;
+  const max = Number(maxTokens) || historyBudget(settings);
   /* how far the summary reaches, worked out once for the two sections that
      need it: the same answer activeSummary and memoryCovered would give */
   let covered;

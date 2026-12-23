@@ -73,6 +73,8 @@ export const Composer = memo(forwardRef(function Composer({
 
   /* something to send: text, a picture, or both */
   const hasDraft = !!draft.trim() || draftImages.length > 0 || !!pick;
+  /* only Scope can step in on a reply being written; anything else sent now would be dropped */
+  const locked = busy && (impersonating || !scopeActive);
 
   /* ---------- Slash Commands Autocomplete ---------- */
   const slashSuggestions = useMemo(() => {
@@ -95,6 +97,7 @@ export const Composer = memo(forwardRef(function Composer({
   };
 
   const send = () => {
+    if (locked) return;
     const text = draft.trim();
     if (!text && !pick && (!draftImages || !draftImages.length)) return;
     const imagesToSend = draftImages && draftImages.length ? [...draftImages] : undefined;
@@ -119,15 +122,8 @@ export const Composer = memo(forwardRef(function Composer({
         <div
           role="listbox"
           aria-label="Slash command suggestions"
-          className="nv-popup absolute left-0 right-0 bottom-full mb-2 nv-glass rounded-2xl p-1.5  border border-[var(--nv-line)] max-h-56 overflow-y-auto nv-no-scrollbar z-30"
-          style={{
-            background: "var(--nv-control)",
-          }}
+          className="nv-popup absolute left-0 right-0 bottom-full mb-2 rounded-2xl p-1.5 border border-[var(--nv-line)] max-h-56 overflow-y-auto nv-no-scrollbar z-30"
         >
-          <div className="text-[10px] font-medium text-zinc-400 px-2.5 py-1 uppercase tracking-wider flex items-center justify-between border-b border-[var(--nv-edge-ink)] mb-1">
-            <span>Commands</span>
-            <span className="font-normal text-[10px] text-zinc-500">Tab / Enter to select</span>
-          </div>
           {slashSuggestions.map((cmd, idx) => {
             const isSelected = idx === slashIndex;
             return (
@@ -165,7 +161,7 @@ export const Composer = memo(forwardRef(function Composer({
               <button
                 type="button"
                 onClick={() => removeDraftImage(i)}
-                className="absolute top-1 right-1 p-1 rounded-full bg-[var(--nv-control)] hover:bg-black text-[var(--nv-ink)] hover:text-white "
+                className="bg-[var(--nv-pane-base)] text-[var(--nv-ink)] absolute top-1 right-1 w-6 h-6 !min-w-0 !min-h-0 flex items-center justify-center rounded-full after:absolute after:-inset-2.5 after:content-['']"
                 aria-label="Remove image"
                 title="Remove image"
               >
@@ -216,6 +212,8 @@ export const Composer = memo(forwardRef(function Composer({
           setSlashIndex(0);
         }}
         onKeyDown={(e) => {
+          /* Enter that picks a word in a Japanese, Chinese or Korean keyboard is not a send */
+          if (e.nativeEvent.isComposing) return;
           if (showSlashSuggestions && slashSuggestions.length > 0) {
             if (e.key === "ArrowDown") {
               e.preventDefault();
@@ -324,7 +322,7 @@ export const Composer = memo(forwardRef(function Composer({
           onChange={handleImageSelect}
         />
 
-        {busy && !(scopeActive && hasDraft) ? (
+        {locked || (busy && !hasDraft) ? (
           <button
             onClick={() => actions.stop()}
             className="p-2.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300  shrink-0"

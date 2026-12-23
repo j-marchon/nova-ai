@@ -236,7 +236,7 @@ export function hopliteSetup({ onStatus } = {}) {
       const said = String(out).split(/\r?\n/).filter((l) => l.startsWith("NOVA: ")).map((l) => l.slice(6));
       const last = said.at(-1) || "";
       if (last === "ready") return resolve();
-      if (/^needs root:/.test(last)) return reject(new Error(`Hoplite needs${last.slice(11)} in WSL. Run in PowerShell: wsl -u root -e apt-get install -y${last.slice(11)} — then select Sign in again.`));
+      if (/^needs root:/.test(last)) return reject(new Error(`Hoplite needs${last.slice(11)} in WSL. Run this in PowerShell, then select Sign in again: wsl -u root -e apt-get install -y${last.slice(11)}`));
       if (/not Debian/.test(last)) return reject(new Error("Hoplite's setup needs a Debian or Ubuntu WSL. Install one with wsl --install, then select Sign in again."));
       if (e?.code === 5 || /installing Hoplite/.test(last)) return reject(new Error("Hoplite's installer did not finish (is the internet reachable from WSL?). Select Sign in to try again."));
       reject(wslFailure(out, err));
@@ -445,7 +445,7 @@ export function hopliteFailure(result, err = "") {
    on. Resolves { threadId, answer }. */
 export async function hopliteChat({ prompt, model, resume, signal, emit, open, status }) {
   if (!MODEL_OK.test(model)) throw Object.assign(new Error(`Unknown Hoplite model: ${model}`), { status: 400 });
-  if (running >= MAX_AT_ONCE) throw Object.assign(new Error("Hoplite is already writing two replies. Try again in a moment."), { status: 429 });
+  if (running >= MAX_AT_ONCE) throw Object.assign(new Error("Hoplite is already writing two replies. Try again in a moment."), { status: 503 }); // busy, not used up: a 429 switches accounts
   running++;
   try {
     /* a thread's usage counts are its running totals: the first one is what came before */

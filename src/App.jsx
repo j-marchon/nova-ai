@@ -19,7 +19,7 @@ import { requestActivityOpen } from "./lib/activity.js";
 import { showToast } from "./lib/toast.js";
 import { bootUpdateCheck, installUpdate, shortVersion } from "./lib/updates.js";
 import { edgeBack, isIOS } from "./lib/platform.js";
-import { ChatSkeleton, NovaMark, useNeedsSetup, PageSkeleton, ScreenSkeleton, topModal } from "./components/ui.jsx";
+import { Button, ChatSkeleton, NovaMark, useNeedsSetup, PageSkeleton, ScreenSkeleton, topModal } from "./components/ui.jsx";
 import { findBridgeOnce, pageHost } from "./lib/bridgeFind.js";
 import { activeProvider, bridgeTrusted, learnBridge, patchProvider } from "./lib/providers.js";
 import { forgetBridgeChats } from "./lib/api.js";
@@ -793,11 +793,11 @@ function Nova({ data, setData }) {
           install={(onProgress) => installUpdate(updateNotice, onProgress)}
         />
       )}
-      {saveError && <div role="alert" className="fixed top-0 inset-x-0 z-[9999] p-4 bg-zinc-900 text-white">
-        Changes not saved. Keep this tab open until you retry or export a backup.
-        <button className="px-3 underline" onClick={() => save(unsaved.current || data).catch(() => {})}>Retry</button>
-        <button className="px-3 underline" onClick={() => saveFile(backupName(), backupParts(data, version), "application/json").catch(() => showToast("Backup download failed", { tone: "warn" }))}>Export backup</button>
-        {restoreRecovery.current && <button className="px-3 underline" onClick={() => saveFile(backupName(), backupParts(restoreRecovery.current, version), "application/json").catch(() => showToast("Backup download failed", { tone: "warn" }))}>Export data from before restore</button>}
+      {saveError && <div role="alert" className="bg-[var(--nv-pane-base)] text-[var(--nv-ink)] fixed top-0 inset-x-0 z-[9999] flex flex-wrap items-center justify-center gap-2 px-4 pb-3 text-sm border-b border-[var(--nv-line)]" style={{ paddingTop: "calc(var(--sa-t) + .75rem)" }}>
+        <span className="mr-2">Changes not saved. Keep this tab open until you retry or export a backup.</span>
+        <Button size="sm" selected onClick={() => save(unsaved.current || data).catch(() => {})}>Retry</Button>
+        <Button size="sm" onClick={() => saveFile(backupName(), backupParts(data, version), "application/json").catch(() => showToast("Backup download failed", { tone: "warn" }))}>Export backup</Button>
+        {restoreRecovery.current && <Button size="sm" onClick={() => saveFile(backupName(), backupParts(restoreRecovery.current, version), "application/json").catch(() => showToast("Backup download failed", { tone: "warn" }))}>Export data from before restore</Button>}
       </div>}
       {/* textured backdrop everywhere but the chat, which has its own */}
       {(page !== "chat" || peek) && !sceneSet && <PageBackdrop appearance={ap} light={light} />}

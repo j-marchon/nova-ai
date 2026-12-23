@@ -2,7 +2,8 @@ import { useState } from "react";
 import { ImageIcon, MessageSquare, PenLine, Volume2 } from "lucide-react";
 import { ModelPicker } from "./models.jsx";
 import { Button, Modal, PickRow } from "./ui.jsx";
-import { activeModel, writerModelOf, writerModelPatch } from "../lib/api.js";
+import { useLocalServers } from "./LocalServer.jsx";
+import { activeModel, shownModel, writerModelOf, writerModelPatch } from "../lib/api.js";
 import { activeProvider } from "../lib/providers.js";
 import { imageChoices } from "../lib/imageGen.js";
 import { speechChoices } from "../lib/tts.js";
@@ -41,10 +42,13 @@ function SourcePicker({ title, choices, value, onPick, onClose }) {
 }
 
 export function ModelRoles({ settings, onChange }) {
+  "use no memo"; // reads the local server cache while drawing (useLocalServers)
   const [open, setOpen] = useState(null);
+  /* a local server's model name arrives after the first draw */
+  useLocalServers();
   const providers = settings.providers || [];
   const chatProvider = activeProvider(settings);
-  const chat = activeModel(settings);
+  const chat = shownModel(settings);
 
   /* the saved provider a picture or voice source points at, if any */
   const image = { ...DEFAULT_IMAGE_GEN, ...(settings.imageGen || {}) };
@@ -56,7 +60,7 @@ export function ModelRoles({ settings, onChange }) {
   const voiceSaved = voiceSource.startsWith("saved:") ? providers.find((p) => p.id === voiceSource.slice(6)) : null;
 
   const writer = writerModelOf(settings);
-  const writerOwn = writer && writer !== chat;
+  const writerOwn = writer && writer !== activeModel(settings);
   const close = () => setOpen(null);
 
   return (

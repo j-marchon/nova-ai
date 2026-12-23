@@ -21,9 +21,11 @@ import { FallbackCard } from "../components/FallbackEditor.jsx";
 import { NovaBridgeCard, ProvidersPanel } from "../components/ProvidersPanel.jsx";
 import { VoiceSection } from "../components/VoiceSection.jsx";
 import { Button, Field, ScrollTabs, Segmented, Slider, TextArea, ToggleRow, TopBar, inputCls, selStyle, useNeedsSetup } from "../components/ui.jsx";
-import { hasKey } from "../lib/api.js";
-import { DEFAULT_HISTORY_TOKENS, MAX_HISTORY_TOKENS } from "../lib/data.js";
-import { bannedList } from "../lib/prompt.js";
+import { endpointFor, hasKey } from "../lib/api.js";
+import { activeProvider, isLocalProvider } from "../lib/providers.js";
+import { useLocalServer } from "../components/LocalServer.jsx";
+import { MAX_HISTORY_TOKENS } from "../lib/data.js";
+import { bannedList, historyBudget, localHistoryCap } from "../lib/prompt.js";
 import { SUPPORTED_LANGUAGES } from "../lib/translate.js";
 import { STANDARD, SUPPORT_URL, canWear, isBuiltInSkin, isBundledSkin, loadSkin, sceneSetOf, skinList, skinOf, skinScheme, skinTileArt } from "../skins/skins.js";
 import { MAX_ZIP_BYTES, SkinError } from "../skins/pack.js";
@@ -33,6 +35,28 @@ import { iconChoices, iconFor, iconPick, iconSrc } from "../skins/icons.js";
 import { useInstalledSkins, useLoadedSkins } from "../components/useSkin.js";
 
 /* A solid section with a concise label. */
+/* The history window. On a local server it stops where the server's own
+   context does, less the reply and the rest of the prompt, so the card is
+   never cut off the front. Automatic (0) is most of that on a local server
+   and a modest default elsewhere, where every token is paid for. Shown for a
+   short card: each chat measures its own (prompt.js withPromptRoom). */
+function HistorySlider({ settings, setS }) {
+  "use no memo"; // reads the local server cache while drawing (historyBudget)
+  const ep = endpointFor(settings);
+  const { info } = useLocalServer(ep.src === "local" ? ep.base : "", ep.key);
+  const cap = info?.ctx ? localHistoryCap(settings) : null;
+  const max = Math.min(cap || MAX_HISTORY_TOKENS, MAX_HISTORY_TOKENS);
+  return (
+    <div>
+      <Slider label="Context window" value={historyBudget(settings)} min={1000} max={max} step={500} onChange={(v) => setS({ historyTokens: v })} fmt={(v) => `${(v / 1000).toFixed(1)}k tokens`} />
+      <div className="flex items-center justify-between gap-3 mt-1.5">
+        <p className="text-[11px] text-zinc-500">{cap && `Up to ${(max / 1000).toFixed(1)}k · ${info.server} runs ${(info.ctx / 1024).toFixed(0)}k context`}</p>
+        <Button size="sm" className="shrink-0" selected={!settings.historyTokens} onClick={() => setS({ historyTokens: 0 })}>Automatic</Button>
+      </div>
+    </div>
+  );
+}
+
 function Block({ label, aside, children, i = 0 }) {
   return (
     <div className="nv-rise nv-block p-4 sm:p-5 space-y-4" style={{ "--i": i }}>
@@ -299,6 +323,11 @@ export function AppearancePanel({ ap, onChange, settings, onSettings }) {
             { id: "aligned", label: "Aligned", icon: MessagesSquare },
           ]}
         />
+        {onSettings && (
+          <div className="mt-3">
+            <ToggleRow title="One colour per character" sub="Instead of the colours the model writes" on={!!settings?.voiceColours} onClick={() => onSettings({ voiceColours: !settings?.voiceColours })} />
+          </div>
+        )}
       </Block>
 
       <Block label="Motion" i={2}>
@@ -350,6 +379,7 @@ export function SettingsPage({ data, update, goPage }) {
   const [tab, setTab] = useState(() => (needsSetup ? "model" : "about"));
   const setS = (patch) => update(d => ({ ...d, settings: { ...d.settings, ...patch } }));
   const endpoint = useEndpointLabel(s);
+  const local = isLocalProvider(activeProvider(s));
   const bans = bannedList(s.bannedPhrases).length;
 
   const tabs = (
@@ -392,17 +422,18 @@ export function SettingsPage({ data, update, goPage }) {
              them, the list spanning both rows on the right. On a phone they
              stack, models used last. */
           <div className="nv-settings-stage space-y-3 xl:space-y-0 xl:grid-rows-[auto_1fr]">
-            <div className="space-y-3 min-w-0 xl:col-start-1 xl:row-start-1">
+            {/* a local server's card is short: it and the models used share the right column instead */}
+            <div className={`space-y-3 min-w-0 xl:col-start-1 xl:row-start-1 ${local ? "xl:row-span-2" : ""}`}>
               <ProvidersPanel settings={s} onChange={setS} bridgeCard={false} />
               {(s.providers || []).length > 0 && <FallbackCard settings={s} setS={setS} />}
             </div>
             {(s.providers || []).length > 0 && (
               <>
-                <div className="space-y-3 p-4 sm:p-5 nv-block min-w-0 xl:col-start-2 xl:row-start-1 xl:row-span-2">
+                <div className={`space-y-3 p-4 sm:p-5 nv-block min-w-0 xl:col-start-2 xl:row-start-1 ${local ? "" : "xl:row-span-2"}`}>
                   {!hasKey(s) && <p className="text-sm text-zinc-100">Add your {endpoint.provider} key first.</p>}
                   <ModelList settings={s} onChange={setS} />
                 </div>
-                <div className="min-w-0 xl:col-start-1 xl:row-start-2"><ModelRoles settings={s} onChange={setS} /></div>
+                <div className={`min-w-0 xl:row-start-2 ${local ? "xl:col-start-2" : "xl:col-start-1"}`}><ModelRoles settings={s} onChange={setS} /></div>
               </>
             )}
           </div>
@@ -451,13 +482,7 @@ export function SettingsPage({ data, update, goPage }) {
 
         {tab === "memory" && (
           <div className="space-y-3 p-4 sm:p-5 nv-block">
-            <Slider
-              label="Context window"
-              value={s.historyTokens ?? DEFAULT_HISTORY_TOKENS}
-              min={1000} max={MAX_HISTORY_TOKENS} step={500}
-              onChange={(v) => setS({ historyTokens: v })}
-              fmt={(v) => `${(v / 1000).toFixed(1)}k tokens`}
-            />
+            <HistorySlider settings={s} setS={setS} />
             <p className="nv-label pt-1">Memory</p>
             <ToggleRow on={s.memoryOn !== false} onClick={() => setS({ memoryOn: s.memoryOn === false })} title="Story summary" sub="Old messages become a short note" />
             <div className="nv-hair px-3.5 py-3 rounded-xl">

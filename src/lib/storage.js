@@ -214,19 +214,38 @@ export function upgradeDb(db) {
 }
 
 let dbPromise = null;
+/* opened at least once: localStorage is not a fallback from then on (see saveData) */
+let hadDb = false;
 export function openDb() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
     if (!globalThis.indexedDB) return reject(new Error("no indexedDB"));
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => upgradeDb(req.result);
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      hadDb = true;
+      /* the browser may close the connection by itself (a phone waking up, low disk): the next use opens a new one */
+      db.onclose = () => { dbPromise = null; };
+      db.onversionchange = () => { db.close(); dbPromise = null; };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
     /* Another tab holding an old version open would leave this hanging
        forever; failing fast drops us to the localStorage path instead. */
     req.onblocked = () => reject(new Error("blocked"));
   }).catch((e) => { dbPromise = null; throw e; });
   return dbPromise;
+}
+
+/* A transaction over every store. A connection closed without telling throws here: opened again, once. */
+async function begin(mode) {
+  const start = async () => (await openDb()).transaction([STATE, CHATS, IMAGES], mode);
+  try { return await start(); } catch (e) {
+    if (e?.name !== "InvalidStateError") throw e;
+    dbPromise = null;
+    return start();
+  }
 }
 
 const done = (tx) =>
@@ -261,7 +280,6 @@ let saved = emptySaved();
 let queue = Promise.resolve();
 
 async function writeIdb(state, replace = false) {
-  const db = await openDb();
   if (replace) saved = emptySaved();
   const found = new Map();
   const coreIds = new Set();
@@ -285,7 +303,7 @@ async function writeIdb(state, replace = false) {
   const referenced = new Set(coreIds);
   for (const ids of chatImages.values()) for (const id of ids) referenced.add(id);
 
-  const tx = db.transaction([STATE, CHATS, IMAGES], "readwrite");
+  const tx = await begin("readwrite");
   const finished = done(tx);
   /* A replacement over data that could not be read: what is on disk is
      unknown, so it is cleared in the same transaction rather than diffed. */
@@ -323,10 +341,8 @@ export const storageReadFailed = () => readFailed;
 export function saveData(d, { replace = false } = {}) {
   const run = queue.then(async () => {
     if (readFailed && !replace) throw new Error("Nova could not read its saved data, so nothing is saved until it can.");
-    let opened = false;
     try {
       await openDb();
-      opened = true;
       await writeIdb(d, replace);
       if (replace) readFailed = false;
       /* Once a copy is safely in IndexedDB the old localStorage record is
@@ -341,7 +357,7 @@ export function saveData(d, { replace = false } = {}) {
       /* the database is there and the write failed: stay unsaved, and let
          the caller try again, rather than leave a copy that the next start
          would skip in favour of the older one in IndexedDB */
-      if (opened) throw e;
+      if (hadDb) throw e;
     }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(d));
@@ -355,8 +371,7 @@ export function saveData(d, { replace = false } = {}) {
 }
 
 async function readIdb() {
-  const db = await openDb();
-  const tx = db.transaction([STATE, CHATS, IMAGES], "readonly");
+  const tx = await begin("readonly");
   /* All asked for at once: a transaction is only guaranteed to stay
      open while requests are pending, not across an await between them. */
   const [core, chatRecords, imgKeys, imgVals] = await Promise.all([
@@ -462,6 +477,7 @@ export async function loadData() {
 /* For tests: forget the open database and what was saved. */
 export function resetStorageForTests() {
   dbPromise = null;
+  hadDb = false;
   saved = emptySaved();
   queue = Promise.resolve();
   readFailed = false;

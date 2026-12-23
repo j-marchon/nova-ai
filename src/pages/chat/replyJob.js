@@ -1,21 +1,22 @@
-import { activeModel, completeText, hasKey, servedElsewhere, sourceOf, streamChat } from "../../lib/api.js";
-import { DEFAULT_HISTORY_TOKENS, userNameOf } from "../../lib/data.js";
-import { addHappening, cleanNote, transcript, withChatMemory, memoryCovered, memoryDue, parseWorldNote, sceneDue, sceneRequest, sceneWindow, summaryRequest, visibleLog, worldSceneRequest } from "../../lib/memory.js";
+import { activeModel, canReadAhead, completeText, hasKey, readAhead, readLocalServer, servedElsewhere, sourceOf, streamChat } from "../../lib/api.js";
+import { userNameOf } from "../../lib/data.js";
+import { addHappening, cleanNote, transcript, withChatMemory, memoryCovered, memoryDue, memoryStep, mergeMemory, parseWorldNote, repliesSince, sceneDue, sceneRequest, sceneWindow, summaryRequest, visibleLog, worldSceneRequest } from "../../lib/memory.js";
 import { anchorOf } from "../../lib/anchor.js";
 import { phoneAccounts, phoneNote } from "../../lib/phone.js";
 import { messageStamp } from "../../lib/phoneClock.js";
 import { canCustom, designRequest, fallbackSpec, hasStoryTags, parsePlaySetup, playNote, playOf, playSetupRequest, readSpec, repairSpecRequest, storyParts } from "../../lib/play.js";
 import { showToast } from "../../lib/toast.js";
 import { phoneAfterReply, phoneInlineReply, phoneReplyStarting, requestPhone } from "./phoneJob.js";
-import { bannedHits, bannedList, buildApiMessages } from "../../lib/prompt.js";
+import { bannedHits, bannedList, buildApiMessages, historyBudget, historyCeiling, memoryRoom, withPromptRoom } from "../../lib/prompt.js";
 import { chatBooks } from "../../lib/lore.js";
 import { NOT_A_PERSON, cardCastText, cardScanRequest, castMember, describeRequest, ensembleOf, ensembleTitle, newFromCard, parseCardCast, scopeCandidates, scopeNote, scopeOf } from "../../lib/scope.js";
 import { addSwipe, editMessage } from "../../lib/swipes.js";
-import { hideNotes, joinContinuation, stripTracker, trimToSentence } from "../../lib/text.js";
+import { dropHalfTag, hideNotes, joinContinuation, stripTracker, trimToSentence } from "../../lib/text.js";
 import { uid } from "../../lib/util.js";
 import { genParams } from "../../lib/styles.js";
 import { applyRegex, chatRegex } from "../../lib/tavern.js";
-import { activity, activityModelLabel, dismissActivity, runActivity, startActivity } from "../../lib/activity.js";
+import { msgTokens } from "../../lib/window.js";
+import { activity, activityModelLabel, cancelWhere, dismissActivity, runActivity, startActivity } from "../../lib/activity.js";
 import { createStreamStore } from "./streamStore.js";
 
 const replies = new Map();
@@ -24,10 +25,50 @@ export const waitForReply = chatId => replies.get(chatId) || Promise.resolve();
 const running = (key) => activity.get().find(j => j.status === "running" && j.dedupeKey === key);
 /* the in-chat phone, unless switched off for every chat in Settings */
 const phoneAllowed = (data) => data?.settings?.phoneOn !== false;
-const sideLabels = { memory: "Memory Summary", scene: "Scene Notes", describe: "Scope · Describe", scan: "Scope · Card Scan", play: "Play · Read the Card", game: "Play · Game Designer", phone: "Phone" };
+const sideLabels = { memory: "Memory Summary", scene: "Scene Notes", describe: "Scope · Describe", scan: "Scope · Card Scan", play: "Play · Read the Card", game: "Play · Game Designer", phone: "Phone", warm: "Reading Ahead" };
+
+/* A local server does one request at a time, so a reply never queues behind
+   the notes written after the last one: they stop, and are due again after
+   it. Only notes on hold (asked for with "Update now", or the ones without
+   which this reply would lose part of the story) are waited for. */
+const YIELDS = ["memory", "scene", "warm"];
+const notesRuns = new Map();   /* chat id -> its notes, until they are done */
+const waiting = new Set();     /* chats with a reply waiting for its notes */
+/* the app's data with every update so far in it; getData can be a paint behind */
+const newest = update => new Promise(resolve => update(d => { resolve(d); return d; }));
+async function makeRoom({ getData, update, chatId, stream, signal }) {
+  cancelWhere(j => YIELDS.includes(j.kind) && !j.owner.hold);
+  if (!activity.get().some(j => j.status === "running" && j.owner.hold && j.owner.chatId === chatId)) return;
+  waiting.add(chatId);
+  stream.set({ status: "Updating memory" });
+  try {
+    await Promise.race([notesRuns.get(chatId), new Promise(stop => signal.addEventListener("abort", stop, { once: true }))]);
+    const memoryIn = d => d.chats.find(c => c.id === chatId)?.memory;
+    const memory = memoryIn(await newest(update));
+    for (let i = 0; i < 20 && memoryIn(getData()) !== memory; i++) await new Promise(r => setTimeout(r, 16));
+  } finally {
+    waiting.delete(chatId);
+  }
+}
 
 /* the island's words for the chat's pre-flight error codes */
 const FAIL_TEXT = { "no-key": "Add a provider key in Settings", "no-model": "Choose a model in Settings" };
+
+/* A failed request in the user's words: every browser names a dropped
+   connection its own way. `kept`: part of the reply had arrived and was saved. */
+const DROPPED = /failed to fetch|network ?error|load failed|network request failed|error in input stream/i;
+const failure = (e, kept) => {
+  const said = DROPPED.test(e.message || "") ? "The connection dropped. Check it and try again." : e.message || "The reply failed.";
+  return kept ? `${said.replace(/[^.!?…]$/, "$&.")} The part that had arrived was kept.` : said;
+};
+/* stopped by the token cap; providers spell this finish reason at least three ways */
+const hitCap = (res) => /length|max_?tokens/i.test(res?.finishReason || "");
+const emptyReply = (res) =>
+  /content_filter|safety/i.test(res?.finishReason || "")
+    ? "The provider's safety filter blocked this reply. Try again, or steer the scene another way."
+    : res?.sawThinking
+    ? "The model spent its whole reply on thinking and wrote nothing. Turn Model thinking off in Reply style, or pick another model."
+    : "The model returned an empty reply. Try again, or pick another model.";
 
 /* What "Try again" keeps on the chat: the history as an anchor (the id of
    its last message and its length) and messages in opts by id, never a copy
@@ -49,6 +90,8 @@ export function retryRun(record, messages = []) {
   }
   const opts = { ...(record.opts || {}) };
   for (const k of MESSAGE_OPTS) if (opts[k]?.id) opts[k] = messages.find(m => m.id === opts[k].id) || opts[k];
+  /* the reply it was a version of is gone: a reply of its own instead */
+  if (opts.swipeOf && !messages.some(m => m.id === opts.swipeOf.id)) delete opts.swipeOf;
   if (typeof record.length !== "number") return { kind: record.kind, opts, history: undefined, fresh: true };
   const history = messages.slice(0, record.length);
   const fresh = history.length === record.length && (history.at(-1)?.id ?? null) === (record.anchorId ?? null);
@@ -69,6 +112,8 @@ export function startReply({ getData, update, chatId, kind = "generate", history
   stream.set({ kind, opts, history });
   const label = kind === "continue" ? "Continue" : kind === "impersonate" ? "Impersonate" : chat.kind === "universe" ? "Universe Reply" : "Character Reply";
   const promise = runActivity({ kind: "reply", label, owner: { chatId }, dedupeKey: `reply:${chatId}`, stream, model: activityModelLabel(getData().settings) }, async handle => {
+    if (sourceOf(getData().settings) === "local") await makeRoom({ getData, update, chatId, stream, signal: handle.signal });
+    if (handle.signal.aborted) return;
     const job = chatWork({ getData, update, chatId, stream, handle });
     if (kind === "continue") await job.continueMessage(opts.message);
     else if (kind === "impersonate") {
@@ -83,7 +128,8 @@ export function startReply({ getData, update, chatId, kind = "generate", history
     replies.delete(chatId);
     /* a new story reply moves the phone on by itself (a swipe does not) */
     const after = getData().chats.find(c => c.id === chatId)?.messages.at(-1);
-    if (kind === "generate" && !opts.swipeOf && after?.role === "assistant" && after.id !== lastBefore && phoneAllowed(getData())) phoneAfterReply(chatId, { getData, update });
+    const failed = activity.get().some(j => j.stream === stream && j.status === "error");
+    if (!failed && kind === "generate" && !opts.swipeOf && after?.role === "assistant" && after.id !== lastBefore && phoneAllowed(getData())) phoneAfterReply(chatId, { getData, update });
   });
   replies.set(chatId, promise);
   return promise;
@@ -117,14 +163,17 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
   const ensemble = ensembleOf(chat, data.characters);
   const persona = data.personas.find(p => p.id === chat.personaId);
   const userName = userNameOf(data, chat, persona);
+  const local = sourceOf(data.settings) === "local";
   const charLabel = isUni ? universe?.name : ensemble.length ? ensembleTitle([character, ...ensemble]) : character?.name;
   const books = chatBooks({ chat, character, ensemble, universe, lorebooks: data.lorebooks });
   const leads = isUni ? universe?.characters || [] : character ? [character] : [];
   const notCast = isUni ? [...leads, universe?.name, ...(universe?.locations || []).map(l => l.name)] : leads;
   const scopeActive = scopeOf(chat).mode !== "off";
-  /* this chat's own memory switches over the app's (memory.js) */
-  const mine = withChatMemory(data.settings, chat);
-  const scopeSettings = scopeActive && !(mine.sceneEvery > 0) && !chat.memoryOff?.scene ? { ...mine, sceneEvery: 2 } : mine;
+  /* this chat's own memory switches over the app's (memory.js), and the room its prompt leaves */
+  const settingsOf = c => withPromptRoom(withChatMemory(data.settings, c), { character, universe, ensemble, persona, username: userName, lorebooks: books, authorsNote: c.authorsNote, vars: c.vars, seed: chatId, memory: c.memory });
+  const mine = settingsOf(chat);
+  const withScope = s => scopeActive && !(s.sceneEvery > 0) && !chat.memoryOff?.scene ? { ...s, sceneEvery: 2 } : s;
+  const scopeSettings = withScope(mine);
   /* who leads the next reply, picked from the cast strip for one reply:
      { name, characterId? } or { narrator: true } */
   const pickedLead = stream.get().opts?.lead || null;
@@ -133,7 +182,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
   const loreRef = { current: null };
   const notesRef = { current: false }, scopeBusy = { current: false };
   const patchChatWith = fn => update(d => ({ ...d, chats: d.chats.map(c => c.id === chatId ? fn(c) : c) }));
-  const saveReply = async (fn, signal) => {
+  const saveReply = async (fn, { notes = true } = {}) => {
     const saved = await new Promise(resolve => update(d => {
       const current = d.chats.find(c => c.id === chatId);
       const next = current && fn(current);
@@ -142,8 +191,17 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
     }));
     if (!saved) return;
     /* the phone does not move on by itself: Sync to chat brings it up */
-    if (!signal.aborted) void runNotes(saved);
+    if (notes && !handle.signal.aborted) void runNotes(saved);
   };
+  /* A model that echoed the scene tracker has it cut back out. Only when
+     one was sent: a prompt's own header line in the same [a | b | c]
+     shape (SillyTavern presets have one) is not an echo. */
+  const trackerCut = (scoping) => {
+    const sent = ((scoping ? scopeSettings : mine).sceneEvery > 0 || isUni) && chat.scene?.text?.trim();
+    return (s) => (sent ? stripTracker(s, chat.scene.text) : s);
+  };
+  /* a preset's scripts that rewrite a reply as it is saved */
+  const savedRules = (scoping) => chatRegex(genParams(scoping ? scopeSettings : mine), character, "saved");
   const setError = lastError => {
     patchChatWith(c => ({ ...c, lastError, lastErrorRetry: lastError ? retryRecord(stream.get()) : null }));
     if (lastError) handle?.fail(new Error(FAIL_TEXT[lastError] || lastError));
@@ -158,16 +216,16 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
     universe?.characters?.find(c => c.name === name) ||
     { name, avatar: scopeOf(chat).cast.find(c => c.name === name)?.avatar || null };
   let sideCanceled = false;
-  const sideCall = (kind, fn, describing) => {
-    if (sideCanceled || handle?.signal.aborted) return Promise.resolve();
+  const sideCall = (kind, fn, { describing, hold = false } = {}) => {
+    if (sideCanceled || handle?.signal.aborted || (!hold && waiting.has(chatId))) return Promise.resolve();
     const key = `${kind}:${chatId}`;
     if (running(key)) return Promise.resolve();
     const sideStream = createStreamStore();
     if (describing) sideStream.set({ describing });
-    return runActivity({ kind, stream: sideStream, label: sideLabels[kind], owner: { chatId }, dedupeKey: key, model: activityModelLabel(data.settings), quiet: true }, async handle => {
+    return runActivity({ kind, stream: sideStream, label: sideLabels[kind], owner: { chatId, hold }, dedupeKey: key, model: activityModelLabel(data.settings), quiet: true }, async handle => {
       const canceled = () => { sideCanceled = true; };
       handle.signal.addEventListener("abort", canceled, { once: true });
-      try { await fn(handle); }
+      try { return await fn(handle); }
       finally { handle.signal.removeEventListener("abort", canceled); }
     });
   };
@@ -218,7 +276,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
     const leadName = lead?.name && lead.name !== character?.name ? lead.name : null;
 
     setError(null);
-    stream.set({ text: "", think: "", status: "", swipingId: null, continuingId: null });
+    stream.set({ text: "", think: "", status: "", stats: null, swipingId: null, continuingId: null });
     setIsThinking(false);
     thinkAcc.current = "";
     setStreamSpeaker(leadName ? leadCard(leadName, lead.characterId) : null);
@@ -239,15 +297,11 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
        is most likely to forget it. */
     const extra = bits.length ? `(${bits.join(". ")}. Never speak or act for ${userName}.)` : null;
 
-    /* Painting on every token meant a React render per token â€” up to a hundred
+    /* Painting on every token meant a React render per token, up to a hundred
        a second, each one re-rendering the whole conversation. Coalescing onto
        one animation frame keeps the text arriving smoothly and leaves the main
        thread free, which is very noticeable on a phone. */
-    /* A model that echoed the scene tracker has it cut back out. Only when
-       one was sent: a prompt's own header line in the same [a | b | c]
-       shape (SillyTavern presets have one) is not an echo. */
-    const trackerSent = ((scoping ? scopeSettings : mine).sceneEvery > 0 || isUni) && chat.scene?.text?.trim();
-    const scrub = (s) => (trackerSent ? stripTracker(s, chat.scene.text) : s);
+    const scrub = trackerCut(scoping);
 
     /* A reply that lands in one burst (the Gemini app sends its whole reply at
        the end) is typed out over about a second instead of appearing at once;
@@ -301,10 +355,9 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
     /* `via` is the model that actually wrote the reply, kept only when it is
        not the one selected, so a substitute is never mistaken for the style
        being ignored. */
-    const save = async (text, via, kept = {}) => {
-      /* a preset's scripts that rewrite the reply as it is saved, and its
-         thinking (SillyTavern placement 6) */
-      const rewrite = chatRegex(genParams(scoping ? scopeSettings : mine), character, "saved");
+    const save = async (text, via, kept = {}, opts) => {
+      /* the scripts rewrite its thinking too (SillyTavern placement 6) */
+      const rewrite = savedRules(scoping);
       const names = { user: userName, char: leadName || character?.name || universe?.name };
       if (rewrite?.length) text = applyRegex(text, rewrite, "assistant", 0, names);
       if (rewrite?.length && kept.reasoning) kept = { ...kept, reasoning: applyRegex(kept.reasoning, rewrite, "reasoning", 0, names).trim() };
@@ -323,7 +376,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
         const wt = messageStamp(c, "assistant");
         const saved = wt === null ? reply : { ...reply, wt };
         return { ...c, updatedAt: Date.now(), messages: [...c.messages.slice(0, at + 1), saved, ...c.messages.slice(at + 1)] };
-      }, controller.signal);
+      }, opts);
       /* its <phone> tags go on the phone (a swipe replaces the old one's) */
       if ((/<phone\b/i.test(text) || swipeOf) && phoneAllowed(getData())) phoneInlineReply(chatId, swipeOf ? swipeOf.id : reply.id, { getData, update });
       /* a played universe: what the reply gave, took or marked, as a notice */
@@ -333,6 +386,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
         if (moved.length) showToast(moved.join(" · "));
         for (const p of parts) if (p.type === "popup") showToast(p.title ? `${p.title}: ${p.text}` : p.text);
       }
+      return reply.id;
     };
 
     /* The ban list. A reply that uses a banned phrase is rewritten once,
@@ -351,16 +405,20 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
     const timedBase = loreRef.current?.id === chatId ? loreRef.current.timed : chat.loreTimed;
     let timedNext = timedBase;
     let best = null;
+    /* a local server bans the phrases while it writes (banned_strings), as
+       SillyTavern has it, so there is no rewrite pass; its context size is
+       read first, for the history window */
+    if (local) await readLocalServer(data.settings);
 
     try {
-      for (let attempt = 0; attempt < (banned.length ? 2 : 1); attempt++) {
+      for (let attempt = 0; attempt < (banned.length && !local ? 2 : 1); attempt++) {
         let turnExtra = extra;
         if (attempt) {
           acc = "";
           shown = 0;
           thinkAcc.current = "";
           thinkFrom = thinkTo = 0;
-          stream.set({ text: "", think: "", status: "" });
+          stream.set({ text: "", think: "", status: "", stats: null });
           const note = `Do not use these phrases: ${best.hits.map((h) => `"${h}"`).join(", ")}`;
           turnExtra = extra ? extra.replace(/\)$/, ` ${note}.)`) : `(${note}.)`;
         }
@@ -400,6 +458,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
           onToken: (t) => { if (thinkFrom && !thinkTo) thinkTo = Date.now(); acc += t; paint(); },
           onReasoning: announceThinking,
           onStatus: (status) => stream.set({ status }),
+          onStats: (stats) => stream.set({ stats }),
         });
         await typedOut();
         /* Log what that reply actually cost and how long it took to start.
@@ -411,24 +470,17 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
         /* a model that echoed the scene tracker has it cut back out */
         const text = scrub(acc);
         /* a reply that is nothing but hidden notes shows as an empty bubble */
-        if (!hideNotes(text)) {
+        if (!hideNotes(text).trim()) {
           /* a failed retry still leaves the first version to keep */
           if (best) break;
-          /* An empty reply used to be saved as a "â€¦" bubble, which looked like
+          /* An empty reply used to be saved as a "…" bubble, which looked like
              the character had answered with nothing. It is a failure, so say
              so and leave the Try again button in place. */
-          setError(
-            /content_filter|safety/i.test(res?.finishReason || "")
-              ? "The provider's safety filter blocked this reply. Try again, or steer the scene another way."
-              : res?.sawThinking
-              ? "The model spent its whole reply on thinking and wrote nothing. Turn Model thinking off in Reply style, or pick another model."
-              : "The model returned an empty reply. Try again, or pick another model."
-          );
+          setError(emptyReply(res));
           return;
         }
-        /* stopped by the token cap, so it ends mid-word. Providers spell this
-           finish reason at least three ways. */
-        const capped = /length|max_?tokens/i.test(res?.finishReason || "");
+        /* stopped by the token cap, so it ends mid-word */
+        const capped = hitCap(res);
         const final = capped ? trimToSentence(text) : text;
         const asked = activeModel(data.settings);
         const via = sourceOf(data.settings) === "openrouter" && servedElsewhere(asked, res?.servedBy) ? res.servedBy : null;
@@ -438,20 +490,19 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
       }
       if (best) await save(best.text, best.via, best.thought);
     } catch (e) {
-      if (e.name === "AbortError") {
-        /* stopped during a rewrite: the finished first version beats half of
-           the second */
-        if (best) await save(best.text, best.via, best.thought);
-        else {
-          const t = scrub(acc);
-          if (t) await save(t, undefined, thought());
+      const stopped = e.name === "AbortError";
+      const t = dropHalfTag(scrub(acc));
+      /* stopped or failed during a rewrite: the finished first version beats
+         half of the second */
+      if (best) await save(best.text, best.via, best.thought);
+      else if (!hideNotes(t).trim()) { if (!stopped) setError(failure(e)); }
+      else {
+        const id = await save(t, undefined, thought(), { notes: stopped });
+        if (!stopped) {
+          /* Try again writes a new version of the half that was kept, not a second reply under it */
+          if (!swipeOf) stream.set({ history, opts: { ...stream.get().opts, swipeOf: { id } } });
+          setError(failure(e, true));
         }
-      } else if (best) {
-        await save(best.text, best.via, best.thought);
-      } else if (e.message === "Failed to fetch") {
-        setError("Could not reach OpenRouter. Check your connection.");
-      } else {
-        setError(e.message || "The API call failed.");
       }
     } finally {
       stopPainting();
@@ -460,31 +511,33 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
   };
   const noteNames = { userName, charName: charLabel || "the character" };
 
-  const writeMemory = (messages, from, to, previous) => sideCall("memory", async activity => {
+  const writeMemory = (messages, from, to, previous, hold) => sideCall("memory", async activity => {
     try {
-      const req = summaryRequest({ previous, messages: messages.slice(from, to), ...noteNames });
+      const room = memoryRoom(mine);
+      const req = summaryRequest({ previous, messages: messages.slice(from, to), ...noteNames, room });
       const res = await completeText({ settings: data.settings, stream: true, activity, signal: activity.signal, ...req, maxTokens: 1200 });
       if (activity.signal.aborted) return;
       if (res.cost != null || res.tokensIn != null) recordSpend(res, { side: true });
-      const summary = cleanNote(res.text);
-      if (!summary) throw new Error("The model returned an empty summary.");
+      const answer = cleanNote(res.text);
+      if (!answer) throw new Error("The model returned an empty summary.");
+      const summary = mergeMemory(previous, answer, room);
       const lastId = messages[to - 1].id;
       patchChatWith((c) =>
         c.messages.some((m) => m.id === lastId) ? { ...c, memory: { summary, lastId, at: Date.now() } } : c
       );
-      return true;
+      return summary;
     } catch (e) {
       activity.fail(e);
       if (activity.signal.aborted) return;
       patchChatWith((c) => ({ ...c, memory: { ...(c.memory || {}), error: e.message || "The summary failed." } }));
       return false;
     }
- });
+ }, { hold });
 
   /* A universe's tracker is the world tracker (memory.js): the scene plus
      where everyone else is and one thing going on off-screen, which joins
      the world log in the same update. */
-  const writeScene = (messages) => sideCall("scene", async activity => {
+  const writeScene = (messages, hold) => sideCall("scene", async activity => {
     try {
       const prev = chatRef.current?.scene;
       const base = { previous: prev?.text?.trim() || "", messages: sceneWindow(messages, prev), ...noteNames };
@@ -514,13 +567,20 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
       patchChatWith((c) => ({ ...c, scene: { ...(c.scene || {}), error: e.message || "The scene update failed." } }));
       return false;
     }
- });
+ }, { hold });
 
-  const runNotes = async (messages, { forceMemory = false, forceScene = false } = {}) => {
+  const runNotes = (messages, opts) => {
+    const run = Promise.allSettled([notesRuns.get(chatId), updateNotes(messages, opts).then(readNext)])
+      .finally(() => { if (notesRuns.get(chatId) === run) notesRuns.delete(chatId); });
+    notesRuns.set(chatId, run);
+    return run;
+  };
+
+  const updateNotes = async (messages, { forceMemory = false, forceScene = false } = {}) => {
     if (notesRef.current || !messages.length) return;
-    const s = withChatMemory(data.settings, chatRef.current);
+    const s = settingsOf(chatRef.current);
     const current = chatRef.current;
-    let mem = s.memoryOn !== false ? memoryDue(messages, s.historyTokens || DEFAULT_HISTORY_TOKENS, current?.memory) : null;
+    let mem = s.memoryOn !== false ? memoryDue(messages, historyBudget(s), current?.memory) : null;
     if (forceMemory) {
       /* "Update now": everything but the last few exchanges, which are still
          in the window word for word anyway */
@@ -532,15 +592,45 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
        even where scene tracking is switched off */
     const every = isUni ? 2 : scopeActive && !(s.sceneEvery > 0) ? 2 : s.sceneEvery;
     const scene = forceScene || sceneDue(messages, current?.scene, every);
-    if (!mem && !scene) { runScope(messages); return; }
+    if (!mem && !scene) return runScope(messages);
+    /* what the summary does not cover yet, with one more exchange, is more
+       than the window may hold */
+    const full = mem && [...messages.slice(mem.from), ...messages.slice(-2)].reduce((n, m) => n + msgTokens(m), 0) > historyCeiling(s);
     notesRef.current = true;
     try {
-      if (mem) await writeMemory(messages, mem.from, mem.to, mem.previous);
-      if (scene) await writeScene(messages);
+      /* one part a reply catches up with a long chat; "Update now" goes to the end */
+      while (mem && mem.from < mem.to) {
+        const to = memoryStep(messages, mem.from, mem.to, historyBudget(s));
+        const summary = await writeMemory(messages, mem.from, to, mem.previous, forceMemory || full);
+        mem = summary && forceMemory && !waiting.has(chatId) ? { ...mem, from: to, previous: summary } : null;
+      }
+      if (scene) await writeScene(messages, forceScene || repliesSince(messages, current?.scene) > every * 2);
     } finally {
       notesRef.current = false;
     }
-    runScope(messages);
+    return runScope(messages);
+  };
+
+  /* While you read the reply, a local server reads what the next turn will
+     send, all but the message you have yet to write (api.js readAhead). */
+  const NEXT = "nova-next-message";
+  const readNext = async () => {
+    if (!canReadAhead(data.settings)) return;
+    const now = (await newest(update)).chats.find(c => c.id === chatId);
+    if (now?.messages.at(-1)?.role !== "assistant" || activity.get().some(j => j.kind === "reply" && j.status === "running" && j.id !== handle?.id)) return;
+    const history = [...now.messages, { id: NEXT, role: "user", content: NEXT }];
+    const live = scopeOf(now), scoping = live.mode !== "off";
+    const s = settingsOf(now); /* the note just written may have moved the window */
+    await sideCall("warm", activity => readAhead({
+      settings: data.settings, until: NEXT, signal: activity.signal,
+      names: { user: userName, char: character?.name || universe?.name || "" },
+      messages: buildApiMessages({
+        character, universe, ensemble, persona, memory: now.memory, scene: now.scene, lorebooks: books,
+        authorsNote: now.authorsNote, username: userName, history, settings: scoping ? withScope(s) : s,
+        scope: scoping ? scopeNote({ scope: live, character, universe, ensemble, userName, lead: null }) : null,
+        vars: { ...(now.vars || {}) }, seed: chatId, loreTimed: now.loreTimed, ...ambientOf(history),
+      }),
+    }).catch(() => {}));
   };
 
   /* ---------- Scope: the cast keeping itself up to date ----------
@@ -567,7 +657,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
       activity.fail(e);
       /* left without a description; it is tried again after the next reply */
     }
-  }, member.name);
+  }, { describing: member.name });
 
   const runScope = async (messages) => {
     if (sideCanceled || handle?.signal.aborted) return;
@@ -632,6 +722,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
 
     const controller = { signal: handle.signal };
 
+    if (local) await readLocalServer(data.settings);
     const history = chatRef.current.messages;
     const persona = data.personas.find((p) => p.id === chat.personaId) || null;
 
@@ -701,7 +792,18 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
 
     const controller = { signal: handle.signal };
     const original = msg.content;
-    const saveMore = more => saveReply(c => c.messages.some(m => m.id === msg.id) ? { ...c, updatedAt: Date.now(), messages: c.messages.map(m => m.id === msg.id ? editMessage(m, joinContinuation(original, more)) : m) } : c, controller.signal);
+    const scoping = scopeOf(chatRef.current).mode !== "off";
+    /* the space it starts with says whether it opens a new paragraph */
+    const scrub = trackerCut(scoping);
+    const clean = more => more.match(/^\s*/)[0] + scrub(more).trimStart();
+    const names = { user: userName, char: msg.speaker || character?.name || universe?.name };
+    const saveMore = (more, opts) => {
+      /* the scripts see the whole reply, as SillyTavern runs them on a continue */
+      const rewrite = savedRules(scoping);
+      const whole = joinContinuation(original, clean(more));
+      const text = rewrite?.length ? applyRegex(whole, rewrite, "assistant", 0, names) : whole;
+      return saveReply(c => c.messages.some(m => m.id === msg.id) ? { ...c, updatedAt: Date.now(), messages: c.messages.map(m => m.id === msg.id ? editMessage(m, text) : m) } : c, opts);
+    };
 
     setContinuingId(msg.id);
     stream.set({ text: "", think: "" });
@@ -716,21 +818,21 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
         raf = 0;
         /* the row shows the stream itself (chat/MessageRow.jsx); the chat is
            written once, when the continuation ends */
-        stream.set({ text: acc });
+        stream.set({ text: clean(acc) });
       });
     };
     const stopPainting = () => { if (raf) { cancelAnimationFrame(raf); raf = 0; } };
 
     try {
+      if (local) await readLocalServer(data.settings);
       const vars = { ...(varsRef.current?.id === chatId ? varsRef.current.vars : chat.vars || {}) };
-      const scoping = scopeOf(chatRef.current).mode !== "off";
       const messages = buildApiMessages({
         character, universe, ensemble, persona,
         memory: chatRef.current?.memory ?? chat.memory, scene: chatRef.current?.scene ?? chat.scene, lorebooks: books,
         authorsNote: chat.authorsNote,
         username: userName,
         history: chatRef.current.messages.slice(0, i + 1),
-        settings: scoping ? scopeSettings : data.settings,
+        settings: scoping ? scopeSettings : mine,
         mode: "continue",
         extra: "[Continue your last message from exactly where it stopped. Do not repeat anything already written; write only the new text.]",
         /* the cast and the voice rules hold while continuing too */
@@ -752,14 +854,15 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
       });
       if (res && (res.cost != null || res.ttft != null || res.ttfb != null)) recordSpend(res);
       stopPainting();
-      await saveMore(acc);
+      if (clean(acc).trim()) await saveMore(hitCap(res) ? dropHalfTag(acc) : acc);
+      else setError(emptyReply(res));
     } catch (e) {
       stopPainting();
-      if (e.name === "AbortError") {
-        if (acc) await saveMore(acc);
-      } else {
-        setError(e.message === "Failed to fetch" ? "Could not reach the API. Check your connection." : e.message || "Continuation failed.");
-      }
+      const stopped = e.name === "AbortError";
+      const part = dropHalfTag(acc);
+      const kept = !!clean(part).trim();
+      if (kept) await saveMore(part, { notes: stopped });
+      if (!stopped) setError(failure(e, kept));
     } finally {
       stopPainting();
       setContinuingId(null);

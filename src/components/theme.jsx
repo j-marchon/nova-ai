@@ -108,7 +108,7 @@ export function ThemeSection({ theme, onChange, bubbleScale, onBubbleScale }) {
                 <button
                   type="button"
                   onClick={() => setBgs(bgs.filter((_, n) => n !== i))}
-                  className="absolute -top-1.5 -right-1.5 p-1 rounded-full bg-zinc-900 border border-zinc-700 text-zinc-400 hover:text-zinc-100 "
+                  className="bg-[var(--nv-pane-base)] text-[var(--nv-ink)] absolute -top-1.5 -right-1.5 w-6 h-6 !min-w-0 !min-h-0 flex items-center justify-center rounded-full border border-[var(--nv-line)] after:absolute after:-inset-2.5 after:content-['']"
                   aria-label="Remove background"
                 >
                   <X size={11} />

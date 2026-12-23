@@ -1,4 +1,4 @@
-import { historyCut } from "./window.js";
+import { estTokens, historyCut, msgTokens } from "./window.js";
 import { anchorVisible } from "./anchor.js";
 import { hideGameCode } from "./play.js";
 
@@ -15,10 +15,10 @@ import { hideGameCode } from "./play.js";
    account before they leave, and the account is sent in their place.
 
    It is tied to the same cut point trimHistory already uses, which only moves
-   in steps of CUT_STEP messages to keep the provider's prefix cache warm. The
-   summary is rewritten exactly when the cut moves — the one moment the cached
-   prefix is lost anyway — so memory costs one request roughly every ten
-   exchanges and no extra cache misses at all.
+   in steps (window.js historyCut) to keep the provider's prefix cache warm.
+   The summary is updated exactly when the cut moves — the one moment the
+   cached prefix is lost anyway — so memory costs one request per step (ten
+   exchanges, or half a window of long ones) and no extra cache misses at all.
 
    Nothing is dropped before it has been summarised. trimHistory is told how
    far the summary reaches and never cuts past it, so a summary that is slow,
@@ -64,6 +64,15 @@ export function memoryDue(history, budget, memory) {
   return { from: covered, to: cut, previous: covered ? memory.summary.trim() : "" };
 }
 
+/* Where one summary request stops. A long chat with memory just switched on
+   has more to cover than a small local context holds, and a part of a few
+   messages keeps far more detail than fifty at once. */
+export function memoryStep(history, from, to, budget) {
+  let i = from, n = 0;
+  while (i < to && (i === from || n + msgTokens(history[i]) <= budget)) n += msgTokens(history[i++]);
+  return i;
+}
+
 /* After the chat has been cut back (messages deleted, or a reply regenerated
    further up), keep a note only if what it covers still exists. */
 export function keepIfCovered(note, messages) {
@@ -83,7 +92,7 @@ export function afterDeleting(note, messages, id) {
 /* ---------- the scene ---------- */
 
 /* Replies since the scene note was written (all of them when there is none). */
-function repliesSince(history, scene) {
+export function repliesSince(history, scene) {
   const from = coveredIndex(history, scene) + 1;
   return history.slice(from).filter((m) => m.role === "assistant").length;
 }
@@ -100,40 +109,151 @@ export function sceneDue(history, scene, every) {
 
 /* ---------- the side requests ---------- */
 
+/* a letter or phone screen drawn in HTML: its words matter to a note, its markup only costs tokens */
+const PROP = /<!--\s*HTML_START[\s\S]*?HTML_END\s*-->/gi;
+
 /* "Name: text" lines, the way a transcript reads. A message hidden from the
    AI is left out of every note written from it. */
 export function transcript(messages, { userName, charName }) {
   return messages
     .filter((m) => !m.hidden)
-    .map((m) => `${m.role === "user" ? userName : m.speaker || charName}: ${hideGameCode(m.content).trim()}`)
+    .map((m) => `${m.role === "user" ? userName : m.speaker || charName}: ${hideGameCode(m.content).replace(PROP, (x) => x.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")).trim()}`)
     .join("\n\n");
 }
 
 const LANGUAGE = "Write it in the language the story itself is written in.";
 
-/* The memory keeps a fixed shape so the model reads it the same way every
-   turn: where the story began (written once, then carried over as is), what
-   has happened since, both leads as they stand, who else matters, and the
-   facts that must stay true. */
-export function summaryRequest({ previous, messages, userName, charName }) {
+/* The memory is a log: how the story opened, then one line for each thing that
+   happened, oldest first. A request returns only the new lines and mergeMemory
+   adds them, so what is written stays word for word, and a later line settles
+   whatever an earlier one says. When the log outgrows its room (prompt.js
+   memoryRoom) the same request also shortens some of the older lines.
+
+   It used to keep blocks for the present state too (looks, important facts,
+   who knows what), written out again every time. They took four fifths of a
+   note's time, went stale, and in a 60-turn test held no fact the log missed. */
+export const MEMORY_MIN = 450; // tokens
+const SEEN = 500; // tokens of the newest lines a request is shown, enough to carry on from
+
+/* "[LABEL= text]" blocks by lowercase label, "" for text outside one; the last may miss its bracket when the answer was cut off */
+function sections(text) {
+  const out = new Map();
+  for (const raw of String(text || "").trim().split(/\n(?=[ \t]*\[[^\]\n=:]{1,60}[=:])/)) {
+    const m = /^\s*\[([^\]\n=:]{1,60})[=:]\s*([\s\S]*?)\]?\s*$/.exec(raw);
+    if (m) out.set(m[1].trim().toLowerCase(), { label: m[1].trim(), body: m[2].trim(), raw: raw.trim().replace(/\]?$/, "]") });
+    else if (raw.trim()) out.set("", { body: raw.trim() });
+  }
+  return out;
+}
+/* every line starts with "- ", or one dash more for each time it was shortened */
+const lines = (text) => String(text || "").split("\n").map((l) => l.trim().replace(/\s*\u2014\s*/g, ", ")).filter((l) => /[^-\s\[\]]/.test(l)).map((l) => l.replace(/^(-*)\s*/, (_, d) => `${d || "-"} `));
+const bare = (line) => line.replace(/^-+\s*/, "");
+
+/* A saved memory as { head, events }. The head is never rewritten: how the
+   story opened, and any block the user added. The state blocks of older
+   versions become lines in front of the log, less what was only true then. */
+const FACTS = new Set(["side characters", "important strings", "who knows what"]);
+function readMemory(text) {
+  const head = [], events = [], all = sections(text);
+  for (const [key, { label, body, raw }] of all) {
+    if (key === "recent" || key === "currently") continue;
+    if (!key) events.push(...lines(body));
+    else if (FACTS.has(key)) events.push(...lines(body).filter((l) => !/^- (none|nothing)\W*$/i.test(l)));
+    else if (/^- *(Appearance|Demeanor):/i.test(body)) events.push(...lines(/^- *Demeanor:\s*(.+)/im.exec(body)?.[1]).map((l) => `- ${label}: ${bare(l)}`));
+    else head.push(raw);
+  }
+  return { head, events: [...events, ...lines(all.get("recent")?.body)] };
+}
+
+/* The newest lines that fit in `max` characters, for a prompt that wants where the story is now. */
+export function newestMemory(text, max) {
+  if (text.length <= max) return text;
+  const out = [];
+  for (const l of readMemory(text).events.reverse()) {
+    if ((max -= l.length + 1) < 0) break;
+    out.unshift(l);
+  }
+  return out.join("\n");
+}
+
+/* The lines the next request shortens, as [from, to, level]. Lines still in
+   their first words go first, then whichever level takes the most: shortening
+   a line twice saves half as much as the first time and loses as many facts.
+   A dozen at most, so the answer stays short. */
+const levelOf = (line) => /^-*/.exec(line)[0].length;
+function toShorten({ head, events }, room) {
+  const left = Math.max(room / 2, room - estTokens(head.join("\n")));
+  if (estTokens(events.join("\n")) <= left) return [0, 0, 1];
+  const size = {};
+  for (const l of events) size[levelOf(l)] = (size[levelOf(l)] || 0) + estTokens(l);
+  const level = size[1] > left / 16 ? 1 : Number(Object.keys(size).sort((a, b) => size[b] - size[a])[0]);
+  const from = events.findIndex((l) => levelOf(l) === level);
+  let to = from;
+  const most = Math.min(12, Math.ceil(events.filter((l) => levelOf(l) === level).length / 2));
+  while (to - from < most && events[to] && levelOf(events[to]) === level) to++;
+  return [from, to, level];
+}
+
+export function summaryRequest({ previous, messages, userName, charName, room = MEMORY_MIN }) {
+  const memory = readMemory(previous);
+  const [first, end] = toShorten(memory, room);
+  const older = memory.events.slice(first, end);
+  const seen = [];
+  for (const l of memory.events.slice(end).reverse()) if (estTokens(seen.join("\n")) < SEEN) seen.unshift(l);
+  const story = transcript(messages, { userName, charName });
+  const most = Math.min(20, Math.max(3, Math.ceil(estTokens(story) / 300)));
+  const half = Math.ceil(older.length / 3);
   const system =
-    "You keep the long-term memory of an ongoing roleplay. You are given the memory so far and the next part of the story; return the updated memory.\n\n" +
+    "You keep the long-term memory of an ongoing roleplay: a list of what happened, oldest first. The next part of the story is about to leave the conversation, and the lines you write are all that will be remembered of it.\n\n" +
     "Answer in exactly this format and nothing else:\n" +
-    "[BEGINNING= a brief overview of the initial scenario at the start of the story. If the memory so far already has one, copy it unchanged.]\n" +
-    "[RECENT= brief bullet points of the relevant events that are not covered in BEGINNING, in order.]\n" +
-    `[${charName}=\n- Appearance: current clothing and state (only what their description does not already say).\n- Demeanor: current demeanor.]\n` +
-    `[${userName}=\n- Appearance: current clothing and state.]\n` +
-    "[Side Characters= a brief overview of the characters who are present now, or absent but still relevant.]\n" +
-    "[IMPORTANT STRINGS= setting rules (facts about the world that stay true whatever the scene), possible threats, unresolved threads, objects that matter to the story, and other details that remain relevant.]\n" +
-    "[CURRENTLY: day, date | time | location | weather, temp°C]\n\n" +
-    "Keep decisions, promises, revealed secrets, changes in relationships, injuries, possessions and the names of people and places. " +
-    "Compress older events in RECENT harder than new ones. Estimates are allowed in CURRENTLY. Stay under 500 words. Never use em-dashes.\n\n" +
-    `${LANGUAGE} No commentary and no preamble, only the memory itself.`;
+    (previous ? "" : "[BEGINNING= the situation the story opened with, in one or two sentences.]\n") +
+    (older.length ? `[OLDER= the lines under "Lines to shorten" retold in half as many words: ${half} lines at most, each starting with "- " and covering several of the old ones. Keep names, numbers, promises, secrets, injuries, what someone cannot do or have, and where things are; drop the rest.]\n` : "") +
+    `[RECENT= only what is new in the next part, in order: one to ${most} lines, each starting with "- " and under 25 words.]\n\n` +
+    "Write facts, not mood: who did what to whom; what was decided, promised, owed or revealed; places, times, numbers and passwords; who has which object now; who was hurt and what someone cannot do; lasting changes in how someone looks, or in how two people stand with each other and why. " +
+    "When only some of them know a thing, say who knows and who does not. Join small facts in one line rather than leave one out. " +
+    "Skip small talk, description and what the memory already says. Use the names of people, places and things, never \"you\" or \"I\". Record only what the story shows. Never use em-dashes.\n\n" +
+    `${LANGUAGE} Keep the bracketed labels as they are.`;
   const user =
-    `[Memory so far]\n${previous || "None yet. This is the beginning of the story."}\n\n` +
-    `[Next part of the story]\n${transcript(messages, { userName, charName })}\n\n` +
-    "Return the updated memory.";
+    `[Memory so far]\n${[...memory.head, ...seen].join("\n") || "None yet. This is the beginning of the story."}\n\n` +
+    (older.length ? `[Lines to shorten]\n${older.join("\n")}\n\n` : "") +
+    `[Next part of the story]\n${story}\n\n` +
+    /* said again at the end: a small model given only the format copied the old lines out as they were */
+    `Return ${older.length ? `the ${older.length} lines to shorten retold in half as many words (${half} lines at most), then ` : previous ? "" : "the beginning, then "}the new lines.`;
   return { system, user };
+}
+
+/* The lines a shortening left out altogether: hardly a word of them is in what
+   came back. A small model skips one line in six, whatever it was asked. They
+   stay word for word while the whole is under three fifths of what it was. */
+const wordsOf = (text) => new Set((text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || []).map((w) => w.slice(0, 5)));
+function leftOut(given, back) {
+  const there = wordsOf(back.join("\n"));
+  let left = given.join("\n").length * 0.6 - back.join("\n").length;
+  return given.filter((l) => {
+    const words = [...wordsOf(l)];
+    return words.length > 2 && words.filter((w) => there.has(w)).length < words.length / 4 && (left -= l.length) > 0;
+  });
+}
+
+/* The answer to summaryRequest, joined to the memory it was asked about. An
+   answer out of format is kept as new lines, so what came before is never lost. */
+export function mergeMemory(previous, answer, room = MEMORY_MIN) {
+  const memory = readMemory(previous);
+  const { head, events } = memory;
+  const got = sections(answer);
+  const [first, end, level] = toShorten(memory, room);
+  const given = events.slice(first, end);
+  const older = end ? lines(got.get("older")?.body) : [];
+  const again = [...older, ...leftOut(given, older)].map((l) => `${"-".repeat(level + 1)} ${bare(l)}`);
+  /* no shorter than what it replaces: the model copied, sometimes every line it has, which would then be there twice */
+  const kept = older.length && again.join("\n").length < given.join("\n").length ? [...events.slice(0, first), ...again, ...events.slice(end)]
+    /* one that never manages it must not grow the prompt for ever */
+    : estTokens(events.join("\n")) > room * 1.25 ? [...events.slice(0, first), ...events.slice(end)] : events;
+  const had = new Set(kept.map(bare));
+  const news = got.get("recent")?.body ?? [...got].filter(([k]) => k !== "older" && k !== "beginning").map(([, x]) => x.body).join("\n");
+  const fresh = lines(news).map((l) => `- ${bare(l)}`).filter((l) => !had.has(bare(l)));
+  if (!previous && got.has("beginning")) head.push(got.get("beginning").raw);
+  return [...head, `[RECENT=\n${[...kept, ...fresh].join("\n")}]`].join("\n");
 }
 
 /* The tracker: where the scene stands right now, in a fixed bracketed

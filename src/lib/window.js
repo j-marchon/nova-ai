@@ -27,12 +27,14 @@ export const MSG_OVERHEAD = 4;
    sits permanently over budget: the cut point creeps forward by one message
    each turn and drags the prefix with it.
 
-   So the cut index is quantised to a multiple of CUT_STEP. It is rounded up,
-   never down, so the result is always inside the budget — and because a turn
-   only adds two messages, the quantised index holds still for several turns at
-   a stretch. The prefix then stays byte-identical across those turns and the
-   cache keeps hitting; the reprocess cost lands once per CUT_STEP/2 turns
-   instead of every turn. */
+   So the cut moves in steps, counted from the start of the chat: CUT_STEP
+   messages, or fewer when those would hold more than half the budget (long
+   replies in a small window would otherwise leave only the last few). It is
+   rounded up, never down, so the result is always inside the budget — and
+   because a step's edges never move as the chat grows, the cut holds still
+   for several turns at a stretch. The prefix then stays byte-identical across
+   those turns and the cache keeps hitting; the reprocess cost lands once per
+   step instead of every turn. */
 export const CUT_STEP = 20;
 
 /* What one message costs the window. A message hidden from the AI is never
@@ -56,21 +58,27 @@ export function historyCut(history, budget) {
     cut++;
   }
 
-  /* round it up onto the step grid so it stops moving every turn */
-  const snapped = Math.ceil(cut / CUT_STEP) * CUT_STEP;
-  return Math.min(snapped, history.length - MIN_KEEP);
+  /* round it up to the end of a step so it stops moving every turn */
+  let at = 0;
+  while (at < cut) {
+    const start = at;
+    let size = 0;
+    do size += tok[at++]; while (at - start < CUT_STEP && size + tok[at] <= budget / 2);
+  }
+  return Math.min(at, history.length - MIN_KEEP);
 }
 
 /* `covered` is how many leading messages the long-term memory has already
    summarised (see memory.js); the window never starts past it, so nothing
    leaves before it has been written down. Infinity — memory off — is the old
-   behaviour exactly. The one exception is a window grown past twice the
-   budget, which trims regardless: a summariser that keeps failing must not
-   grow the prompt without limit. */
-export function trimHistory(history, budget, covered = Infinity) {
+   behaviour exactly. The one exception is a window grown past `ceiling`
+   (twice the budget; less on a local server, prompt.js historyCeiling),
+   which trims regardless: a summariser that keeps failing must not grow the
+   prompt without limit. */
+export function trimHistory(history, budget, covered = Infinity, ceiling = budget * 2) {
   const cut = historyCut(history, budget);
   if (cut <= covered) return history.slice(cut);
   const kept = history.slice(covered);
   const size = kept.reduce((n, m) => n + msgTokens(m), 0);
-  return size > budget * 2 ? history.slice(cut) : kept;
+  return size > ceiling ? history.slice(cut) : kept;
 }

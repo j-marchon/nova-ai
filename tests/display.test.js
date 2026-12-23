@@ -64,6 +64,29 @@ describe("display regex", () => {
     expect(scopeCss('.a{background:url("https://x")}')).toBe("");
   });
 
+  it("reads a stylesheet as a browser does, so nothing hides from it", () => {
+    /* an escaped or unusual way to load a file, or to leave the bubble */
+    expect(scopeCss('.a{background:\\75rl(https://x);color:red}')).toBe(".nv-pv .pv-a{color:red}");
+    expect(scopeCss('.a{background:image-set("https://x" 1x);p\\6fsition:fixed;position:var(--p);--p:fixed}')).toBe(".nv-pv .pv-a{--p:fixed}");
+    expect(scopeCss(".a{x:1;position:fixed;y:)}")).toBe("");
+    /* text a browser would take out of its rule, and with it out of the bubble */
+    expect(scopeCss('.a{color:red;content:"x}.b[t="}html{display:none}"]{color:red}')).not.toMatch(/html|display/);
+    expect(scopeCss('.a, html button, q[t=")"]{display:none}')).toBe('.nv-pv .pv-a,.nv-pv button,.nv-pv q[t=")"]{display:none}');
+    expect(scopeCss('@media "{.a{color:red}}.b{color:red}')).toBe(".nv-pv .pv-b{color:red}");
+    expect(scopeCss('.a{color:red;html:not(&) .x{display:none}top:0}.b{color:blue')).toBe(".nv-pv .pv-a{color:red;top:0}.nv-pv .pv-b{color:blu}");
+    /* what real stylesheets hold is kept */
+    expect(scopeCss('.a::after{content:"\\201C ; {}";width:calc(100% - (2px * 3))}.md\\:x:is(.b,:not(.c)){--Big:1px;top:var(--Big)}')).toBe('.nv-pv .pv-a::after{content:"\\201C ; {}";width:calc(100% - (2px * 3))}.nv-pv .pv-md\\:x:is(.pv-b,:not(.pv-c)){--Big:1px;top:var(--Big)}');
+  });
+
+  it("holds style and SVG attributes to the same rules", () => {
+    const show = (html) => displayHtml(html, rules, "assistant", 0);
+    expect(show('<div style="--u:\\75rl(https://x);background:url(https://x) var(--n,);color:red">a</div>')).toBe('<div style="color: red;">a</div>');
+    expect(show('<svg><rect mask="url(https://x/#a)" filter="\\75rl(https://x/#a)" fill="url(#g)" stroke="red"></rect></svg>')).toBe('<svg><rect fill="url(#pv-g)" stroke="red"></rect></svg>');
+    expect(show('<svg><filter id="f"><feImage href="https://x/a.png"></feImage></filter></svg>')).not.toMatch(/feimage|https/i);
+    expect(show('<details open=""><summary title="C:\\x">s</summary>a</details>')).toBe('<details open=""><summary title="C:\\x">s</summary>a</details>');
+    expect(show('<style>.a{content:"</st/**/yle><img src=x onerror=alert(1)>"}</style>x')).not.toMatch(/<img/);
+  });
+
   it("sanitises: no scripts, handlers, network loads or positioning that escapes the bubble", () => {
     const html = displayHtml(
       '<img src="https://t.example/p.gif"><script>alert(1)</script><b onclick="x()" class="fixed inset-0" id="a">ok</b>' +

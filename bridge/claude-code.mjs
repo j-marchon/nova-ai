@@ -65,11 +65,11 @@ export function claudeUseConfig(dir) {
   statusCache = null;
 }
 
-function run(args, { input, signal, timeout = 0, onLine, config = active } = {}) {
+function run(args, { input, signal, timeout = 0, onLine, config = active, effort } = {}) {
   const bin = claudeBinary();
   if (!bin) return Promise.reject(Object.assign(new Error("Claude Code is not installed on this computer."), { status: 503 }));
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { cwd: scratch(), env: cleanEnv(config), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const child = spawn(bin, args, { cwd: scratch(), env: { ...cleanEnv(config), ...(effort ? { CLAUDE_CODE_EFFORT_LEVEL: effort } : {}) }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     let out = "", err = "", buf = "", done = false;
     const finish = (fn) => { if (!done) { done = true; clearTimeout(timer); signal?.removeEventListener?.("abort", stop); fn(); } };
     const stop = () => { try { child.kill(); } catch {} finish(() => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))); };
@@ -181,9 +181,9 @@ export function claudeLogin({ onUrl, config } = {}) {
 
 /* One reply. `system` and `prompt` are plain text; `emit` gets
    { content } / { reasoning } / { usage, finishReason } as they arrive. */
-export async function claudeChat({ system, prompt, model, signal, emit, open }) {
+export async function claudeChat({ system, prompt, model, effort, signal, emit, open }) {
   if (!MODEL_OK.test(model)) throw Object.assign(new Error(`Unknown Claude model: ${model}`), { status: 400 });
-  if (running >= MAX_AT_ONCE) throw Object.assign(new Error("Claude is already writing two replies. Try again in a moment."), { status: 429 });
+  if (running >= MAX_AT_ONCE) throw Object.assign(new Error("Claude is already writing two replies. Try again in a moment."), { status: 503 }); // busy, not used up: a 429 switches accounts
   running++;
   const sysFile = path.join(scratch(), `system-${crypto.randomUUID()}.txt`);
   fs.writeFileSync(sysFile, system || "You are a helpful assistant.", { mode: 0o600 });
@@ -196,6 +196,8 @@ export async function claudeChat({ system, prompt, model, signal, emit, open }) 
     ], {
       input: prompt,
       signal,
+      /* by environment, not --effort: an older Claude Code ignores it instead of failing */
+      effort,
       onLine(line) {
         let d;
         try { d = JSON.parse(line); } catch { return; }

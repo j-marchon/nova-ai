@@ -4,7 +4,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { ArrowDownToLine, ChevronRight, SlidersHorizontal, Code, Layers, ListChecks, MousePointerClick, Plus, Regex, Upload } from "lucide-react";
 import { clamp } from "./theme.jsx";
 import { AccBtn, Button, Field, PickRow, Segmented, TextArea, TextInput, Toggle } from "./ui.jsx";
-import { activeModel, endpointFor, sentSampler } from "../lib/api.js";
+import { KOBOLD_IGNORES, activeModel, endpointFor, loadCatalogue, sentSampler, thinkingControl, thinkingFor } from "../lib/api.js";
+import { useLocalServer } from "./LocalServer.jsx";
 import { ADVANCED_TUNING, DEFAULT_ADVANCED_SAMPLERS, DEFAULT_STYLE, STYLE_PRESETS, outputLimit, STYLE_TUNING, activeCustomStyle, activePreset, customStyleList, parseStyleImport, presetFeatures, samplerPreset, savedTuning, styleDefaults, stylePrompt, styleTuning, thinkingOn, withThinking, withTuning } from "../lib/styles.js";
 import { estimateTokens, formatTokens, styleTokens } from "../lib/tokens.js";
 import { mergeRegex, regexFile, stPresetJson } from "../lib/tavern.js";
@@ -129,7 +130,8 @@ function PresetSettings({ c, save, settings, onChange, styleId, prompt = null, e
 /* One fine-tuning value: a slider for feel, and a box for typing an exact
    number, since 0.95 is hard to land on with a thumb. The box keeps its own
    text while it is being typed in and commits on blur or Enter. */
-export function TuneRow({ field, value, onChange }) {
+/* `off`: a value the server in use does not read, greyed out with the reason */
+export function TuneRow({ field, value, onChange, off = "" }) {
   const [draft, setDraft] = useState(null);
   const commit = () => {
     if (draft == null) return;
@@ -138,11 +140,11 @@ export function TuneRow({ field, value, onChange }) {
     setDraft(null);
   };
   return (
-    <div>
+    <div className={off ? "opacity-40 pointer-events-none" : ""} aria-disabled={off ? true : undefined}>
       <div className="flex items-center justify-between gap-2 mb-1">
         <span className="text-xs font-medium tracking-wide text-zinc-400 uppercase min-w-0 truncate">
           {field.label}
-          {field.hint && <span className="normal-case tracking-normal text-zinc-600 font-normal"> · {field.hint}</span>}
+          {(off || field.hint) && <span className="normal-case tracking-normal text-zinc-600 font-normal"> · {off || field.hint}</span>}
         </span>
         <input
           type="text" inputMode="decimal"
@@ -169,7 +171,8 @@ export function TuneRow({ field, value, onChange }) {
    tuning is on, so a scroll past them cannot nudge a slider. Every change
    passes closes=false so the in-chat sheet stays open while tuning. */
 
-export function AdvancedSamplersSection({ values = {}, onChange, disabled = false }) {
+export function AdvancedSamplersSection({ values = {}, onChange, disabled = false, ignored = null }) {
+  const offNote = (k) => (ignored?.has(k) ? ignored.why : "");
   const [open, setOpen] = useState(false);
 
   const dry_multiplier = values.dry_multiplier ?? 0;
@@ -298,6 +301,7 @@ export function AdvancedSamplersSection({ values = {}, onChange, disabled = fals
               </div>
               <TuneRow
                 field={{ key: "cfg_scale", label: "CFG Scale", min: 1, max: 5, step: 0.1, hint: "1 = off" }}
+                off={offNote("cfg_scale")}
                 value={cfg_scale}
                 onChange={(v) => onChange({ cfg_scale: v })}
               />
@@ -337,7 +341,11 @@ export function AdvancedSamplersSection({ values = {}, onChange, disabled = fals
 
 export function StyleTuner({ settings, preset, onChange, bare = false }) {
   const tune = styleTuning(settings, preset);
-  const { src } = endpointFor(settings);
+  const ep = endpointFor(settings);
+  const { src } = ep;
+  /* KoboldCpp reads all but a couple of these: those are greyed out */
+  const { info } = useLocalServer(src === "local" ? ep.base : "", ep.key);
+  const ignored = info?.kind === "koboldcpp" ? Object.assign(new Set(KOBOLD_IGNORES), { why: "KoboldCpp ignores it" }) : null;
   const [open, setOpen] = useState(bare);
   const model = activeModel(settings);
   const save = (patch) => onChange(withTuning(settings, preset.id, { ...tune, ...patch }), false);
@@ -371,9 +379,9 @@ export function StyleTuner({ settings, preset, onChange, bare = false }) {
         <div>
           <div className={`px-3.5 pb-3.5 space-y-3 border-t border-[var(--nv-line)] pt-3 ${tune.on ? "" : "opacity-40 pointer-events-none"}`}>
             {STYLE_TUNING.map((f) => (
-              <TuneRow key={f.key} field={f.key === "max_tokens" ? { ...f, max: outputLimit(model) } : f} value={tune[f.key]} onChange={(v) => save({ [f.key]: v })} />
+              <TuneRow key={f.key} field={f.key === "max_tokens" ? { ...f, max: outputLimit(model) } : f} off={ignored?.has(f.key) ? ignored.why : ""} value={tune[f.key]} onChange={(v) => save({ [f.key]: v })} />
             ))}
-            <AdvancedSamplersSection values={tune} onChange={(patch) => save(patch)} disabled={!tune.on} />
+            <AdvancedSamplersSection values={tune} onChange={(patch) => save(patch)} disabled={!tune.on} ignored={ignored} />
             {src === "openrouter" && (
               <button
                 onClick={() => save({ strict: !tune.strict })}
@@ -389,7 +397,7 @@ export function StyleTuner({ settings, preset, onChange, bare = false }) {
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => save(styleDefaults(preset))}
+              onClick={() => save(styleDefaults(preset, src))}
               className="text-zinc-400 hover:text-zinc-200"
             >
               Reset to defaults
@@ -445,7 +453,7 @@ export function GenSettings({ settings, styleId }) {
             ))}
             {extras.length > 0 && (
               <p className="text-[10px] text-zinc-600 leading-snug pt-0.5">
-                Also sent: {extras.map(([k, v]) => `${k} ${typeof v === "number" ? fmt(v) : v}`).join(", ")}
+                Also sent: {extras.map(([k, v]) => `${k} ${typeof v === "number" ? fmt(v) : JSON.stringify(v)}`).join(", ")}
               </p>
             )}
             <p className="text-[10px] text-zinc-600 leading-snug pt-0.5">
@@ -463,23 +471,60 @@ export function GenSettings({ settings, styleId }) {
    onChange(next, closes) — closes is false for changes that should leave an
    open sheet open, so flipping the thinking switch does not dismiss it. */
 export function StyleChips({ settings, onChange }) {
-  const think = thinkingOn(settings);
+  const ep = endpointFor(settings);
+  /* OpenRouter's catalogue says what each model's thinking takes */
+  const [, learned] = useState(0);
+  useEffect(() => {
+    if (ep.src !== "openrouter") return;
+    let live = true;
+    loadCatalogue().then(() => { if (live) learned((n) => n + 1); }, () => {});
+    return () => { live = false; };
+  }, [ep.src]);
   return (
     <div className="space-y-2">
       <CustomStyles settings={settings} onChange={onChange} />
-
-      <button
-        onClick={() => onChange(withThinking(settings, !think), false)}
-        role="switch"
-        aria-checked={think}
-        data-on={think ? "1" : undefined}
-        className="w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)] hover:border-zinc-700 text-left"
-      >
-        <p className="text-sm text-zinc-100">Model thinking</p>
-        <Toggle on={think} />
-      </button>
-
+      <ThinkingControl settings={settings} onChange={(v) => onChange(withThinking(settings, v), false)} />
     </div>
+  );
+}
+
+const THINK_LABELS = { off: "Off", auto: "Auto", low: "Low", medium: "Medium", high: "High" };
+
+/* A switch, levels or neither, as the active model takes it (api.js thinkingControl) */
+function ThinkingControl({ settings, onChange }) {
+  const control = thinkingControl(settings);
+  const value = thinkingFor(settings, control);
+  if (control.levels.length) {
+    const ids = [...(control.off ? ["off"] : []), "auto", ...control.levels];
+    return (
+      <div className="px-3.5 py-3 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)] space-y-2.5">
+        <span className="block text-sm text-zinc-100">Model thinking</span>
+        <Segmented
+          options={ids.map((id) => ({ id, label: THINK_LABELS[id] }))}
+          value={value === true ? "auto" : value || "off"}
+          onChange={(id) => onChange(id === "auto" ? true : id === "off" ? false : id)}
+        />
+      </div>
+    );
+  }
+  const fixed = control.fixed;
+  const think = fixed ? !control.off : !!value;
+  return (
+    <button
+      onClick={() => onChange(!think)}
+      role="switch"
+      aria-checked={think}
+      aria-disabled={fixed ? true : undefined}
+      disabled={!!fixed}
+      data-on={think ? "1" : undefined}
+      className={`w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)] hover:border-zinc-700 text-left ${fixed ? "opacity-40" : ""}`}
+    >
+      <span className="min-w-0">
+        <span className="block text-sm text-zinc-100">Model thinking</span>
+        {fixed && <span className="block text-[11px] text-zinc-500">{fixed}</span>}
+      </span>
+      <Toggle on={think} />
+    </button>
   );
 }
 
@@ -680,7 +725,7 @@ export function CustomStyles({ settings, onChange }) {
             onPick={() => {
               leave(c.id);
               if (empty) { onChange({ ...settings, customStyleId: c.id }, false); open({ id: c.id, name: c.name, text: "" }); }
-              else onChange(withThinking({ ...settings, stylePreset: "custom", customStyleId: c.id }, c.thinking || thinkingOn(settings)), false);
+              else onChange({ ...(c.thinking && !thinkingOn(settings) ? withThinking(settings, true) : settings), stylePreset: "custom", customStyleId: c.id }, false);
             }}
             title={<>
               {builtIn && <NovaGlyph />}

@@ -27,4 +27,9 @@ describe("a saved copy of Default", () => {
     expect(d.display.find((r) => r.name === "06 Side characters").disabled).toBe(true);
     expect(d.display.some((r) => /Scene/.test(r.name))).toBe(false);
   });
+  it("a script switched back on stays on", () => {
+    const copy = { id: DEFAULT_PRESET_ID, display: [{ name: "06 Side characters", disabled: false }] };
+    const [d] = customStyleList({ customStyles: [copy] });
+    expect(d.display.find((r) => r.name === "06 Side characters").disabled).toBeFalsy();
+  });
 });

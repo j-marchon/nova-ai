@@ -119,7 +119,7 @@ export function BackupPanel({ data, update }) {
     setNote(null);
     try {
       cancelWhere(() => true);
-      await update((cur) => keepDeviceDefaults(cur, pending.state, pending.predates), { durable: true });
+      await update((cur) => keepDeviceDefaults(cur, pending.state, pending.gen), { durable: true });
       /* skins first checked like any file added by hand; this device keeps
          its own, and a newer version of one replaces it */
       const s = await importPacks(pending.skins);

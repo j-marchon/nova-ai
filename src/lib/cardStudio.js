@@ -34,8 +34,8 @@ export const AI_SCHEMAS = {
         about: "the first message, then any alternate openings, each with a label and scene text" },
       { key: "exampleDialogs", label: "Example dialogue", entries: true, required: true, about: "one sample of the character's speech per entry" },
       { key: "creatorNotes", label: "Creator notes", about: "optional notes for the player" },
-      { key: "systemPrompt", label: "System prompt", about: "card-specific instructions only if requested" },
-      { key: "postHistoryInstructions", label: "Post-history instructions", about: "instructions after chat history only if requested" },
+      { key: "systemPrompt", label: "System prompt", onRequest: true, about: "card-specific instructions only if requested" },
+      { key: "postHistoryInstructions", label: "Post-history instructions", onRequest: true, about: "instructions after chat history only if requested" },
       { key: "tags", label: "Tags", entries: true, about: "short searchable tags" },
     ],
   },
@@ -77,7 +77,8 @@ function fieldShape(field) {
 }
 
 function systemFor(fields, task, { prompt, interview } = {}) {
-  const shape = Object.fromEntries(fields.map((f) => [f.key, fieldShape(f)]));
+  /* shown empty in a whole card: a small model fills what the shape fills, and a card's own system prompt replaces the preset's */
+  const shape = Object.fromEntries(fields.map((f) => [f.key, f.onRequest && fields.length > 1 ? "" : fieldShape(f)]));
   return blocks(
     prompt?.trim() || DEFAULT_STUDIO_PROMPT,
     task,
@@ -91,7 +92,7 @@ function systemFor(fields, task, { prompt, interview } = {}) {
 
 export function cardSystem(schema, options) {
   schema = schemaOf(schema);
-  return systemFor(schema.fields, `Write a ${schema.label} card for Nova.`, options);
+  return systemFor(schema.fields, `Write a ${schema.label} card.`, options);
 }
 
 export function cardUser(schema, brief, { current = null } = {}) {

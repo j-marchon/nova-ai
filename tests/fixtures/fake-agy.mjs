@@ -20,5 +20,9 @@ if (args[0] === "signin") {
 } else if (args[0]?.startsWith("-p=")) {
   const prompt = args[0].slice(3);
   console.log(JSON.stringify({ event: "init", conversation_id: "c1" }));
-  console.log(JSON.stringify({ event: "result", result: { conversation_id: "c1", status: "SUCCESS", response: `Hello from agy (${prompt.length})`, usage: { input_tokens: 5, output_tokens: 3 } } }));
+  /* a long prompt comes in a file, read a moment after the start; the word that ends its run of "long" is said back */
+  const file = prompt.match(/conversation[\w-]*\.txt/)?.[0];
+  if (file) await new Promise((r) => setTimeout(r, 400));
+  const last = file ? ` ${fs.readFileSync(file, "utf8").match(/(?:long )+(\w+)/)?.[1]}` : "";
+  console.log(JSON.stringify({ event: "result", result: { conversation_id: "c1", status: "SUCCESS", response: `Hello from agy (${prompt.length})${last}`, usage: { input_tokens: 5, output_tokens: 3 } } }));
 }

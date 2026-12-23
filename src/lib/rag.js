@@ -3,7 +3,7 @@
    "Recall related messages" (Settings → Memory). Messages that have fallen
    out of the resent window are scored against the newest one by word
    overlap (TF-IDF over stemmed words, stopwords left out) and the closest few
-   ride along with it. Word matching, not meaning: no embeddings, nothing
+   passages ride along with it. Word matching, not meaning: no embeddings, nothing
    leaves the device. The stemmer and stopwords are English; other languages
    still match on whole words. */
 
@@ -155,6 +155,37 @@ export function indexMessages(messages) {
     invertedIndex,
     size: N,
   };
+}
+
+/* What Recall sends: for each sentence of the newest message, the last one
+   first, the older passages closest to it, in story order. A question buried
+   in a paragraph of action shares too few words with a whole old message to
+   match it; sentence against passage does, and costs a quarter of the tokens. */
+const PASSAGE = 300; // characters
+const passagesMemo = new WeakMap();
+const sentencesOf = (text) => text.match(/[^.!?。！？\n]+[.!?。！？]*["”’」*)]*\s*/g) || [];
+
+function passagesOf(m) {
+  const text = String(m?.content || "");
+  const hit = passagesMemo.get(m);
+  if (hit?.text === text) return hit.list;
+  const list = [];
+  for (const s of sentencesOf(text)) {
+    const last = list.at(-1);
+    if (last && last.content.length + s.length <= PASSAGE) last.content += s;
+    else list.push({ ...m, content: s });
+  }
+  passagesMemo.set(m, { text, list });
+  return list;
+}
+
+export function recallPassages(query, messages, { topK = 4 } = {}) {
+  const passages = messages.filter(Boolean).flatMap(passagesOf);
+  const index = indexMessages(passages);
+  const found = sentencesOf(String(query || "")).reverse().map((s) => searchRelevantContext(s, index, { topK: 2, threshold: 0.2 }));
+  const best = new Set([...found.map((f) => f[0]), ...found.map((f) => f[1])].filter(Boolean));
+  const kept = new Set([...best].slice(0, topK));
+  return passages.filter((p) => kept.has(p)).map((p) => ({ ...p, content: p.content.trim() }));
 }
 
 /* The older messages that share the most words with the query, best first */

@@ -36,8 +36,7 @@ import { syncPendingOf } from "../../lib/phoneClock.js";
    promise of "merged" | "dropped" | "error" | "aborted".
    preview holds the finished items of a streaming seed, setup or load more
    so far ({ posts, stories, dms, ... }), growing one item at a time.
-   world(text) writes the user's story event at once (worldEvent; returns
-   the log entry or null); skip(span) runs a time skip, "day" | "week" |
+   world(text) writes the user's story event at once (worldEvent); skip(span) runs a time skip, "day" | "week" |
    "month" (skipTime; a promise), quiet, activity kind "world".
    syncPending: story replies since the phone last caught up with the chat
    (syncPendingOf), for the Sync badge. checkDue() asks for the DM answers

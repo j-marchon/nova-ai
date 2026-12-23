@@ -144,6 +144,51 @@ describe("Stories", () => {
     expect(q('[data-testid="story-text"]').value).toBe("Rain. She left.");
   });
 
+  /* a run goes on after its page is left; `run` is what the page handed it */
+  const leaveMidRun = async () => {
+    const run = {};
+    completeText.mockImplementationOnce(async (opts) => {
+      run.write = opts.onProgress;
+      opts.onProgress(" She left");
+      return new Promise((r) => { run.finish = r; });
+    });
+    const d = seed();
+    d.stories = [normalizeStory({ id: "s1", name: "X", text: "Hi." })];
+    await mount(d);
+    await openStoriesTab();
+    await click(q('[aria-label="Open story"]'));
+    await click(q('[data-testid="story-generate"]'));
+    await click(q('[aria-label="Back"]'));
+    expect(q('[data-testid="story-page"]')).toBeNull();
+    return run;
+  };
+  const type = async (value) => {
+    const field = q('[data-testid="story-text"]');
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+    await act(async () => { setter.call(field, value); field.dispatchEvent(new Event("input", { bubbles: true })); });
+  };
+  const reopen = async () => { await openStoriesTab(); await click(q('[aria-label="Open story"]')); };
+
+  it("keeps what the model writes after the page is left, and an open page shows it", async () => {
+    const run = await leaveMidRun();
+    await reopen();
+    await act(async () => { run.write(" by the back door."); run.finish({ text: "" }); });
+    await flush();
+    expect(Harness.data.stories[0].text).toBe("Hi. She left by the back door.");
+    expect(q('[data-testid="story-text"]').value).toBe("Hi. She left by the back door.");
+  });
+
+  it("a run that ends late never writes over what was typed since", async () => {
+    const run = await leaveMidRun();
+    await reopen();
+    await type("My own ending.");
+    await act(async () => { await new Promise((r) => setTimeout(r, 500)); });
+    await act(async () => { run.write(" by the back door."); run.finish({ text: "" }); });
+    await flush();
+    expect(Harness.data.stories[0].text).toBe("My own ending.");
+    expect(q('[data-testid="story-text"]').value).toBe("My own ending.");
+  });
+
   it("storyProgress creeps before the first word, then follows the words, round by round", () => {
     const a = storyProgress({ elapsed: 1000 }), b = storyProgress({ elapsed: 8000 });
     expect(a).toBeGreaterThan(0);

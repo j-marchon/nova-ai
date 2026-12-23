@@ -379,6 +379,18 @@ describe("Prompt Assembly RAG Integration", () => {
     expect(recalledMsg.content).toContain("gargoyle");
   });
 
+  it("finds what a question at the end of a full message asks about, and sends the passage, not the message", () => {
+    const history = longChat();
+    const before = "Rain ran down the shutters while the innkeeper counted coins and muttered about a poor harvest. Two carters argued over a lame horse by the door, and nobody listened. Mira kept her hood up and her back to the wall, one hand around a cup she never drank from. She waited until the fiddler started again. ";
+    const after = " She said it quickly, as if the words might burn her tongue. Outside a bell rang the hour, and the watch went past with their lanterns low. Then she smiled, pushed the cup across the table and asked what a night's lodging cost in a town like this.";
+    history[0].content = `${before}"I hid the royal emerald inside the hollow gargoyle statue."${after}`;
+    history.at(-1).content = "I shake the water from my coat and sit down at the table, too tired to argue with anyone tonight. The fire is low, and I push another log into it with my boot. Wait, where did you leave the hidden emerald again?";
+    const msgs = buildApiMessages({ character: mira, username: "Player", history, settings: { ...settings, ragOn: true, historyTokens: 100 } });
+    const recalled = /\[Recalled Context:\n([\s\S]*?)\]/.exec(msgs.map((m) => m.content).join("\n"))[1];
+    expect(recalled).toContain("hollow gargoyle statue");
+    expect(recalled).not.toContain("Two carters");
+  });
+
   it("recalls nothing that is still being resent, or with Recall off", () => {
     const short = [
       { id: "m1", role: "assistant", content: "I hid the royal emerald inside the hollow gargoyle statue." },

@@ -3,13 +3,16 @@ import { NON_CHAT } from "./models.js";
 import { ModelJsonError, parseModelJson, repairJsonRequest } from "./json.js";
 import { PROVIDERS, activeProvider, bridgeTrusted, isLocalProvider, presetOf } from "./providers.js";
 import { findBridgeOnce, pageHost } from "./bridgeFind.js";
-import { genParams, thinkingOn } from "./styles.js";
-import { makeThinkFilter, thinkDirective } from "./thinking.js";
+import { genParams, lightSampler, thinkingValue } from "./styles.js";
+import { LOCAL_THINKING_ROOM, makeThinkFilter, thinkDirective } from "./thinking.js";
 import { activityModelLabel, startActivity } from "./activity.js";
 import { PLACEHOLDER, postProcess, PROMPT_PROCESSING } from "./stPrompt.js";
-import { renderInstruct, templateOf } from "./instruct.js";
+import { INSTRUCT_TEMPLATES, canThink, renderInstruct, templateOf } from "./instruct.js";
+import { countLocalTokens, fetchLocalPerf, fetchLocalServer, localServerOf, templateForModel } from "./localServer.js";
 import { candidateKey, clearCooling, coolingUntil, isExhausted, isRefusal, markExhausted, noteLimit, openFallbackCard, serviceKey, tally } from "./fallback.js";
 import { showToast } from "./toast.js";
+import { uid } from "./util.js";
+import { msgTokens } from "./window.js";
 
 /* A supplied handle belongs to its caller, which may still need to save the result. */
 export async function withRequestActivity({ activity, signal, ...meta }, request) {
@@ -39,6 +42,10 @@ export async function withRequestActivity({ activity, signal, ...meta }, request
   }
 }
 
+/* What the local server has loaded, asked before a prompt is built: its model
+   picks the format, its context the history window. */
+export const readLocalServer = (settings) => { const ep = endpointFor(settings); return fetchLocalServer(ep.base, ep.key); };
+
 function modelActivityRequest(opts, request, maxTokens, model = activeModel(opts.settings)) {
   return withRequestActivity({ activity: opts.activity, signal: opts.signal, model: activityModelLabel(opts.settings, model) }, (handle, signal) => {
     let chars = 0;
@@ -55,14 +62,16 @@ function modelActivityRequest(opts, request, maxTokens, model = activeModel(opts
     /* once anything of the reply has arrived, it is this service's reply */
     let started = false;
     let wrote = false;
-    const once = (settings) => request({
+    const once = async (settings) => { if (endpointFor(settings).protocol === "text") await readLocalServer(settings); return request({
       ...opts, settings, signal,
       onToken: (text) => { if (text) started = true; writing(text); opts.onToken?.(text); },
       onProgress: (value) => { if (value) started = true; writing(value); opts.onProgress?.(value); },
       onReasoning: (text) => { if (text) { started = true; setPhase("Thinking"); } opts.onReasoning?.(text); },
       /* what Nova Bridge says it is waiting on ("Waiting for a free Gemini slot") */
       onStatus: (text) => { if (text) setPhase(text); opts.onStatus?.(text); },
-    });
+      /* a local server's stage, while nothing has been written yet */
+      onStats: (st) => { if (st.stage === "prompt") setPhase("Reading prompt"); opts.onStats?.(st); },
+    }); };
     /* only the chat model has a fallback; the card writer's own model is counted */
     if (model !== activeModel(opts.settings)) return counted(opts.settings, model, once);
     return withFallback(opts.settings, once, { started: () => started, wrote: () => wrote, signal, onSwitch: (c) => handle.phase?.(`Trying ${c.provider}`) });
@@ -210,6 +219,12 @@ export function activeModel(settings) {
 
 /* A custom address may not need a key at all; every listed service does.
    nova-bridge needs no key either: it signs in to the subscriptions itself. */
+/* The model as a person reads it: a local server's loaded model by its name, not "local". */
+export function shownModel(settings) {
+  const id = activeModel(settings);
+  return id === "local" ? localServerOf(providerOf(settings)?.base)?.model || "Local model" : id;
+}
+
 export function hasKey(settings) {
   const p = activeProvider(settings);
   if (!p) return false;
@@ -566,7 +581,7 @@ export function apiError(res, payload, { isLocal, isGoogle, strict, model, other
   } else if (status === 403) {
     msg = upstream
       ? `The provider refused this request: ${upstream}`
-      : "The provider refused this request — usually its own content filter. Try a less filtered model.";
+      : "The provider refused this request, usually because of its own content filter. Try a less filtered model.";
   } else if (status === 404) {
     msg = isLocal
       ? "Server reached, but no model answered. Check the address ends in /v1."
@@ -579,7 +594,7 @@ export function apiError(res, payload, { isLocal, isGoogle, strict, model, other
     const wait = retryAfter ? ` Try again in about ${Math.ceil(Number(retryAfter))}s.` : "";
     if (fromProvider) {
       msg =
-        `Every provider for ${short(model)} is busy right now — this is their capacity, not your quota. ` +
+        `Every provider for ${short(model)} is busy right now. This is their capacity, not your quota. ` +
         `Free endpoints for popular models sit saturated for hours at a time.${wait} Pick another model, or try again later.`;
     } else {
       const left = remaining === "0" || remaining === 0;
@@ -685,7 +700,7 @@ export async function fetchCredits(apiKey) {
 }
 
 export const money = (n) =>
-  n == null ? "—" : n < 0.01 && n > 0 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
+  n == null ? "–" : n < 0.01 && n > 0 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
 
 /* Per-million-token price, which is how every model page and community post
    quotes it. The API gives per-token, which is unreadable at these scales. */
@@ -721,7 +736,8 @@ export function attachAdvancedSamplers(body, style, ep) {
     if (p.mirostat_tau != null) body.mirostat_tau = p.mirostat_tau;
     if (p.mirostat_eta != null) body.mirostat_eta = p.mirostat_eta;
   }
-  if (p.cfg_scale > 1) body.cfg_scale = p.cfg_scale;
+  /* CFG needs a negative prompt and KoboldCpp started with --enableguidance */
+  if (p.cfg_scale > 1 && !isKobold(ep)) body.cfg_scale = p.cfg_scale;
   if (p.dynatemp_min > 0 || p.dynatemp_max > 0) {
     body.dynatemp_min = p.dynatemp_min;
     body.dynatemp_max = p.dynatemp_max;
@@ -756,25 +772,13 @@ export function samplerBody(style, ep) {
   const isOR = src === "openrouter";
   const body = { temperature: style.temperature, max_tokens: style.max_tokens };
 
-  /* Light repetition penalties, the closest OpenRouter gets to the DRY
-     sampler a local server runs (below). Frequency grows with each reuse of a
-     token, which is what wears down a pet phrase; presence is a flat nudge
-     toward new words. Both kept low: past about 0.5 they start breaking names
-     and punctuation. A provider that does not support them ignores them.
-     Not for Bare, which exists to show the model untouched.
-
-     min_p drops any word less than 5% as likely as the top choice. That cuts
-     the incoherent tail, which is what makes a higher temperature safe, and
-     it leaves the plausible alternatives — where variety comes from — alone.
-     Like the penalties, a provider without it simply ignores it. */
-  if (isOR && !style.bare && !style.tuned) {
-    body.frequency_penalty = 0.3;
-    body.presence_penalty = 0.2;
-    body.min_p = 0.05;
-  }
+  /* No sampler of its own: the light one for this service (styles.js). A
+     provider that does not support a value ignores it. */
+  const light = lightSampler(src, style.bare);
+  if (isOR && !style.tuned) Object.assign(body, light);
 
   /* Fine tuning on: the style's whole sampler, exactly as set, in place of
-     the defaults above (and of the local ones below). Google's endpoint
+     the light one. Google's endpoint
      rejects fields it does not know, so it gets only Top P on top of the
      temperature and cap every source takes. The strict first-party APIs
      (OpenAI, Mistral, Groq…) take the two penalties as well, and only
@@ -783,7 +787,8 @@ export function samplerBody(style, ep) {
   if (tuned) {
     body.top_p = tuned.top_p;
     if (!isGoogle) {
-      body.frequency_penalty = tuned.frequency_penalty;
+      /* KoboldCpp has presence but no frequency penalty */
+      if (!isKobold(ep)) body.frequency_penalty = tuned.frequency_penalty;
       body.presence_penalty = tuned.presence_penalty;
     }
     if (isOR || isLocal || ep.preset?.samplers === "full") {
@@ -794,24 +799,53 @@ export function samplerBody(style, ep) {
   }
 
   if (isLocal) {
-    if (tuned) {
-      /* KoboldCpp's name for repetition penalty. No DRY: fine tuning sends
-         only what the panel shows. */
-      body.rep_pen = tuned.repetition_penalty;
-      body.rep_pen_range = 2048;
-    } else {
-      /* KoboldCpp's own names for the same knobs */
-      body.rep_pen = 1.05;
-      body.rep_pen_range = 2048;
-      body.min_p = 0.05;
-      /* DRY — the proper fix for roleplay repetition, local only */
-      body.dry_multiplier = 0.8;
-      body.dry_base = 1.75;
-      body.dry_allowed_length = 2;
-    }
+    /* KoboldCpp's name for the repetition penalty */
+    body.rep_pen = (tuned || light).repetition_penalty;
+    body.rep_pen_range = 2048;
+    if (!tuned) body.min_p = light.min_p;
   }
-  attachAdvancedSamplers(body, style, ep);
+  attachAdvancedSamplers(body, tuned || { ...style, ...light }, ep);
   return body;
+}
+
+/* ---------- KoboldCpp, as SillyTavern sends it ----------
+
+   What SillyTavern's KoboldCpp text-completion connection adds to a request
+   (textgen-settings.js createTextGenGenerationData). Every sampler goes at an
+   explicit value, since KoboldCpp fills a missing one with its own default
+   (top_k 100, top_p 0.9, DRY and repetition ranges of 320) and the reply
+   would not be the one the panel describes. KoboldCpp's own names for dynamic temperature and
+   Mirostat, its sampler order, trim_stop, and the ban list as phrases it
+   backs out of while writing, in place of a rewrite afterwards. */
+export const KOBOLDCPP_ORDER = [6, 0, 1, 3, 4, 2, 5];
+/* a local server known to be KoboldCpp (localServer.js has asked it) */
+export const isKobold = (ep) => ep?.src === "local" && localServerOf(ep.base)?.kind === "koboldcpp";
+/* the sampler fields KoboldCpp does not read, greyed out in the panel */
+export const KOBOLD_IGNORES = new Set(["frequency_penalty", "cfg_scale"]);
+const KOBOLD_NEUTRAL = { top_p: 1, top_k: 0, typical: 1, tfs: 1, top_a: 0, min_p: 0, rep_pen: 1, rep_pen_range: 0, rep_pen_slope: 1, xtc_threshold: 0.1, xtc_probability: 0, nsigma: 0, smoothing_factor: 0, dry_multiplier: 0, dry_penalty_last_n: 0 };
+
+export function koboldBody(body, bannedPhrases = "") {
+  const out = { ...body };
+  for (const [k, v] of Object.entries(KOBOLD_NEUTRAL)) if (out[k] == null) out[k] = v;
+  out.mirostat = out.mirostat_mode ?? 0;
+  if (out.dynatemp_min > 0 || out.dynatemp_max > 0) {
+    out.temperature = (out.dynatemp_min + out.dynatemp_max) / 2;
+    out.dynatemp_range = (out.dynatemp_max - out.dynatemp_min) / 2;
+  }
+  out.sampler_order = KOBOLDCPP_ORDER;
+  out.trim_stop = true;
+  const bans = [...new Set(String(bannedPhrases || "").split("\n").map((s) => s.trim()).filter((s) => s.length >= 2))];
+  if (bans.length) out.banned_strings = bans;
+  return out;
+}
+
+/* KoboldCpp keeps writing after the connection closes, so a stopped reply
+   tells it to stop, as SillyTavern's server does (/api/extra/abort). By the
+   request's own key: without one it stops whatever is running, or nothing at
+   all while another request waits, and with one a request still waiting is
+   dropped when its turn comes. */
+function koboldAbort(ep, headers, genkey) {
+  send(`${ep.base.replace(/\/v1$/, "")}/api/extra/abort`, { method: "POST", headers, body: JSON.stringify({ genkey }) }).catch(() => {});
 }
 
 /* ---------- pictures in a message ----------
@@ -859,14 +893,93 @@ export function sentSampler(settings) {
   return { style, ep, sent: samplerBody(style, ep) };
 }
 
+/* ---------- what thinking control a model has ----------
+
+   Models differ: some never think, some have a switch, some take an amount,
+   some cannot stop. This says which one the active model is, for the picker
+   and for the request:
+
+     levels   the amounts it takes, [] when it is only on or off
+     off      whether it can be switched off
+     fixed    why there is nothing to choose, else "" */
+const LEVELS = ["low", "medium", "high"];
+const SWITCH = { levels: [], off: true, fixed: "" };
+const STEPS = { levels: LEVELS, off: false, fixed: "" };
+const ALWAYS = { levels: [], off: false, fixed: "Always on for this model" };
+const noThinking = (fixed) => ({ levels: [], off: true, fixed });
+
+export function thinkingControl(settings) {
+  const ep = endpointFor(settings);
+  const model = String(activeModel(settings) || "").replace(/^models\//, "");
+  if (ep.protocol === "text") {
+    const tpl = textTemplateOf(ep.provider);
+    return canThink(tpl) ? SWITCH : noThinking(`No switch in the ${tpl.name} format`);
+  }
+  if (!model) return SWITCH;
+  if (ep.protocol === "anthropic") return CLAUDE_ADAPTIVE.test(model) ? { ...STEPS, off: !!claudeOff(model) } : noThinking("No switch for this model");
+  if (ep.src === "openrouter") {
+    const r = catalogueReasoning(model, ep.provider);
+    if (r === undefined) return SWITCH;
+    if (!r) return noThinking("This model does not think");
+    return r.levels.length || r.off ? { ...r, fixed: "" } : ALWAYS;
+  }
+  if (ep.src === "google") {
+    if (!/gemini-(2\.5|[3-9]|flash|pro)/.test(model) || /-image/.test(model)) return noThinking("No switch for this model");
+    if (/gemini-(flash|pro)/.test(model)) return SWITCH; // "-latest": the version, and so its levels, is unknown
+    return { ...STEPS, levels: /gemini-3-pro/.test(model) ? ["low", "high"] : LEVELS, off: /flash/.test(model) };
+  }
+  if (ep.src === "nova-bridge") return bridgeThinking(model);
+  if (ep.src === "local") {
+    const name = localServerOf(ep.base)?.model || model;
+    const tpl = INSTRUCT_TEMPLATES.find((t) => t.name === templateForModel(name));
+    return !tpl || canThink(tpl) || thinkDirective(name, true) ? SWITCH : noThinking("This model does not think");
+  }
+  if (EFFORT_MODELS.test(model)) return STEPS;
+  if (thinkDirective(model, true)) return SWITCH;
+  return /reason|think|magistral|(^|[/-])r1/i.test(model) ? ALWAYS : noThinking("No switch for this model");
+}
+
+/* Nova Bridge: the services whose request carries an amount (subBridge.js,
+   bridge.mjs); the others think as their own app or the picked row says. */
+function bridgeThinking(model) {
+  const slash = model.indexOf("/");
+  const id = model.slice(slash + 1);
+  const service = slash > 0 ? model.slice(0, slash) : /^claude/i.test(id) ? "claude" : /^(gpt|codex|o\d)/i.test(id) ? "codex" : "antigravity";
+  if (["claude", "codex", "chatgpt", "openai", "zed"].includes(service)) return STEPS;
+  const tiered = /-(low|medium|high)$/i.test(id) || /^gemini-4-argon/i.test(id);
+  if (service === "antigravity" && /^gemini-(2\.5|[3-9])/i.test(id) && !tiered) return STEPS;
+  return noThinking("Set by the model you pick");
+}
+
+/* The saved choice as this model can take it: false, true (its own amount)
+   or a level. A model that cannot stop thinking gets its least for "off". */
+export function thinkingFor(settings, control = thinkingControl(settings)) {
+  const v = thinkingValue(settings);
+  if (!v) return control.off ? false : control.levels[0] || true;
+  return typeof v === "string" && !control.levels.includes(v) ? true : v;
+}
+
+/* Thinking counts against the reply's cap, so it gets room on top. */
+const claudeRoom = (model, think) => (!CLAUDE_ADAPTIVE.test(model) ? 0 : think === "high" ? 12000 : think ? 6000 : 2000);
+function thinkingRoom(ep, model, think) {
+  if (ep.protocol === "anthropic") return claudeRoom(model, think);
+  if (ep.src === "google" || (ep.src === "nova-bridge" && /gemini/i.test(model))) return think === "high" ? 12000 : googleThinkingRoom(think);
+  if (!think) return 0;
+  if (ep.src === "local") return LOCAL_THINKING_ROOM;
+  return { low: 1200, high: 8000 }[think] || 3000;
+}
+
+/* OpenRouter's own field. A model that cannot stop refuses `enabled: false`. */
+function openRouterReasoning(model, think, provider) {
+  if (typeof think === "string") return { effort: think };
+  if (think) return { enabled: true };
+  const r = catalogueReasoning(model, provider);
+  return r && !r.off ? (r.levels.length ? { effort: r.levels[0] } : {}) : { enabled: false };
+}
+
 export function streamChat(opts) {
   const ep = endpointFor(opts.settings);
-  const thinking = thinkingOn(opts.settings);
-  const maxTokens = genParams(opts.settings).max_tokens;
-  const room = ep.protocol === "anthropic"
-    ? (CLAUDE_ADAPTIVE.test(activeModel(opts.settings)) ? thinking ? 6000 : 2000 : 0)
-    : ep.src === "google" ? googleThinkingRoom(thinking) : thinking ? 1200 : 0;
-  const cap = maxTokens + room;
+  const cap = genParams(opts.settings).max_tokens + thinkingRoom(ep, activeModel(opts.settings) || "", thinkingFor(opts.settings));
   return modelActivityRequest(opts, streamChatRequest, cap);
 }
 
@@ -906,15 +1019,15 @@ export function prefillMode(settings) {
   return CLAUDE_ADAPTIVE.test(activeModel(settings) || "") ? "user" : true;
 }
 
-async function streamChatRequest({ settings, messages, onToken, onReasoning, onStatus, signal, sessionId, names }) {
+async function streamChatRequest({ settings, messages, onToken, onReasoning, onStatus, onStats, signal, sessionId, names }) {
   const ep = endpointFor(settings);
   if (!activeModel(settings)) throw new Error(noModel(ep));
   messages = postProcess(messages, promptProcessingFor(settings, ep));
   if (ep.protocol === "anthropic") return streamAnthropic({ settings, ep, messages, onToken, onReasoning, signal });
   if (ep.src === "google") return streamGoogle({ settings, ep, messages, onToken, onReasoning, signal });
-  if (ep.protocol === "text") return streamTextCompletion({ settings, ep, messages, onToken, onReasoning, signal, names });
+  if (ep.protocol === "text") return streamTextCompletion({ settings, ep, messages, onToken, onReasoning, onStats, signal, names });
   const style = genParams(settings);
-  const thinking = thinkingOn(settings);
+  const thinking = thinkingFor(settings);
   const { src, base, key } = ep;
   const isLocal = src === "local";
   const isGoogle = src === "google";
@@ -932,7 +1045,10 @@ async function streamChatRequest({ settings, messages, onToken, onReasoning, onS
      own room, or it eats the reply's budget and the visible answer is empty
      or truncated. */
   Object.assign(body, samplerBody(style, ep));
-  body.max_tokens = style.max_tokens + (isGoogle ? googleThinkingRoom(thinking) : thinking ? 1200 : 0);
+  body.max_tokens = style.max_tokens + thinkingRoom(ep, body.model, thinking);
+  /* a local context gives the reply what the prompt left, as in localTextRequest */
+  const ctx = isLocal ? localServerOf(base)?.ctx : null;
+  if (ctx) body.max_tokens = Math.max(128, Math.min(body.max_tokens, ctx - messages.reduce((n, m) => n + msgTokens(m), 0) - 8));
   const tuned = style.tuned;
 
   /* OpenRouter's switch for models that expose one. Sent on the request as
@@ -940,7 +1056,10 @@ async function streamChatRequest({ settings, messages, onToken, onReasoning, onS
      model: some read only one, some only the other. Sent to every model,
      because a list of the ones that think was always a release behind (MiMo,
      newer GLMs); OpenRouter drops the field for a model with no switch. */
-  if (isOR) body.reasoning = thinking ? {} : { enabled: false };
+  if (isOR) body.reasoning = openRouterReasoning(body.model, thinking, ep.provider);
+  else if (typeof thinking === "string") body.reasoning_effort = thinking;
+  /* llama.cpp, KoboldCpp and vLLM hand this to the model's own chat template */
+  if (isLocal) body.chat_template_kwargs = { enable_thinking: !!thinking };
 
   /* ---------- provider routing ----------
 
@@ -1300,6 +1419,11 @@ async function completeJsonRequest({ settings, system, user, signal, onReasoning
     });
     return parseJsonReply(text, out?.finishReason);
   }
+  if (ep.protocol === "text") {
+    let n = 0;
+    const out = await helperText({ settings, ep, system: sys, user, maxTokens: budget.bodyMax, temperature: 0.8, signal, json: true, onReasoning, onProgress: (t) => { n += t.length; onProgress?.(n); } });
+    return parseJsonReply(out.text, out.finishReason);
+  }
 
   let res;
   try {
@@ -1327,7 +1451,7 @@ async function completeJsonRequest({ settings, system, user, signal, onReasoning
            card's, which was the other half of the same bug. */
         max_tokens: budget.bodyMax,
         stream: true,
-        ...(isOR ? { reasoning: thinking ? budget.effort ? { effort: budget.effort } : {} : { enabled: false } } : {}),
+        ...(isOR ? { reasoning: thinking ? budget.effort ? { effort: budget.effort } : {} : openRouterReasoning(model, false, ep.provider) } : {}),
         /* the bridge and OpenAI-format reasoning ids take an effort level; off is the lowest */
         ...(budget.effort && !isOR && !isGoogle && (src === "nova-bridge" || EFFORT_MODELS.test(model))
           ? { reasoning_effort: settings.writerThinking !== false ? budget.effort : "low" } : {}),
@@ -1447,6 +1571,8 @@ export async function fetchOpenAIModels(base, key, query = "") {
         pricing,
         /* OpenRouter dates the models it is withdrawing */
         expires: m.expiration_date || null,
+        /* OpenRouter's thinking control (thinkingControl) */
+        reasoning: m.reasoning ? { off: !m.reasoning.mandatory, levels: LEVELS.filter((x) => m.reasoning.supported_efforts?.includes(x)) } : null,
         free: id.endsWith(":free") || (!!pricing && pricing.prompt === 0 && pricing.completion === 0),
       };
     });
@@ -1475,6 +1601,19 @@ export function textModels(list) {
    change weekly. It needs no key. */
 export const CATALOGUE = new Map();
 
+/* id → what OpenRouter says of its thinking (null: it has none), from the
+   catalogue or the list saved on the device; undefined when neither has it. */
+const REASONING = new Map();
+const learnReasoning = (list) => { for (const m of list || []) if ("reasoning" in m) REASONING.set(m.id, m.reasoning); };
+let savedRead = null;
+function catalogueReasoning(model, provider) {
+  if (!REASONING.has(model) && provider?.id && savedRead !== provider.id) {
+    savedRead = provider.id;
+    learnReasoning(savedProviderModels(provider));
+  }
+  return REASONING.get(model);
+}
+
 /* One catalogue per kind of model: "text" (what a chat can use), "image" or
    "speech" (exactly what OpenRouter lists for that output). `fresh` asks
    again now. */
@@ -1485,6 +1624,7 @@ export function loadCatalogue(kind = "text", { fresh = false } = {}) {
   const promise = kind === "text" ? fetchOpenAIModels(base).then(textModels) : fetchOpenAIModels(base, "", `?output_modalities=${encodeURIComponent(kind)}`);
   const entry = { at: Date.now(), promise };
   CATALOGUE.set(kind, entry);
+  if (kind === "text") promise.then(learnReasoning, () => {});
   promise.catch(() => { if (CATALOGUE.get(kind) === entry) CATALOGUE.delete(kind); });
   return promise;
 }
@@ -1618,7 +1758,7 @@ export function fetchProviderModels(provider, { fresh = false, kind = "text" } =
 
 /* OpenAI-format reasoning models that take an effort level; anything else
    could reject the field, so it is sent only to these ids. */
-const EFFORT_MODELS = /(^|\/)(o[1-9](-|$)|gpt-5|gpt-oss)/i;
+const EFFORT_MODELS = /(^|\/)(o[1-9](-|$)|gpt-[5-9]|gpt-oss)/i;
 const stripThink = (s) => String(s || "").replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/gi, "").trim();
 
 export function completionOutputBudget(settings, maxTokens, effort = "inherit") {
@@ -1634,7 +1774,7 @@ export function completeText(opts) {
   return modelActivityRequest(opts, completeTextRequest, cap);
 }
 
-async function completeTextRequest({ settings, system, user, maxTokens = 900, signal, temperature = 0.3, stream = false, onProgress, onResponse, onReasoning, reasoningEffort = "low" }) {
+async function completeTextRequest({ settings, system, user, maxTokens = 900, signal, temperature = 0.3, stream = false, onProgress, onResponse, onReasoning, onStats, reasoningEffort = "low" }) {
   const ep = endpointFor(settings);
   if (!activeModel(settings)) throw new Error(noModel(ep));
   const { src, key } = ep;
@@ -1660,6 +1800,7 @@ async function completeTextRequest({ settings, system, user, maxTokens = 900, si
     });
     return { text: text.trim(), servedBy: res.servedBy, cost: null, tokensIn: res.tokensIn, tokensOut: res.tokensOut, finishReason: res.finishReason || null };
   }
+  if (ep.protocol === "text") return helperText({ settings, ep, system: sys, user, maxTokens, temperature, signal, onProgress, onResponse, onReasoning, onStats });
   /* Claude through OpenRouter caches only what is marked; the system prompt is the long, repeated part */
   const cacheable = isOR && /(^|\/)(anthropic|claude)/i.test(model);
   const body = {
@@ -1783,6 +1924,11 @@ export function anthropicHeaders(key, custom = false) {
    that are not Claude's (a relay in front of something else) get neither
    rule and are sent the plain sampler. */
 const CLAUDE_ADAPTIVE = /^claude-(fable|mythos|opus-(5|4-[6-9])|sonnet-(5|4-6)|haiku-5)/;
+
+/* What turns a Claude model's thinking off; null for one that always thinks
+   and refuses to be told not to (Fable, Mythos, Opus 5.5, Sonnet 5.6 and later). */
+const claudeOff = (model) => (/^claude-sonnet-5-5/.test(model) ? { type: "between_tools" }
+  : /^claude-(opus-4-[6-9]|sonnet-4-6|(opus|sonnet)-5(-\d{8})?$|haiku-5-5)/.test(model) ? { type: "disabled" } : null);
 const CLAUDE_NO_SAMPLING = /^claude-(fable|mythos|opus-(5|4-[78])|sonnet-5|haiku-5)/;
 
 /* OpenAI-shaped messages to Anthropic's: system turns lifted out, same-role
@@ -1877,7 +2023,7 @@ export async function anthropicRequest({ ep, model, system = "", messages, maxTo
   const body = {
     model,
     /* thinking on these models counts against the cap, so it gets room */
-    max_tokens: maxTokens + (adaptive ? (thinking ? 6000 : 2000) : 0),
+    max_tokens: maxTokens + claudeRoom(model, thinking),
     messages: conv.messages,
     stream: true,
   };
@@ -1885,11 +2031,11 @@ export async function anthropicRequest({ ep, model, system = "", messages, maxTo
   if (sys) body.system = cacheSystem ? [{ type: "text", text: sys, cache_control: { type: "ephemeral" } }] : sys;
   Object.assign(body, anthropicSampling(model, { temperature, topP, topK }));
   /* On: think as much as it likes, with a readable summary for the thinking
-     panel. Off: the lowest effort, which is as close to off as the newest
-     models allow, and fast. */
+     panel. Off: the lowest effort, and no thinking where the model allows it. */
   if (adaptive) {
     if (thinking) body.thinking = { type: "adaptive", display: "summarized" };
-    else body.output_config = { effort: "low" };
+    else if (claudeOff(model)) body.thinking = claudeOff(model);
+    if (!thinking || typeof thinking === "string") body.output_config = { effort: thinking || "low" };
   }
 
   const custom = ep.preset.id === "custom";
@@ -1976,7 +2122,7 @@ function streamAnthropic({ settings, ep, messages, onToken, onReasoning, signal 
     temperature: style.temperature,
     topP: tuned ? tuned.top_p : null,
     topK: tuned ? tuned.top_k : 0,
-    thinking: thinkingOn(settings),
+    thinking: thinkingFor(settings),
     signal,
     onText: onToken,
     onThinking: onReasoning,
@@ -2034,8 +2180,10 @@ export function toGoogleContents(messages, model = "", { useSystem = true } = {}
 export function googleThinkingConfig(model, on) {
   const m = String(model || "");
   const known = /^gemini-2\.5-(flash|pro)/.test(m) && !/-image/.test(m) || /^gemini-3[.\d]*-(flash|pro)/.test(m);
+  if (!known && typeof on === "string" && /gemini-[4-9]/.test(m)) return { includeThoughts: true, thinkingLevel: on };
   if (!known) return /gemini-(\d|flash|pro)/.test(m) && !/gemini-(1|2\.0)/.test(m) && on ? { includeThoughts: true } : null;
-  if (on) return { includeThoughts: true };
+  if (on === true) return { includeThoughts: true };
+  if (on) return { includeThoughts: true, ...(/gemini-2/.test(m) ? { thinkingBudget: { low: 1024, medium: 4096, high: 8192 }[on] } : { thinkingLevel: on }) };
   if (/gemini-3[.\d]*-pro/.test(m)) return { includeThoughts: false, thinkingLevel: "low" };
   if (/gemini-3[.\d]*-flash/.test(m)) return { includeThoughts: false, thinkingLevel: /gemini-3\.7-flash/.test(m) ? "low" : "minimal" };
   if (/pro/.test(m)) return { includeThoughts: false, thinkingBudget: 128 };
@@ -2048,9 +2196,9 @@ async function streamGoogle({ settings, ep, messages, onToken, onReasoning, sign
   const style = genParams(settings);
   const tuned = style.tuned;
   const model = activeModel(settings).replace(/^models\//, "");
-  const thinking = thinkingOn(settings);
+  const thinking = thinkingFor(settings);
   const { contents, system } = toGoogleContents(messages, model, { useSystem: usesSystem(settings) });
-  const generationConfig = { candidateCount: 1, maxOutputTokens: style.max_tokens + googleThinkingRoom(thinking) };
+  const generationConfig = { candidateCount: 1, maxOutputTokens: style.max_tokens + thinkingRoom(ep, model, thinking) };
   if (!/gemini-3\.[67]-flash|gemini-3\.5-flash-lite/.test(model)) {
     generationConfig.temperature = style.temperature;
     if (tuned) {
@@ -2129,14 +2277,107 @@ async function streamGoogle({ settings, ep, messages, onToken, onReasoning, sign
    the provider's instruct template (instruct.js) at /completions, the way
    SillyTavern's Text Completion connection sends it. The sampler is the
    same as the chat path's, local names included. */
-async function streamTextCompletion({ settings, ep, messages, onToken, onReasoning, signal, names }) {
+async function streamTextCompletion({ settings, ep, messages, onToken, onReasoning, onStats, signal, names, until }) {
   const style = genParams(settings);
+  const thinking = !!thinkingFor(settings) && canThink(textTemplateOf(ep.provider));
+  const sampler = samplerBody(style, ep);
+  sampler.max_tokens += thinkingRoom(ep, activeModel(settings), thinking);
+  return localTextRequest({
+    settings, ep, messages, names, signal, onToken, onReasoning, onStats,
+    sampler, thinking, until,
+  });
+}
+
+/* A server that keeps the prompt it last read only has to read what comes
+   after the part it knows. So the next turn's prompt can be read ahead, up
+   to `until` (the text standing where the next message will go), and the
+   reply then starts after reading that message alone. */
+export function canReadAhead(settings) {
+  const ep = endpointFor(settings);
+  return ep.src === "local" && ep.protocol === "text" && ["koboldcpp", "llama.cpp"].includes(localServerOf(ep.base)?.kind);
+}
+export function readAhead({ settings, messages, until, names, signal }) {
+  const ep = endpointFor(settings);
+  return streamTextCompletion({ settings, ep, messages: postProcess(messages, promptProcessingFor(settings, ep)), names, signal, until, onToken: () => {} });
+}
+
+/* The template a text-completion provider uses: the one picked, or, for a
+   local server left on automatic, the one its loaded model's name points to. */
+export function textTemplateOf(provider) {
+  if (isLocalProvider(provider) && provider.instructAuto !== false) {
+    const name = templateForModel(localServerOf(provider.base)?.model);
+    const t = name && INSTRUCT_TEMPLATES.find((x) => x.name === name);
+    if (t) return t;
+  }
+  return templateOf(provider);
+}
+
+/* A helper's request (summary, tracker, card writer) on a text-completion
+   server: the same path as a reply, as SillyTavern sends its background
+   prompts, with the helper's own length and temperature and no thinking. */
+/* The penalties that keep prose from repeating also wear down the quotes,
+   brackets and keys a structured answer has to repeat, and the names and
+   numbers a note has to copy ("38 to 43" came back in Hindi digits). Notes
+   are the requests at a low temperature. */
+const NO_PENALTIES = { rep_pen: 1, repetition_penalty: 1, dry_multiplier: 0, frequency_penalty: 0, presence_penalty: 0 };
+async function helperText({ settings, ep, system, user, maxTokens, temperature, signal, json = /\bJSON\b/.test(system), onProgress, onResponse, onReasoning, onStats }) {
+  let text = "";
+  const sampler = { ...samplerBody(genParams(settings), ep), temperature, max_tokens: maxTokens, ...((json || temperature < 0.5) && NO_PENALTIES) };
+  const res = await localTextRequest({
+    settings, ep, signal, onReasoning, onStats, sampler,
+    messages: [{ role: "system", content: system }, { role: "user", content: user }],
+    onToken: (t) => { if (!text) onResponse?.(); text += t; onProgress?.(t); },
+  });
+  return { text: stripThink(text).trim(), finishReason: res.finishReason || null, servedBy: null, cost: null, tokensIn: res.tokensIn, tokensOut: res.tokensOut };
+}
+
+/* One text-completion request, for a reply or a helper (summary, tracker,
+   card writer), written with the provider's template and sent the way
+   SillyTavern sends KoboldCpp. Reports its stage as it goes through
+   onStats: reading the prompt, thinking, writing, with tokens and speed. */
+async function localTextRequest({ settings, ep, messages, names, signal, onToken, onReasoning, onStats, sampler, thinking = false, until }) {
   const model = activeModel(settings);
-  const { prompt, stop } = renderInstruct(postProcess(messages, "merge"), templateOf(ep.provider), names || {});
-  const body = { model, prompt, stream: true, ...samplerBody(style, ep) };
+  const local = ep.src === "local";
+  const tpl = textTemplateOf(ep.provider);
+  const { prompt: whole, stop, inThought } = renderInstruct(postProcess(messages, "merge"), tpl, names || {}, { thinking });
+  /* the space before the mark belongs to the next message's first token */
+  const ahead = until && whole.slice(0, Math.max(0, whole.indexOf(until))).trimEnd();
+  if (until && !ahead) return;
+  /* KoboldCpp puts an empty thought at the very start of a Gemma 4 prompt that
+     has no thought mark (gpttype_adapter.cpp), and then nothing it kept fits.
+     A read-ahead stops before the reply's mark, so it ends on one of its own. */
+  const prompt = until ? ahead + (tpl.reasoning_off?.startsWith("<|channel>") ? "<|channel>" : "") : whole;
+  let body = { model, prompt, stream: true, ...sampler };
+  if (local) body = { ...koboldBody(body, settings?.bannedPhrases), genkey: uid() };
+  /* KoboldCpp drops the start of a prompt that leaves no room for the reply,
+     and the start is the card: the reply gets what the context has left,
+     by the server's own count (a guess from characters runs high and
+     starved replies to the floor) */
+  const ctx = local ? localServerOf(ep.base)?.ctx : null;
+  const counted = local && !until ? await countLocalTokens(ep.base, ep.key, prompt) : null;
+  const promptTokens = counted || Math.ceil(prompt.length / 3);
+  if (ctx && body.max_tokens) body.max_tokens = Math.max(128, Math.min(body.max_tokens, ctx - promptTokens - 8));
+  if (until) body.max_tokens = 1;
   if (stop.length) body.stop = stop;
   const headers = { "Content-Type": "application/json" };
   if (ep.key) headers.Authorization = `Bearer ${ep.key}`;
+  const onAbort = () => koboldAbort(ep, headers, body.genkey);
+  if (local) signal?.addEventListener("abort", onAbort, { once: true });
+  /* how long the prompt should take, from the server's last measured speed */
+  const info = local ? localServerOf(ep.base) : null;
+  const stats = { stage: "prompt", promptTokens: counted || Math.round(prompt.length / 3.6), estimated: !counted, ppSpeed: info?.perf?.ppSpeed || 0, tokens: 0, thinkTokens: 0, tps: 0, at: Date.now() };
+  const report = () => onStats?.({ ...stats });
+  report();
+  try {
+    const res = await readTextCompletion({ ep, settings, body, headers, model, signal, onToken, onReasoning, inThought, stats, report });
+    if (local && !until) fetchLocalPerf(ep.base, ep.key).then((perf) => { if (perf && onStats) onStats({ ...stats, stage: "done", promptTokens: perf.promptTokens || stats.promptTokens, tps: perf.speed || stats.tps, ppSpeed: perf.ppSpeed }); });
+    return res;
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+async function readTextCompletion({ ep, settings, body, headers, model, signal, onToken, onReasoning, inThought = false, stats = null, report = () => {} }) {
   const t0 = Date.now();
   let ttfb = null, ttft = null;
   let res;
@@ -2154,11 +2395,26 @@ async function streamTextCompletion({ settings, ep, messages, onToken, onReasoni
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
-  const think = makeThinkFilter();
+  const think = makeThinkFilter({ inside: inThought });
   let buffer = "", finishReason = null, sawThinking = false, usage = null;
+  /* a local server sends one token per frame, so frames count tokens */
+  let firstAt = 0, lastReport = 0;
+  const tick = (stage) => {
+    if (!stats) return;
+    const now = Date.now();
+    if (!firstAt) firstAt = now;
+    if (stage === "thinking") stats.thinkTokens++; else stats.tokens++;
+    const n = stats.tokens + stats.thinkTokens;
+    stats.stage = stage;
+    stats.tps = n > 1 ? (n - 1) / ((now - firstAt) / 1000) : 0;
+    if (now - lastReport > 250 || n === 1) { lastReport = now; report(); }
+  };
   const emit = (t) => {
     const out = think.push(t);
-    if (out.reasoning) { sawThinking = true; onReasoning?.(out.reasoning); }
+    /* a piece held back as a possible tag brings neither, so the stage stays as it is */
+    tick(out.text ? "writing" : out.reasoning?.trim() ? "thinking" : stats?.stage);
+    /* Gemma 4's empty thought channel leaves a bare newline: not thinking */
+    if (out.reasoning && (sawThinking || out.reasoning.trim())) { sawThinking = true; onReasoning?.(out.reasoning); }
     if (out.text) { if (ttft === null) ttft = Date.now() - t0; onToken(out.text); }
   };
   const read = (line) => {
@@ -2185,7 +2441,7 @@ async function streamTextCompletion({ settings, ep, messages, onToken, onReasoni
   }
   if (buffer) read(buffer);
   const tail = think.flush();
-  if (tail.reasoning) { sawThinking = true; onReasoning?.(tail.reasoning); }
+  if (tail.reasoning && (sawThinking || tail.reasoning.trim())) { sawThinking = true; onReasoning?.(tail.reasoning); }
   if (tail.text) onToken(tail.text);
   return {
     finishReason, sawThinking, servedBy: null, ttft, ttfb, cost: null,

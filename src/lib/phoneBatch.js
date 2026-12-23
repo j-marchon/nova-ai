@@ -6,7 +6,7 @@ import {
   TX_CATEGORIES, cleanHandle, cleanMedia, closenessOf, isCloser, officialTier, planDm, threadState, threadStreak, cleanTraits, emptyHandset, normalizeHandset, parseCount, phoneAccounts, receive, repliesAfter, setMe, slug, traitsOf, transfer, visiblePhone,
 } from "./phone.js";
 import { LEGACY_REPLY_MINUTES, SKIP_MINUTES, STORY_MINUTES, ageUnits, clockNowOf, clockOf, legacyMinutes, phoneGapOf, spanLabel, syncMessagesOf } from "./phoneClock.js";
-import { sceneHead } from "./memory.js";
+import { newestMemory, sceneHead } from "./memory.js";
 import { applyEvent, birthStats, clampModelNumber, newPot, ownPostPot, ownReplySlots, responseChance, rng, statsOf } from "./phoneStats.js";
 import { scopeOf } from "./scope.js";
 import { PHONE_VOICE, TYPING_FIELD, typed } from "./phoneVoice.js";
@@ -1389,11 +1389,11 @@ export function phoneBatch({ mode = "refresh", handset, chat, persona, userName,
 
   /* [Where the story stands], [Latest in the story], [Happening in the world] */
   const sceneLive = chat?.scene?.text?.trim() && (!chat.scene.lastId || msgs.some((x) => x.id === chat.scene.lastId));
-  const stands = sceneLive ? chat.scene.text.trim() : str(chat?.memory?.summary).trim();
+  const summary = str(chat?.memory?.summary).trim();
+  const stands = sceneLive ? chat.scene.text.trim() : newestMemory(summary, 800);
   if (stands) S.push(`[Where the story stands]\n${cut(stands, 800)}`);
   /* setup reads the chat's memory too: the summary of the story so far */
-  const summary = str(chat?.memory?.summary).trim();
-  if (m === "setup" && summary && summary !== stands) S.push(`[Story so far]\n${cut(summary, 1200)}`);
+  if (m === "setup" && summary && summary !== stands) S.push(`[Story so far]\n${newestMemory(summary, 1200)}`);
   if (syncText) S.push(`[The story since ${u}'s phone was last checked]\n${syncText}`);
   const latest = syncText ? "" : latestLines(msgs, u, charLabel, h.level === "lively" || m === "setup" ? 8 : 4, 2500);
   if (latest) S.push(`[Latest in the story]\n${latest}`);

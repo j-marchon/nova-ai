@@ -4,6 +4,7 @@ import {
   AI_SCHEMAS, DEFAULT_STUDIO_PROMPT, cardSystem, cardUser, coerceCard, coercePart, fullCard, partSystem, partUser,
   resultFill, writeCard,
 } from "../src/lib/cardStudio.js";
+import { cardChecks } from "../src/lib/cardChecks.js";
 import { ModelJsonError } from "../src/lib/json.js";
 
 const KINDS = ["personas", "characters", "universes"];
@@ -22,6 +23,15 @@ describe("cardSystem", () => {
     expect(sys).toContain("Write spare fiction.");
     expect(sys).not.toContain(DEFAULT_STUDIO_PROMPT);
     for (const key of ["appearance", "feelings", "shortGoals", "limits", "tags", "scenario", "questions"]) expect(sys).toContain(JSON.stringify(key));
+  });
+
+  /* a local model named the character after the app, and filled the card's system prompt, which replaces the preset's */
+  it("offers no name, and shows the on-request fields empty unless they are the part being written", () => {
+    const task = cardSystem("characters", { prompt: "Write." });
+    expect(task).not.toMatch(/\bNova\b/);
+    expect(task).toContain('"systemPrompt": ""');
+    expect(task).toContain('"postHistoryInstructions": ""');
+    expect(partSystem("characters", "systemPrompt", { prompt: "Write." })).toContain('"systemPrompt": "text"');
   });
 
   it("puts the brief in a delimited block, with the current card when rewriting", () => {
@@ -148,5 +158,40 @@ describe("writeCard", () => {
     const ask = vi.fn(async () => withFlag({ tagline: "New" }));
     expect(await writeCard({ kind: "characters", part: "tagline", brief: "darker", current: { name: "E", tagline: "Old" }, ask })).toEqual({ part: "tagline", value: "New" });
     await expect(writeCard({ kind: "characters", part: "tagline", ask: async () => withFlag({ other: 1 }) })).rejects.toThrow("The model did not return that part");
+  });
+});
+
+describe("cardChecks", () => {
+  const good = {
+    name: "Mara Voss",
+    description: { story: "Mara took over the ferry at Dunmore when Tobias drowned, and she still charges his crew nothing. " + "She counts the crossings aloud. ".repeat(40) },
+    personality: { shortGoals: "Get the Heron Street debt paid before Friday." },
+    scenario: "{{user}} missed the last boat.",
+    greetings: [
+      { label: "Rain", text: "*Mara holds out the wet rope.* “You say you can row. Take this.” *If you answer, she listens.*" },
+      { label: "Morning", text: "*The ticket window is shut.* “Come back at six.”" },
+    ],
+    exampleDialogs: ["Six crowns. Four if you carry the lamp.", "Ask Tobias. No, don't."],
+  };
+  const ids = (patch) => cardChecks({ ...good, ...patch }).map((c) => c.id);
+
+  it("finds nothing in a sound card, an empty one, or none", () => {
+    expect(cardChecks(good)).toEqual([]);
+    expect(cardChecks({ name: "New" })).toEqual([]);
+    expect(cardChecks(null)).toEqual([]);
+  });
+
+  it("finds each problem on its own", () => {
+    expect(ids({ description: "word soup in a long profile about Dunmore and Tobias ".repeat(300) })).toEqual(["long"]);
+    expect(ids({ personality: "Loves {{user}}. Protects {{user}}. Waits for {{user}} at Heron Street." })).toEqual(["user"]);
+    expect(ids({ greetings: good.greetings.slice(0, 1) })).toEqual(["openings"]);
+    expect(ids({ greetings: [...good.greetings, { text: "*Curious, you decide to follow her inside.*" }] })).toEqual(["plays-user"]);
+    expect(ids({ exampleDialogs: "<START>\n{{char}}: You say you can row. Take this. If you answer, she listens." })).toEqual(["echo"]);
+    expect(ids({ scenario: "Her voice is barely above a whisper." })).toEqual(["stock"]);
+    expect(ids({ description: "she is kind and quiet and likes long walks in the rain ".repeat(20), personality: "" })).toEqual(["names"]);
+  });
+
+  it("reads a card stored as text the same way", () => {
+    expect(ids({ personality: "{{user}} {{user}} {{user}} at Heron Street", exampleDialogs: "<START>\n{{char}}: No." })).toEqual(["user"]);
   });
 });

@@ -31,6 +31,13 @@ if (!process.versions.electron) {
     const win = new BrowserWindow({ show: false, useContentSize: true, width: 390, height: 844,
       webPreferences: { offscreen: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, partition: "nova-layout-check" } });
     const js = code => win.webContents.executeJavaScript(code);
+    // a phone: the touch rules (44px targets) apply to a coarse pointer only
+    const phone = async on => {
+      if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach("1.3");
+      await win.webContents.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: on, maxTouchPoints: 5 });
+      await win.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: on ? [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] : [] });
+      assert.equal(await js('matchMedia("(pointer: coarse)").matches'), on);
+    };
     const checkScrollingTabs = async selector => {
       const geometry = await js(`(() => {
         const row = document.querySelector(${JSON.stringify(selector)});
@@ -48,6 +55,7 @@ if (!process.versions.electron) {
     try {
       await win.loadURL(`http://127.0.0.1:${server.address().port}/`);
       await waitFor('document.querySelector(".nv-nav-dock")');
+      await phone(true);
       assert.equal(await js('document.querySelector(".nv-root").dataset.theme'), "dark");
       const edge = await js('getComputedStyle(document.querySelector(".nv-nav-dock")).borderTopColor');
       assert.notEqual(edge, "rgba(0, 0, 0, 0)", "AMOLED dock needs a faint visible edge");
@@ -71,10 +79,10 @@ if (!process.versions.electron) {
       await js('[...document.querySelectorAll("nav button")].find(el=>el.textContent.trim()==="Settings").click()');
       await waitFor('[...document.querySelectorAll("button")].some(el=>el.textContent==="Look")');
       await js('[...document.querySelectorAll("button")].find(el=>el.textContent==="Look").click()');
-      await waitFor('document.querySelector(\'input[type="range"][min="0.85"]\')');
+      await waitFor('document.querySelector(\'input[type="range"][min="0.7"]\')');
       await js('[...document.querySelectorAll("[role=radio]")].find(el=>el.textContent.trim()==="Off").click()');
-      for (const scale of process.env.NOVA_LAYOUT_NAV_ONLY ? [] : process.env.NOVA_MOTION_ONLY ? [1.25] : [.85, 1, 1.25]) {
-        await js(`{ const input=document.querySelector('input[type="range"][min="0.85"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'${scale}'); input.dispatchEvent(new Event('input',{bubbles:true})); }`);
+      for (const scale of process.env.NOVA_LAYOUT_NAV_ONLY ? [] : process.env.NOVA_MOTION_ONLY ? [1.25] : [.7, 1, 1.25]) {
+        await js(`{ const input=document.querySelector('input[type="range"][min="0.7"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'${scale}'); input.dispatchEvent(new Event('input',{bubbles:true})); }`);
         await waitFor(`document.documentElement.dataset.uiScale === '${scale}'`);
         await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
         await checkScrollingTabs('[aria-label="Settings tabs"]');
@@ -92,7 +100,7 @@ if (!process.versions.electron) {
             viewport:{width:rect.width,height:rect.height},keyboard:padding,rootPad,buttonHeights:buttons.map(r=>r.height) };
         })()`);
         assert.ok(result.dock.left >= -1 && result.dock.right <= result.width + 1, JSON.stringify(result));
-        assert.ok(Math.abs(result.viewport.width - result.width) < 2 && Math.abs(result.viewport.height - result.height) < 2, JSON.stringify(result));
+        assert.ok(Math.abs(result.viewport.width - result.innerWidth) < 2 && Math.abs(result.viewport.height - result.innerHeight) < 2, JSON.stringify(result));
         assert.ok(Math.abs(result.keyboard - 220) < 2 && result.rootPad === 0, JSON.stringify(result));
         assert.ok(Math.min(...result.buttonHeights) >= 44, JSON.stringify(result));
         console.log(`PASS: mobile ${result.width}x${result.height}, UI ${scale * 100}%, fixed surfaces, dock, keyboard inset and touch targets`);
@@ -106,6 +114,9 @@ if (!process.versions.electron) {
         await js('document.querySelector(\'.nv-screen button[aria-label="Close"]\').click()');
         await waitFor('!document.querySelector(".nv-screen")');
         await js('window.SpeechRecognition = class {}; document.querySelector(\'[data-chat-card] button[aria-label="New chat"]\').click()');
+        // no persona yet, so the chat asks what to call you first
+        await waitFor('document.querySelector(\'input[placeholder="What characters call you"]\')');
+        await js('[...document.querySelectorAll("button")].find(el=>el.textContent.trim()==="Use").click()');
         await waitFor('document.querySelector(".nv-chat-root") && document.querySelector(".nv-msg")');
         for (const width of [320, 390]) {
           win.setContentSize(width, 844);
@@ -174,16 +185,17 @@ if (!process.versions.electron) {
         await js('document.querySelector(\'button[aria-label="Go back"]\').click()');
         await waitFor('!document.querySelector(".nv-chat-root")');
         await js('[...document.querySelectorAll("nav button")].find(el=>el.textContent.trim()==="Settings").click()');
-        await waitFor('document.querySelector(\'input[type="range"][min="0.85"]\')');
+        await waitFor('document.querySelector(\'input[type="range"][min="0.7"]\')');
       }
       // Exercise the actual motion policy, rapid navigation and final geometry
       // at both phone and desktop widths, beyond the Off-mode layout matrix.
       for (const width of [390, 1280]) {
         win.setContentSize(width, 844);
+        await phone(width === 390);
         for (const label of ["Full motion", "Calm", "Off"]) {
           await js(`[...document.querySelectorAll('[role="radio"]')].find(el=>el.textContent.trim()===${JSON.stringify(label)}).click()`);
-          await js(`(async()=>{for(const name of ['Providers','Look','Memory','Look']){[...document.querySelectorAll('nav[aria-label="Settings tabs"] button')].find(el=>el.textContent===name).click();await new Promise(resolve=>requestAnimationFrame(resolve));}})()`);
-          await waitFor(`document.querySelector('input[type="range"][min="0.85"]')`);
+          await js(`(async()=>{for(const name of ['Model','Look','Memory','Look']){[...document.querySelectorAll('nav[aria-label="Settings tabs"] button')].find(el=>el.textContent===name).click();await new Promise(resolve=>requestAnimationFrame(resolve));}})()`);
+          await waitFor(`document.querySelector('input[type="range"][min="0.7"]')`);
           await js('new Promise(resolve=>setTimeout(resolve,750))');
           const state = await js(`(()=>{const nav=document.querySelector('nav[aria-label="Settings tabs"]');const selected=nav.querySelector('[aria-pressed="true"]');const marker=selected;const r=marker.getBoundingClientRect(),s=selected.getBoundingClientRect();return {label:'${label}',left:r.left,selectedLeft:s.left,offsetLeft:selected.offsetLeft,transform:marker.style.transform,scroll:nav.scrollLeft,offset:Math.abs(r.left-s.left),ghosts:document.querySelectorAll('[data-motion-ghost]').length,ghostDetails:[...document.querySelectorAll('[data-motion-ghost]')].map(e=>e.outerHTML.slice(0,500)),visibility:document.visibilityState,overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+2};})()`);
           assert.ok(state.offset<2,JSON.stringify(state)); assert.equal(state.ghosts,0,JSON.stringify(state)); assert.equal(state.overflow,false);

@@ -48,8 +48,8 @@ export const SLASH_COMMANDS = [
   },
   {
     name: "think",
-    syntax: "/think <on|off>",
-    description: "Toggle model thinking visibility",
+    syntax: "/think <off|on|low|medium|high>",
+    description: "Set how much the model thinks",
   },
   {
     name: "clear",
@@ -147,7 +147,7 @@ export function getHelpText() {
     "• /note <text>: Update the chat's Author's Note",
     "• /setvar <name> <val>: Set a chat variable",
     "• /getvar <name>: Get value of a chat variable",
-    "• /think <on|off>: Toggle model thinking visibility",
+    "• /think <off|on|low|medium|high>: Set how much the model thinks",
     "• /clear: Clear conversation messages",
     "• /branch <name>: Create a story branch checkpoint",
   ].join("\n");
@@ -256,10 +256,11 @@ export function executeSlashCommand({ name, args, argList }, context = {}) {
       let next;
       if (arg === "on") next = true;
       else if (arg === "off") next = false;
+      else if (["low", "medium", "high"].includes(arg)) next = arg;
       else next = !context.thinking;
 
       if (context.onToggleThinking) context.onToggleThinking(next);
-      const msg = `Model thinking visibility set to: ${next ? "ON" : "OFF"}`;
+      const msg = `Model thinking: ${next === true ? "on" : next || "off"}`;
       if (context.onSystemMessage) context.onSystemMessage(msg);
       return { handled: true, action: "think", value: next, message: msg };
     }

@@ -3,6 +3,7 @@ import { buildStMessages, exampleMessages, injectAtDepth, postProcess, squashSys
 import { lorePlace } from "../src/lib/lore.js";
 import { splitSystemAndTurns, toGeminiWebPrompt } from "../src/lib/subBridge.js";
 import { stPresetJson, stPresetOf } from "../src/lib/tavern.js";
+import { DEFAULT_PRESET } from "../src/lib/defaultPreset.js";
 import { googleThinkingConfig, toAnthropicMessages, toGoogleContents } from "../src/lib/api.js";
 
 const preset = stPresetOf({
@@ -49,6 +50,14 @@ describe("SillyTavern's prompt, built its way", () => {
   it("ends Impersonate with the preset's line and the idea, and a Claude reply with the prefill", () => {
     expect(roles(buildStMessages({ st: preset, fill, history, mode: "impersonate", direction: "a joke" })).at(-1)).toBe("system:[Write as Ana.]\nBuild it from this idea: a joke");
     expect(roles(buildStMessages({ st: preset, fill, history, prefill: true })).at(-1)).toBe("assistant:Sure:");
+  });
+
+  it("Nova's Default writes as the user without the reminder meant for the characters' replies", () => {
+    const sent = (more) => roles(buildStMessages({ st: DEFAULT_PRESET.st, fill, history, ...more })).join("\n");
+    const mine = sent({ mode: "impersonate", direction: "a joke" });
+    expect(mine).toMatch(/write Ana's next turn[^\]]*\]\nBuild it from this idea: a joke$/);
+    expect(mine).not.toContain("Continue the scene as");
+    for (const more of [{}, { swipe: true }, { mode: "continue" }]) expect(sent(more)).toContain("Continue the scene as");
   });
 
   it("injects by depth, order and role exactly as SillyTavern does", () => {
@@ -116,7 +125,7 @@ describe("text completion", () => {
   it("writes the turns with the template and opens the model's turn", () => {
     const r = renderInstruct([{ role: "system", content: "S" }, { role: "user", content: "Yo" }], INSTRUCT_TEMPLATES[0], { user: "Ana" });
     expect(r.prompt).toBe("<|im_start|>system\nS<|im_end|>\n<|im_start|>user\nYo<|im_end|>\n<|im_start|>assistant\n");
-    expect(r.stop).toEqual(["<|im_end|>", "<|im_start|>user", "\nAna:"]);
+    expect(r.stop).toEqual(["\nAna:", "<|im_end|>", "<|im_start|>user", "<|im_start|>assistant", "<|im_start|>system"]);
   });
 
   it("carries on inside a closing model turn (prefill, Continue)", () => {

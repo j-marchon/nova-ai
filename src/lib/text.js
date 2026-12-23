@@ -24,11 +24,15 @@ export function tidyRP(text) {
     .trim();
 }
 
+/* A reply cut off inside a tag (<subtext thought="She ask): the half tag, and
+   the quote mark just opened for it, would swallow whatever is written next. */
+export const dropHalfTag = (text) => text.replace(/((^|\s)["“*]+)?<\/?[a-z][^<>\n]*$/i, "$2");
+
 /* A reply stopped by the token cap ends mid-word. Cutting back to the last
    finished sentence reads as a pause instead of a glitch — but only when that
    leaves most of the reply intact, otherwise there is nothing left to keep. */
 export function trimToSentence(text) {
-  const t = text.trimEnd();
+  const t = dropHalfTag(text).trimEnd();
   /* an even count means every *action* in the string is closed */
   const closed = (s) => (s.split("*").length - 1) % 2 === 0;
 
@@ -86,6 +90,11 @@ export function hideNotes(text) {
   if (!s.includes("<!--")) return s;
   return s.replace(NOTE, "").replace(/<!--[\s\S]*$/, "").replace(/\n{3,}/g, "\n\n").trim();
 }
+
+/* A message as a one-line preview shows it: its words, without tags or a
+   card's code. */
+export const plainText = (text) =>
+  hideNotes(text).replace(/<(style|script|game)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, "").replace(/<\/?[a-z][^<>]*>/gi, "").trim();
 
 /* The notes on their own, so an edit of the visible text can put them back. */
 export function notesOf(text) {

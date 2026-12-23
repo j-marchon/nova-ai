@@ -18,6 +18,7 @@
    reply is the first thing to check. */
 
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -224,16 +225,16 @@ export function agySignInWindow() {
    finishReason }. Resolves { conversationId, answer }. */
 export async function agyChat({ prompt, model, conversation, signal, emit, open }) {
   if (!MODEL_OK.test(model)) throw Object.assign(new Error(`Unknown Antigravity model: ${model}`), { status: 400 });
-  if (running >= MAX_AT_ONCE) throw Object.assign(new Error("Antigravity is already writing two replies. Try again in a moment."), { status: 429 });
+  if (running >= MAX_AT_ONCE) throw Object.assign(new Error("Antigravity is already writing two replies. Try again in a moment."), { status: 503 }); // busy, not used up: a 429 switches accounts
   running++;
   let file = null;
   try {
     let text = prompt;
     if (text.length > MAX_PROMPT) {
       /* too long for a command line: agy reads it from a file in its folder */
-      file = path.join(scratch(), "conversation.txt");
+      file = path.join(scratch(), `conversation-${crypto.randomUUID()}.txt`);
       fs.writeFileSync(file, text, { mode: 0o600 });
-      text = "Read the file conversation.txt in the current folder. It holds instructions and a conversation. Follow the instructions and write the next assistant message. Output only that message.";
+      text = `Read the file ${path.basename(file)} in the current folder. It holds instructions and a conversation. Follow the instructions and write the next assistant message. Output only that message.`;
     }
     const { out, err } = await run([
       `-p=${text}`, "--output-format", "stream-json", "--model", model,

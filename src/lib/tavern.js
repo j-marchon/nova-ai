@@ -26,6 +26,7 @@
    variables have to change from turn to turn. */
 
 import { runMacros, stripComments } from "./macros.js";
+import { tagVoices } from "./storyVoice.js";
 
 const ROLES = ["system", "user", "assistant"];
 
@@ -302,10 +303,32 @@ function patternFor(rule, ctx) {
   });
 }
 
+/* `run` on a bubble's story text only: a preset's panels, its CSS and code
+   blocks sit out behind a tag and come back as they were.
+   shortcut: a preset that wraps the whole reply in one <div> counts as a panel, so nothing in it changes; look inside if presets like that turn up. */
+const PANEL = /<(\/?)(?:style|svg|div|details|table|section|pre)\b[^>]*>|```[\s\S]*?(?:```|$)/gi;
+function outsidePanels(text, run) {
+  const held = [];
+  let depth = 0, from = 0, at = 0, out = "";
+  const hold = (end) => { out += `<nv-held-${held.push(text.slice(from, end)) - 1}>`; at = end; };
+  for (const m of text.matchAll(PANEL)) {
+    const end = m.index + m[0].length;
+    if (m[1] === "/" ? !depth : depth && m[1] === undefined) continue;
+    if (!depth) { out += text.slice(at, m.index); from = m.index; }
+    if (m[1] === undefined) hold(end);
+    else if (!(depth += m[1] ? -1 : 1)) hold(end);
+  }
+  if (depth) hold(text.length);
+  return run(out + text.slice(at)).replace(/<nv-held-(\d+)>/g, (_, i) => held[i] ?? "");
+}
+
 /* One script on one text. The replacement takes $1, $<name> and {{match}}
    (the whole match), with the script's trim strings taken out of them; then,
    as in SillyTavern, its macros ({{char}}, {{user}}, variables) are run. */
 function runOne(text, rule, ctx) {
+  /* a built-in step, not a pattern: Nova's own speaker reading (storyVoice.js) */
+  if (rule.voices) return tagVoices(text, ctx || {});
+  if (rule.outside) return outsidePanels(text, (t) => applyRegex(t, rule.outside, "assistant", 0, ctx || {}));
   const re = regexOf(patternFor(rule, ctx));
   if (!re) return text;
   const macros = (s) => runMacros(s, { user: ctx?.user, char: ctx?.char, vars: ctx?.vars });

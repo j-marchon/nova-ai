@@ -117,9 +117,18 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
 
   /* the document saves itself a moment after it changes, and on leaving */
   const saved = useRef(story.text);
-  const flush = () => { if (docRef.current !== saved.current) { saved.current = docRef.current; const text = docRef.current; patch((s) => ({ ...s, text })); } };
+  const left = useRef(false);
+  const flush = () => {
+    const text = docRef.current;
+    const before = saved.current;
+    if (text === before) return;
+    saved.current = text;
+    /* a run that ends after the page was left never writes over a story edited since */
+    if (left.current) update((d) => (d.stories?.find((s) => s.id === storyId)?.text === before ? { ...d, stories: d.stories.map((s) => (s.id === storyId ? { ...s, text, updatedAt: Date.now() } : s)) } : d));
+    else patch((s) => ({ ...s, text }));
+  };
   useEffect(() => { const t = setTimeout(flush, SAVE_MS); return () => clearTimeout(t); }, [doc]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => flush(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { left.current = false; return () => { flush(); left.current = true; }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- undo and redo: one step per generation, one per burst of typing ---- */
   const hist = useRef({ past: [], future: [] });
@@ -143,6 +152,13 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
 
   /* ---- generating ---- */
   const [busy, setBusy] = useState(false);
+  /* the story was written to elsewhere (a run started before the page was reopened): shown here while nothing is unsaved */
+  useEffect(() => {
+    if (busy || story.text === saved.current || docRef.current !== saved.current) return;
+    remember(docRef.current);
+    saved.current = story.text;
+    setDoc(story.text);
+  }, [story.text]); // eslint-disable-line react-hooks/exhaustive-deps
   const [gen, setGen] = useState(null); // { phase, round, rounds, written, budget, thought, startedAt }
   const [thinking, setThinking] = useState("");
   const [now, setNow] = useState(0);
@@ -202,6 +218,7 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
     } finally {
       job.current = null;
       last.current = { before: base, after: docRef.current };
+      if (left.current) flush();
       setBusy(false);
       setGen(null);
       if (storyRef.current.settings.autoMemory) summarize();

@@ -1070,7 +1070,7 @@ async function chatClaude(payload, model, ctx) {
   if (!s?.loggedIn) throw new UpstreamError(s?.installed === false ? "Claude Code is not installed on the Bridge's computer." : "Claude Code is signed out. Connect Claude again in the Bridge window.", 401);
   const { system, prompt } = toClaudeCodePrompt(notesInline(payload.messages));
   ctx.status("Starting Claude");
-  await claudeChat({ system, prompt, model, signal: ctx.signal, emit: ctx.emit, open: ctx.open });
+  await claudeChat({ system, prompt, model, effort: ["low", "medium", "high"].includes(payload.reasoning_effort) ? payload.reasoning_effort : undefined, signal: ctx.signal, emit: ctx.emit, open: ctx.open });
 }
 
 async function chatAgy(payload, model, ctx) {
@@ -2046,6 +2046,14 @@ const header = (req, name, max = 200) => {
   return v.replace(/[\u0000-\u001f]/g, "").slice(0, max);
 };
 
+/* a device that last saw an older copy must not overwrite a newer one
+   blindly: it says which revision it based its upload on */
+function checkSyncBase(req) {
+  const base = req.headers["x-nova-base-rev"];
+  const rev = syncMeta().rev;
+  if (base != null && base !== "" && Number(base) !== rev) throw Object.assign(new UpstreamError("Another device synced since this one last did. Get its changes first.", 409), { rev });
+}
+
 async function receiveSync(req) {
   fs.mkdirSync(SYNC_DIR, { recursive: true, mode: 0o700 });
   const part = `${SYNC_FILE}.${crypto.randomUUID()}.part`;
@@ -2067,6 +2075,7 @@ async function receiveSync(req) {
       out.on("error", fail);
     });
     if (!/^\s*\{\s*"app"\s*:\s*"nova"/.test(head)) throw new UpstreamError("That is not a Nova backup.", 400);
+    checkSyncBase(req); // again: another device may have finished sending meanwhile
     const prev = syncMeta();
     const meta = {
       rev: (Number(prev.rev) || 0) + 1,
@@ -2102,15 +2111,14 @@ async function handleSync(req, res, pathname) {
     });
   }
   if (req.method === "PUT" && !data) {
-    /* a device that last saw an older copy must not overwrite a newer one
-       blindly: it says which revision it based its upload on */
-    const base = req.headers["x-nova-base-rev"];
-    const current = syncMeta().rev;
-    if (base != null && base !== "" && Number(base) !== current) {
+    try {
+      checkSyncBase(req);
+      return json(res, 200, await receiveSync(req));
+    } catch (e) {
+      if (e.status !== 409) throw e;
       req.resume();
-      return json(res, 409, { ...errorBody(409, "Another device synced since this one last did. Get its changes first."), rev: current });
+      return json(res, 409, { ...errorBody(409, e.message), rev: e.rev });
     }
-    return json(res, 200, await receiveSync(req));
   }
   return json(res, 405, errorBody(405, "Use GET or PUT."));
 }
@@ -2424,7 +2432,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
    This computer:   http://localhost:${PORT}/v1
    Other devices:   ${LAN && ip ? `${ip} (same network, approved in the Bridge window)` : "disabled (this computer only)"}
    Tailscale:       ${!LAN ? "disabled" : tailnetIp() ? `${tailnetIp()} (your devices, from anywhere)` : "not found (install it to reach this computer away from home)"}
-   Connected:       ${active.length ? active.join(", ") : "nothing yet — Nova → Settings → Nova Bridge"}
+   Connected:       ${active.length ? active.join(", ") : "nothing yet (Nova → Settings → Nova Bridge)"}
 `);
     if (process.platform === "win32") console.log("   If Windows asks whether Node.js may use the network, allow Private networks so your phone can reach it.\n");
   }, (e) => { console.error(`⚠️  ${e.message}`); process.exit(1); });

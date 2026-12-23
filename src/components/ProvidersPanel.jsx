@@ -1,14 +1,15 @@
 import { providerFetch } from "../lib/providerTransport.js";
 import { MotionList } from "./motion/MotionList.jsx";
-import { useEffect, useRef, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus, RefreshCw, Server, X, Zap } from "lucide-react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { Check, ChevronLeft, ChevronRight, CircleHelp, ExternalLink, Pencil, Plus, RefreshCw, Search, Server, X, Zap } from "lucide-react";
 import { AccBtn, Button, ConfirmDelete, Field, Modal, Segmented, TextArea, TextInput, SwapIcon } from "./ui.jsx";
-import { fetchProviderModels } from "../lib/api.js";
-import { findBridgeOnce, healthOf, pageHost, probe } from "../lib/bridgeFind.js";
+import { fetchProviderModels, textTemplateOf } from "../lib/api.js";
+import { findBridgeOnce, findKobold, healthOf, pageHost, probe } from "../lib/bridgeFind.js";
+import { LocalServerCard, SetupSteps, useLocalServer, useLocalServers } from "./LocalServer.jsx";
 import { SUBSCRIPTION_PROVIDERS } from "../lib/subBridge.js";
 import { INSTRUCT_TEMPLATES, instructFrom, templateOf } from "../lib/instruct.js";
 import {
-  CUSTOM, LOCAL_PRESETS, PROVIDERS, TAG_ORDER, activeProvider, bridgeTrusted, bridgeUrl, isLoopbackBase, isPrivateBase, learnBridge,
+  CUSTOM, LOCAL_PRESETS, PROVIDERS, TAG_ORDER, activeProvider, bridgeTrusted, bridgeUrl, isLocalProvider, isLoopbackBase, isPrivateBase, learnBridge,
   newProvider, patchProvider, presetForKey, presetForUrl, presetOf,
 } from "../lib/providers.js";
 
@@ -26,6 +27,7 @@ const maskKey = (k) => (!k ? "" : k.length <= 10 ? "••••" : `${k.slice(0
 /* `bridgeCard`: Nova Bridge's own card above the list (Settings shows it on
    its own tab instead) */
 export function ProvidersPanel({ settings, onChange, bridgeCard = true }) {
+  "use no memo"; // reads the local server cache while drawing (useLocalServers)
   const list = settings.providers || [];
   const active = activeProvider(settings);
   /* the provider being edited: { id, draft }, or null */
@@ -45,6 +47,9 @@ export function ProvidersPanel({ settings, onChange, bridgeCard = true }) {
     setEditing(null);
   };
 
+  /* a local server's row names the format its loaded model points to, so it redraws once that is known */
+  useLocalServers();
+
   return (
     <div className="space-y-3">
       {bridgeCard && <NovaBridgeCard settings={settings} onChange={onChange} />}
@@ -56,7 +61,7 @@ export function ProvidersPanel({ settings, onChange, bridgeCard = true }) {
           const pre = presetOf(p.preset);
           const isBridge = p.preset === "nova-bridge";
           const sub = p.preset === "custom"
-            ? `${hostOf(p.base)} · ${p.protocol === "anthropic" ? "Anthropic format" : p.protocol === "text" ? `Text completion · ${templateOf(p).name}` : "OpenAI format"}`
+            ? `${hostOf(p.base)} · ${p.protocol === "anthropic" ? "Anthropic format" : p.protocol === "text" ? `Text completion · ${textTemplateOf(p).name}` : "OpenAI format"}`
             : isBridge
             ? hostOf(p.base)
             : p.key ? maskKey(p.key) : "No key yet";
@@ -133,17 +138,28 @@ function AddProvider({ list, bridgeLan, onSave, onClose }) {
   const count = (id) => list.filter((p) => p.preset === id).length;
 
   return (
-    <Modal title={draft ? `Add ${presetOf(draft.preset) === CUSTOM ? "a custom address" : presetOf(draft.preset).name}` : "Add a provider"} onClose={onClose}>
+    <Modal title={draft ? `Add ${presetOf(draft.preset) === CUSTOM ? (draft.local ? "KoboldCpp" : "a custom address") : presetOf(draft.preset).name}` : "Add a provider"} onClose={onClose}>
       {!draft ? (
         <div className="space-y-4">
-          {TAG_ORDER.map((tag) => {
+          {TAG_ORDER.map((tag, i) => {
             const group = services.filter((p) => p.tag === tag);
-            return group.length ? (
-              <div key={tag} className="space-y-2">
-                <p className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">{tag}</p>
-                {group.map((p) => <ServiceRow key={p.id} name={p.name} sub={p.blurb} added={count(p.id)} onClick={() => pick(p.id)} />)}
-              </div>
-            ) : null;
+            return (
+              <Fragment key={tag}>
+                {group.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">{tag}</p>
+                    {group.map((p) => <ServiceRow key={p.id} name={p.name} sub={p.blurb} added={count(p.id)} onClick={() => pick(p.id)} />)}
+                  </div>
+                )}
+                {/* your own computer, right after the recommended one */}
+                {i === 0 && (
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">On your computer</p>
+                    <ServiceRow name="KoboldCpp" sub="A model running on your PC, found on your Wi-Fi" added={list.filter((p) => isLocalProvider(p)).length} onClick={() => setDraft(newProvider("custom", { name: "KoboldCpp", base: "", protocol: "text", local: true, instructAuto: true }, list))} />
+                  </div>
+                )}
+              </Fragment>
+            );
           })}
           <div className="space-y-2">
             <p className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">Anything else</p>
@@ -187,7 +203,88 @@ function ServiceRow({ name, sub, added, onClick }) {
 /* The fields for one provider. A listed service needs only its key; a custom
    one needs an address and the format it speaks, and may list models by hand
    for servers that do not publish their own. */
-function ProviderForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, onSwitch, isNew = false }) {
+function ProviderForm(props) {
+  /* a saved local server, or a new one picked as local (typing a home
+     address into Custom keeps the full form) */
+  const d = props.draft;
+  if (d.local === true || (!props.isNew && isLocalProvider(d))) return <LocalForm {...props} />;
+  return <RemoteForm {...props} />;
+}
+
+/* A server on your own machine: found on this device or the Wi-Fi, so there
+   is nothing to type. The address, the format and a password (only for a
+   KoboldCpp started with --password) are under More. */
+function LocalForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, isNew = false }) {
+  /* the search ends after more typing, so it patches the newest draft */
+  const latest = useRef(draft);
+  latest.current = draft;
+  const set = (patch) => setDraft({ ...latest.current, ...patch });
+  const { info, refresh } = useLocalServer(draft.base, draft.key);
+  const [looking, setLooking] = useState(false);
+  const [more, setMore] = useState(false);
+  const search = async () => {
+    setLooking(true);
+    try {
+      const hit = await findKobold({ saved: draft.base, bridgeLan });
+      if (hit) set({ base: hit.base });
+    } finally { setLooking(false); }
+  };
+  /* a new one goes looking straight away */
+  useEffect(() => { if (isNew && !draft.base) search(); }, []);
+  const ready = /^https?:\/\//i.test(draft.base.trim());
+  return (
+    <div className="space-y-3">
+      {draft.base ? (
+        <LocalServerCard provider={draft} bridgeLan={bridgeLan} onChange={set} />
+      ) : (
+        <div className="space-y-3">
+          <div className="nv-hair rounded-xl px-3.5 py-3">
+            <p className="text-sm text-zinc-100">{looking ? "Looking for KoboldCpp…" : "KoboldCpp not found"}</p>
+            <p className="text-[11px] text-zinc-500 mt-0.5">{looking ? "This device, then your Wi-Fi" : "Check these, then search again"}</p>
+          </div>
+          {!looking && <><SetupSteps /><Button className="w-full" icon={Search} onClick={search}>Search again</Button></>}
+        </div>
+      )}
+      <button type="button" onClick={() => setMore((o) => !o)} className="text-[11px] text-zinc-500 inline-flex items-center gap-1" aria-expanded={more}>
+        <ChevronRight size={12} className="nv-chevron" data-angle="90" data-open={more ? "1" : "0"} /> More
+      </button>
+      {more && (
+        <div className="space-y-3">
+          <Field label="Name">
+            <TextInput value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="KoboldCpp" />
+          </Field>
+          <Field label="Address">
+            <TextInput
+              value={draft.base}
+              onChange={(e) => set({ base: e.target.value.trim() })}
+              onBlur={() => { if (draft.base) refresh(true); }}
+              placeholder="http://192.168.1.10:5001/v1"
+              inputMode="url" autoCapitalize="off" autoCorrect="off"
+            />
+          </Field>
+          <FormatField>
+            <Segmented
+              value={draft.protocol === "text" ? "text" : "openai"}
+              onChange={(v) => set({ protocol: v })}
+              options={[{ id: "text", label: "Text completion" }, { id: "openai", label: "Chat completion" }]}
+            />
+          </FormatField>
+          <Field label="Password (only if set in KoboldCpp)">
+            <TextInput type="password" value={draft.key} onChange={(e) => set({ key: e.target.value.trim() })} autoCapitalize="off" autoCorrect="off" />
+          </Field>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex-1" />
+        {onRemove && <ConfirmDelete label={draft.name} onConfirm={onRemove} />}
+        {onCancel && <Button variant="ghost" onClick={onCancel} className="text-zinc-400 hover:text-zinc-200">Cancel</Button>}
+        <AccBtn disabled={!ready || (isNew && !info?.online)} onClick={() => onSave()} icon={isNew ? Plus : undefined}>{isNew ? "Add" : "Save"}</AccBtn>
+      </div>
+    </div>
+  );
+}
+
+function RemoteForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, onSwitch, isNew = false }) {
   const pre = presetOf(draft.preset);
   const custom = pre === CUSTOM;
   const isBridge = draft.preset === "nova-bridge";
@@ -259,13 +356,14 @@ function ProviderForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, 
               </button>
             </Hint>
           )}
-          <Field label="Format">
+          <FormatField>
             <Segmented
               value={draft.protocol}
               onChange={(v) => set({ protocol: v })}
-              options={[{ id: "openai", label: "Chat completion" }, { id: "text", label: "Text completion" }, { id: "anthropic", label: "Anthropic" }]}
+              /* Anthropic stays only on an address already saved with it */
+              options={[{ id: "openai", label: "Chat completion" }, { id: "text", label: "Text completion" }, ...(draft.protocol === "anthropic" ? [{ id: "anthropic", label: "Anthropic" }] : [])]}
             />
-          </Field>
+          </FormatField>
           {draft.protocol === "text" && <InstructPicker value={templateOf(draft)} onChange={(instruct) => set({ instruct })} />}
         </>
       )}
@@ -585,7 +683,7 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
         <Zap size={14} className="shrink-0" style={{ color: "var(--acc)" }} />
         <span className="text-sm font-medium text-zinc-100 shrink-0">Nova Bridge</span>
         <span className="flex-1" />
-        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status === "found" ? "bg-zinc-900" : status === "looking" ? "bg-zinc-400 nv-pulse" : "bg-zinc-600"}`} />
+        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status === "found" ? "bg-[var(--nv-ink)]" : status === "looking" ? "bg-zinc-400 nv-pulse" : "bg-zinc-600"}`} />
         <span className={`text-[11px] truncate min-w-0 ${status === "found" ? "text-zinc-100 font-medium" : "text-zinc-500"}`}>{summary}</span>
         {!alwaysOpen && <ChevronRight size={14} className={`shrink-0 text-zinc-500  ${open ? "rotate-90" : ""}`} />}
       </Head>
@@ -614,7 +712,7 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
               {pairing?.status === "expired" && <p role="alert" className="text-[11px] text-zinc-200">This request expired. Request access again to get a new comparison code.</p>}
               {pairing?.status === "rejected" && <p role="alert" className="text-[11px] text-zinc-200">Access was rejected or revoked in the Bridge window. Request access again if needed.</p>}
               {pairing?.status === "error" && <p role="alert" className="text-[11px] text-zinc-200">{pairing.message}</p>}
-              <Button onClick={requestAccess} disabled={pairing?.status === "pending" || pairing?.status === "requesting" || pairing?.status === "approved"} className="self-start">{pairing ? "Request access again" : "Request access"}</Button>
+              <Button onClick={() => requestAccess()} disabled={pairing?.status === "pending" || pairing?.status === "requesting" || pairing?.status === "approved"} className="self-start">{pairing ? "Request access again" : "Request access"}</Button>
             </div>
           )}
 
@@ -801,6 +899,32 @@ function ManualAddress({ onFound }) {
         <AccBtn disabled={!bridgeUrl(text) || state === "trying"} onClick={tryIt} className="shrink-0">Connect</AccBtn>
       </div>
       {state === "fail" && <p className="text-[11px] text-zinc-100">Nothing answered at {hostOf(bridgeUrl(text))}.</p>}
+    </div>
+  );
+}
+
+/* The Format row's label, with a "?" that opens a short explanation. */
+function FormatField({ children }) {
+  const [help, setHelp] = useState(false);
+  return (
+    <div>
+      <div className="flex items-center gap-1 mb-2">
+        <span className="nv-label">Format</span>
+        <button type="button" onClick={() => setHelp(true)} aria-label="What do these mean?" className="p-2 -m-2 text-zinc-500 hover:text-zinc-300 inline-flex">
+          <CircleHelp size={14} />
+        </button>
+      </div>
+      {children}
+      {help && (
+        <Modal title="Which format?" popup onClose={() => setHelp(false)}>
+          <ul className="space-y-3 text-sm text-zinc-300 leading-relaxed list-disc pl-5">
+            <li><b className="text-zinc-100">Chat completion</b>: Nova sends the chat as a list of messages, and the server gets it ready for the model. Pick this if unsure.</li>
+            <li><b className="text-zinc-100">Text completion</b>: Nova sends one block of text and gets it ready itself. More control, and it works with any local server.</li>
+            <li><b className="text-zinc-100">Prompt format</b>: only for text completion. Each model family expects its own tags around every message. Pick the one that matches your model.</li>
+            <li>A wrong prompt format still replies, but with stray tags or replies that never stop.</li>
+          </ul>
+        </Modal>
+      )}
     </div>
   );
 }

@@ -289,7 +289,89 @@ describe("provider errors after a remount", () => {
 
   it("a network failure is reported in plain words", async () => {
     await act(async () => { void run(); }); await act(async () => mocks.streams[0].fail("Failed to fetch")); await flush();
-    expect(chatOf("a").lastError).toBe("Could not reach OpenRouter. Check your connection.");
+    expect(chatOf("a").lastError).toBe("The connection dropped. Check it and try again.");
+  });
+
+  it("a reply that breaks halfway keeps its half, and Try again writes a new version of it", async () => {
+    await act(async () => { void run(); mocks.streams[0].onToken("Three good paragraphs."); }); await flush();
+    await act(async () => mocks.streams[0].fail("network error")); await flush();
+    expect(contents("a")).toEqual(["Hello a.", "Question a", "Three good paragraphs."]);
+    expect(chatOf("a").lastError).toBe("The connection dropped. Check it and try again. The part that had arrived was kept.");
+    await click("Try again");
+    expect(sent(mocks.streams[1])).not.toContain("Three good paragraphs.");
+    await act(async () => mocks.streams[1].finish("The whole reply.")); await flush();
+    expect(contents("a")).toEqual(["Hello a.", "Question a", "The whole reply."]);
+    expect(chatOf("a").messages[2].swipes.map(s => s.text)).toEqual(["Three good paragraphs.", "The whole reply."]);
+    expect(chatOf("a").lastError).toBeNull();
+  });
+
+  it("a reply that breaks inside a tag is kept without the half tag, and Continue joins cleanly", async () => {
+    await act(async () => { void run(); mocks.streams[0].onToken('*The bar goes quiet.*\n\n"<subtext thought="She asked. About the'); }); await flush();
+    await act(async () => mocks.streams[0].fail("network error")); await flush();
+    expect(chatOf("a").messages[2].content.trimEnd()).toBe("*The bar goes quiet.*");
+    await act(async () => { void run("a", { kind: "continue", opts: { message: chatOf("a").messages[2] } }); }); await flush();
+    await act(async () => mocks.streams[1].onToken('<side name="Liss">"He won."</side>\n\n<tell text="a sm')); await flush();
+    await act(async () => mocks.streams[1].fail("network error")); await flush();
+    expect(chatOf("a").messages[2].content.trimEnd()).toMatch(/^\*The bar goes quiet\.\*\s+<side name="Liss">"He won\."<\/side>$/);
+  });
+
+  it("Try again after the kept half was deleted writes a reply, not a version of nothing", async () => {
+    await act(async () => { void run(); mocks.streams[0].onToken("Half"); }); await flush();
+    await act(async () => mocks.streams[0].fail("Overloaded")); await flush();
+    expect(chatOf("a").lastError).toBe("Overloaded. The part that had arrived was kept.");
+    patchChat("a", c => ({ ...c, messages: c.messages.slice(0, 2) })); await show("a");
+    await click("Try again");
+    await act(async () => mocks.streams[1].finish("Whole")); await flush();
+    expect(contents("a")).toEqual(["Hello a.", "Question a", "Whole"]);
+  });
+});
+
+describe("Continue", () => {
+  const withReply = async (extra = {}) => {
+    patchChat("a", c => ({ ...c, ...extra, messages: [...c.messages, { id: "a-r", role: "assistant", content: "Begin" }, { id: "a-later", role: "user", content: "Later" }] }));
+    await show("a");
+    await act(async () => { void run("a", { kind: "continue", opts: { message: { id: "a-r" } } }); }); await flush();
+  };
+
+  it("keeps what had arrived when it breaks, and leaves the messages below alone", async () => {
+    await withReply();
+    await act(async () => mocks.streams[0].onToken(" and more text.")); await flush();
+    await act(async () => mocks.streams[0].fail("Load failed")); await flush();
+    expect(contents("a").slice(2)).toEqual(["Begin and more text.", "Later"]);
+    expect(chatOf("a").lastErrorRetry).toMatchObject({ kind: "continue" });
+  });
+
+  it("says so when nothing came back", async () => {
+    await withReply();
+    await act(async () => mocks.streams[0].finish("")); await flush();
+    expect(contents("a")[2]).toBe("Begin");
+    expect(chatOf("a").lastError).toMatch(/empty reply/);
+  });
+
+  it("cuts an echoed scene tracker out, as a reply does, and keeps a new paragraph", async () => {
+    data.settings.sceneEvery = 2;
+    await withReply({ scene: { text: "Location: the pier\nTime: dusk", lastId: "a-u" } });
+    await act(async () => mocks.streams[0].finish("\n\nShe waits.\n\nLocation: the pier\nTime: dusk")); await flush();
+    expect(contents("a")[2]).toBe("Begin\n\nShe waits.");
+  });
+});
+
+describe("the message box while a reply is written", () => {
+  const press = async (init = {}) => { await act(async () => host.querySelector("textarea").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }))); await flush(); };
+
+  it("Enter keeps what was typed until the reply is done", async () => {
+    await act(async () => { void run(); mocks.streams[0].onToken("Half"); }); await flush();
+    await type("My long message"); await press();
+    expect(host.querySelector("textarea").value).toBe("My long message");
+    await act(async () => mocks.streams[0].finish(" done")); await flush();
+    expect(host.querySelector("textarea").value).toBe("My long message");
+    await press();
+    expect(contents("a").at(-1)).toBe("My long message");
+  });
+
+  it("an Enter that picks a word in a Japanese keyboard does not send", async () => {
+    await type("にほ"); await press({ isComposing: true });
+    expect(contents("a")).toHaveLength(2);
   });
 });
 

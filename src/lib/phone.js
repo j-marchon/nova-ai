@@ -4,6 +4,7 @@ import { PHONE_COST, REPLY_MINUTES, STORY_MINUTES, cleanClock, clockNowOf, empty
 import { birthStats, dmReply, followersAfter, newPot, replyPot, rng, statsOf as shownOf } from "./phoneStats.js";
 import { scopeOf } from "./scope.js";
 import { uid } from "./util.js";
+import { newestMemory } from "./memory.js";
 import { hideGameCode } from "./play.js";
 
 /* ---------- the phone ----------
@@ -954,7 +955,7 @@ export function phoneRequest({ chat, character, ensemble = [], universe, persona
   sections.push(`[Accounts]\n${accountLines.join("\n")}`);
 
   const sceneLive = chat?.scene?.text?.trim() && (!chat.scene.lastId || msgs.some((m) => m.id === chat.scene.lastId));
-  const stands = sceneLive ? chat.scene.text.trim() : str(memory?.summary).trim();
+  const stands = sceneLive ? chat.scene.text.trim() : newestMemory(str(memory?.summary).trim(), 800);
   if (stands) sections.push(`[Where the story stands]\n${stands.length > 800 ? `${stands.slice(0, 799)}…` : stands}`);
 
   if (universe && worldLog?.length) {

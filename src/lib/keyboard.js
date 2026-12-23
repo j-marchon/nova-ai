@@ -21,6 +21,7 @@ export function watchKeyboard() {
   const keyboard = window.Capacitor?.Plugins?.Keyboard;
   const viewport = window.visualViewport;
   let fullHeight = window.innerHeight;
+  let width = window.innerWidth;
   let nativeHeight = 0;
   let last = -1;
   const set = (height, visible) => {
@@ -39,6 +40,8 @@ export function watchKeyboard() {
     if (px > from) requestAnimationFrame(() => revealFocused(px));
   };
   const refresh = () => {
+    /* only turning the phone changes the width: the height it had is no measure any more */
+    if (window.innerWidth !== width) { width = window.innerWidth; fullHeight = window.innerHeight; }
     if (keyboard?.addListener) {
       set(nativeHeight - Math.max(0, fullHeight - window.innerHeight), nativeHeight > 0);
     } else if (viewport) {

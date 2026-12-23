@@ -30,9 +30,9 @@ const withoutSocial = (x) => {
   return rest;
 };
 
-/* How much of the conversation is resent on each request. Declared up here
-   because emptyData reads it, and a const referenced before its declaration
-   throws on module load rather than being hoisted. */
+/* How much of the conversation is resent on each request while the Context
+   window is on automatic (historyTokens 0) and no local server says how much
+   it holds (prompt.js historyBudget). */
 export const DEFAULT_HISTORY_TOKENS = 3000;
 
 /* Ceiling on the memory slider. Raised from 16k: the free models worth using
@@ -209,8 +209,8 @@ export const emptyData = {
     modelTuning: {},
     /* thinking on or off per model id; unset falls back to `thinking` */
     modelThinking: {},
-    /* how much of the conversation is resent each turn */
-    historyTokens: DEFAULT_HISTORY_TOKENS,
+    /* how much of the conversation is resent each turn; 0 is automatic */
+    historyTokens: 0,
     /* off by default: on a reasoning model, thinking is the whole reason the
        first word took thirty seconds to appear */
     thinking: false,
@@ -232,7 +232,7 @@ export const emptyData = {
     /* Long-term memory: messages leaving the conversation window are
        summarised instead of forgotten. About one extra request every ten
        exchanges, and only in chats long enough to need it. */
-    memoryOn: false,
+    memoryOn: true,
     /* Scene notes, rewritten every this many replies. 0 is off. */
     sceneEvery: 0,
     /* Send a card's own system prompt and post-history instructions. */
@@ -372,16 +372,19 @@ export function fromGroupChat(chat, characters = []) {
    bytes came from so both storage paths get the same treatment. */
 /* Defaults that changed on purpose, applied once to data from before. The
    marker travels with the data, so an update never applies them again and a
-   later choice stays. A backup that predates them does not bring its old
-   values back over this device's (keepDeviceDefaults). */
-export const DEFAULTS_GEN = 1;
-export function keepDeviceDefaults(current, restored, predates) {
-  if (!predates || !restored) return restored;
-  return {
-    ...restored,
-    settings: { ...restored.settings, updateCheck: current?.settings?.updateCheck !== false, defaultsGen: DEFAULTS_GEN },
-    appearance: { ...restored.appearance, skinInChat: current?.appearance?.skinInChat === true },
-  };
+   later choice stays. A backup from an older generation (`gen`) does not
+   bring its old values back over this device's (keepDeviceDefaults).
+     1  update checks on, the skin out of chats
+     2  the story summary on, the Context window automatic */
+export const DEFAULTS_GEN = 2;
+export function keepDeviceDefaults(current, restored, gen = DEFAULTS_GEN) {
+  if (!restored || gen >= DEFAULTS_GEN) return restored;
+  const out = { ...restored, settings: { ...restored.settings, memoryOn: current?.settings?.memoryOn !== false, defaultsGen: DEFAULTS_GEN } };
+  if (gen < 1) {
+    out.settings.updateCheck = current?.settings?.updateCheck !== false;
+    out.appearance = { ...restored.appearance, skinInChat: current?.appearance?.skinInChat === true };
+  }
+  return out;
 }
 
 export function normalizeData(input) {
@@ -405,11 +408,16 @@ export function normalizeData(input) {
         appearance: { ...emptyData.appearance, ...(p.appearance || {}) },
       };
       /* defaults that changed (DEFAULTS_GEN): once per data set */
-      if (!(Number(p.settings?.defaultsGen) >= DEFAULTS_GEN)) {
+      const gen = Number(p.settings?.defaultsGen) || 0;
+      if (gen < 1) {
         d.settings.updateCheck = true;
         d.appearance.skinInChat = false;
       }
-      d.settings.defaultsGen = Math.max(DEFAULTS_GEN, Number(p.settings?.defaultsGen) || 0);
+      if (gen < 2) {
+        d.settings.memoryOn = true;
+        if (d.settings.historyTokens === DEFAULT_HISTORY_TOKENS) d.settings.historyTokens = 0;
+      }
+      d.settings.defaultsGen = Math.max(DEFAULTS_GEN, gen);
       /* the retired social feature's worlds and settings */
       delete d.socialWorlds;
       delete d.settings.social;

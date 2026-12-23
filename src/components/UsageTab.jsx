@@ -39,7 +39,7 @@ function OpenRouterCard({ provider }) {
       action={<Button size="sm" variant="ghost" icon={RefreshCw} aria-label="Check credit again" onClick={load} disabled={credits.status === "loading"} />}>
       <div>
         <Row label="This session" value={money(session?.spent || 0)} />
-        <Row label="Credit left" value={c ? money(c.balance) : credits.status === "loading" ? "…" : "—"} />
+        <Row label="Credit left" value={c ? money(c.balance) : credits.status === "loading" ? "…" : "–"} />
         {c && c.bought > 0 && <Bar label="Credit left" value={c.balance / c.bought} />}
         {c && avg > 0 && c.balance > 0 && <Row label="At this session's pace" value={`~${fmtNum(Math.floor(c.balance / avg))} more replies`} />}
         <Tally session={session} all={all} />

@@ -5,6 +5,8 @@
    moving under a batch, failures, usage. A fake requester
    stands in for the model; nothing touches the network. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
 import { emptyData } from "../src/lib/data.js";
 import { activity, cancelWhere, clearActivity, startActivity } from "../src/lib/activity.js";
 import { ROOT_ANCHOR, anchorOf, looseAnchorOf } from "../src/lib/anchor.js";
@@ -673,13 +675,14 @@ describe("world events and time skips", () => {
     const { worldEvent } = await import("../src/pages/chat/phoneJob.js");
     const { phoneNote } = await import("../src/lib/phone.js");
     patchChat((c) => ({ ...c, messages: [...c.messages, { id: "r1", role: "assistant", content: "Mira nods." }], scene: { text: "Mira's shop, noon." } }));
-    const e = worldEvent("a", "That evening they arrive at the lighthouse.", deps());
-    expect(e).toMatchObject({ kind: "event", source: "you", text: "That evening they arrive at the lighthouse.", anchor: { id: "r1", swipe: 0, any: true } });
-    expect(chat().world.log.at(-1)).toEqual(e);
+    worldEvent("a", "That evening they arrive at the lighthouse.", deps());
+    expect(chat().world.log.at(-1)).toMatchObject({ kind: "event", source: "you", text: "That evening they arrive at the lighthouse.", anchor: { id: "r1", swipe: 0, any: true } });
     expect(chat().scene.text).toBe("Mira's shop, noon.\nNow: That evening they arrive at the lighthouse.");
     worldEvent("a", "Mira sneezes.");
     expect(chat().scene.text).toBe("Mira's shop, noon.\nNow: That evening they arrive at the lighthouse.");
-    expect(worldEvent("a", "   ")).toBeNull();
+    const logged = chat().world.log.length;
+    worldEvent("a", "   ");
+    expect(chat().world.log).toHaveLength(logged);
     await flush();
     expect(calls).toHaveLength(0);
     expect(activity.get()).toHaveLength(0);
@@ -886,5 +889,34 @@ describe("Skip forward?", () => {
     await flush();
     expect(h()).toBe(before);
     expect(batches()).toHaveLength(0);
+  });
+});
+
+/* App.jsx's own state: React runs a setState updater when it likes, so what
+   a batch did is only known once the updater has run */
+describe("with the app's React state", () => {
+  it("setup resolves merged, and a like is cleared once its batch has merged", async () => {
+    let app;
+    function Host() {
+      const [state, setState] = useState(data);
+      const ref = useRef(state);
+      useEffect(() => { ref.current = state; }, [state]);
+      app = { getData: () => ref.current, update: (p) => setState((prev) => (typeof p === "function" ? p(prev) : { ...prev, ...p })), requester: () => async () => ({ text: SEED }) };
+      return null;
+    }
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    patchChat((c) => ({ ...c, handset: emptyHandset("lively") }));
+    const root = createRoot(document.createElement("div"));
+    root.render(<Host />);
+    await wait(30);
+    try {
+      expect(await setupPhone("a", app)).toBe("merged");
+      await wait(30);
+      notePhoneAction("a", { kind: "like", post: "p1" });
+      requestPhone("a", { mode: "refresh" }, app);
+      await vi.waitFor(() => expect(phoneQueueOf("a").running).toBe(false));
+      await wait(30);
+      expect(pendingPhoneActions("a")).toEqual([]);
+    } finally { root.unmount(); }
   });
 });

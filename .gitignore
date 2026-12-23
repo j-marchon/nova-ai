@@ -8,12 +8,7 @@ node_modules/
 
 # Local secrets & OAuth tokens for Nova Bridge.
 .env
-.nova-bridge-auth.json
-.nova-bridge-auth.json.devices
-.nova-bridge-auth.json.devices.tmp
-.nova-bridge-auth.json.tmp
-.nova-bridge-auth.json.browser/
-.nova-bridge-auth.json.sync/
+.nova-bridge-auth.json*
 
 # Local reference checkout and test output
 sillytavern/

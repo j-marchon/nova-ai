@@ -43,6 +43,8 @@ html[data-kb-for="edit"] .nv-chat-root { --nv-kb-lift: 0px; --nv-kb-room: calc(v
 /* going down they land with the keyboard (KEYBOARD.hideMs) */
 html:not([data-kb="1"]) .nv-chat-dock, html:not([data-kb="1"]) .nv-chat-list { transition-duration: var(--nv-kb-hide-ms); }
 [data-motion="off"] .nv-chat-dock, [data-motion="off"] .nv-chat-list { transition: none; }
+/* a phone on its side has room above the keyboard for the box alone */
+@media (max-height: 480px) and (min-width: 560px) { html[data-kb="1"]:not([data-kb-for="edit"]) .nv-chat-header { visibility: hidden; } }
 html, body { overscroll-behavior: none; overflow-x: clip; }
 .nv-safe-x { padding-left: var(--sa-l); padding-right: var(--sa-r); }
 
@@ -507,7 +509,7 @@ html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet, html[data-skin="min
 .nv-root .nv-nav-dock { --nv-dock-pad: 6px; --nv-dock-r: 26px; border-radius: var(--nv-dock-r); background: color-mix(in oklch, var(--nv-pane-base) 94%, transparent); max-width: 360px; }
 .nv-nav-marker { border-radius: calc(var(--nv-dock-r, 26px) - var(--nv-dock-pad, 6px) - 1px); background: var(--nv-control-base); }
 .nv-nav-marker::after { content: ""; position: absolute; left: 50%; top: -7px; width: 22px; height: 1.5px; margin-left: -11px; background: var(--nv-ink); }
-.nv-nav button { min-height: 54px; gap: 4px; }
+.nv-nav button { min-height: max(54px, calc(44px / var(--nv-ui-scale))); gap: 4px; }
 .nv-nav button span { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; font-weight: 500; }
 .nv-nav-badge { position: absolute; top: 10px; right: calc(50% - 16px); width: 6px; height: 6px; border-radius: 50%; background: var(--nv-ink); }
 .nv-rail-brand { display: none; }
@@ -753,6 +755,12 @@ html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet, html[data-skin="min
   .nv-root .nv-message-actions .nv-btn { --nv-btn-h: 30px; }
   .nv-message-actions .nv-version-count { min-width: 22px; height: 30px; font-size: 10px; padding: 0 2px; }
 }
+/* 44px tall, and as wide as an even share of the row (up to 44px), so Delete is never cut off */
+@media (max-width: 480px) and (pointer: coarse) {
+  .nv-root .nv-message-actions { gap: 0; width: 100%; }
+  .nv-root .nv-message-actions > div { display: contents; }
+  .nv-root .nv-message-actions button { flex: 1 1 0; min-width: 0; max-width: calc(44px / var(--nv-ui-scale)); }
+}
 
 /* composer: compact hairline chips, never stretched */
 .nv-root .nv-composer-pickers > button { flex: 0 1 auto; border: 1px solid var(--nv-line) !important; background: transparent !important; border-radius: 12px; padding: 0 10px; }
@@ -773,6 +781,12 @@ html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet, html[data-skin="min
 .nv-root .nv-composer-actions .nv-composer-island > .nv-island-btn[data-active="1"] { color: var(--nv-ink); }
 .nv-root .nv-composer-actions .nv-composer-island > .nv-island-btn[data-active="1"] > .nv-ico { filter: drop-shadow(0 0 5px color-mix(in oklab, var(--nv-ink) 60%, transparent)); }
 @media (hover: hover) { .nv-root .nv-composer-actions .nv-composer-island > .nv-island-btn:not([data-active="1"]):hover { color: var(--nv-muted); } }
+/* on touch each icon takes 44px of the island, less only when the row is full */
+@media (pointer: coarse) {
+  .nv-composer-island { gap: 0; }
+  .nv-root .nv-composer-actions .nv-composer-island > .nv-island-btn { position: relative; flex-shrink: 1; width: 44px; min-width: 32px; }
+  .nv-composer-island > .nv-island-btn::after { content: ""; position: absolute; inset: -3px 0; }
+}
 .nv-composer-actions { justify-content: space-between; }
 .nv-root .nv-composer-pickers > span { flex: 0 0 auto; }
 .nv-root .nv-composer-tools > button { border-radius: 14px; }
@@ -802,6 +816,8 @@ html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet, html[data-skin="min
 [data-theme="light"] .nv-ios-dock { background: oklch(0.575 0.012 286 / .14); }
 .nv-ios-close { width: 30px; height: 30px; min-width: 30px !important; min-height: 30px !important; border-radius: 50% !important; background: oklch(0.575 0.012 286 / .28); color: var(--nv-ink); }
 .nv-ios-close:hover { background: oklch(0.575 0.012 286 / .4); }
+.nv-ios-close { position: relative; }
+.nv-ios-close::after { content: ""; position: absolute; inset: -7px; }
 @media (min-width: 480px) {
   /* a phone's shape at any window size and UI scale: the height sets it, the width follows */
   .nv-ios-device { height: min(calc(100% - 2rem), 940px); width: auto; max-width: calc(100% - 2rem); aspect-ratio: 9 / 19.5; border-radius: 44px; border: 5px solid oklch(0.115 0 0) !important; box-shadow: 0 0 0 1px oklch(1 0 0 / .12), 0 30px 90px oklch(0 0 0 / .5) !important; }
@@ -941,6 +957,11 @@ html:not([data-skin]) .nv-root[data-theme="dark"] .nv-sheet, html[data-skin="min
    (a classic scrollbar used to shift the page and the dock 15px between
    them); overlay scrollbars on phones take no room either way */
 :root:not([data-skin]) { scrollbar-gutter: stable; }
+/* a chat or a full-screen editor covers the window: no page scrollbar, and
+   no strip kept for one, down its right edge */
+:root:has(.nv-chat-root, .nv-screen) { scrollbar-gutter: auto; overflow: hidden; }
+/* the messages keep the same centre line as the message box under them */
+@media (min-width: 640px) { .nv-chat-messages { scrollbar-gutter: stable both-edges; } }
 
 /* the phone's top row while something is being written: a dot that breathes and sends a ring out */
 .nv-live-ring { background: var(--nv-ink); opacity: 0; animation: nv-live-ping 1.4s cubic-bezier(.22, 1, .36, 1) infinite; }

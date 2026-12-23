@@ -5,7 +5,7 @@ import { AccBtn, Button } from "./ui.jsx";
 import { backupSummary } from "../lib/backup.js";
 import { cancelWhere } from "../lib/activity.js";
 import { timeAgo } from "../lib/util.js";
-import { SyncBehind, applySync, mergeLibrary, syncEndpoint, syncGet, syncSend, syncStatus } from "../lib/sync.js";
+import { SyncBehind, applySync, chatStamps, mergeLibrary, syncEndpoint, syncGet, syncSend, syncStatus } from "../lib/sync.js";
 import { exportPacks, importPacks, skinNote } from "../skins/store.js";
 
 /* ---------- Sync through Nova Bridge (lib/sync.js) ----------
@@ -52,7 +52,7 @@ export function SyncPanel({ data, update }) {
         onProgress: (f, phase) => { const pc = Math.floor(f * 100); if (pc !== shown || phase === "upload") { shown = pc; setProgress({ f: pc, phase }); } },
       });
       setMeta(next);
-      update((d) => ({ ...d, settings: { ...d.settings, syncRev: next.rev, syncAt: Date.now() } }));
+      update((d) => ({ ...d, settings: { ...d.settings, syncRev: next.rev, syncAt: Date.now(), syncSeen: chatStamps(data.chats) } }));
       const what = [s.backupCredentials && "API keys", skins?.length && "skins"].filter(Boolean).join(" and ");
       setNote({ ok: true, text: `Sent ${next.bytes ? mb(next.bytes) : "the backup"} in ${secs(performance.now() - t0)}${what ? `, with ${what}` : ""}. Your other devices can get it from the Bridge now.` });
     } catch (e) {
@@ -76,11 +76,11 @@ export function SyncPanel({ data, update }) {
       let text;
       /* the library merged or replaced; settings, response styles and
          appearance from the copy, keeping what is this device's own */
-      const applied = (d) => { const next = applySync(d, state, how); return { ...d, ...next, settings: { ...next.settings, syncRev: rev, syncAt: Date.now() } }; };
+      const applied = (d) => { const next = applySync(d, state, how); return { ...d, ...next, settings: { ...next.settings, syncRev: rev, syncAt: Date.now(), syncSeen: chatStamps(state.chats) } }; };
       if (how === "merge") {
-        const { added, updated } = mergeLibrary(data, state);
+        const { added, updated } = mergeLibrary(data, state, s.syncSeen);
         /* what this device has that the Bridge's copy lacks */
-        const back = mergeLibrary(state, data);
+        const back = mergeLibrary(state, data, s.syncSeen);
         await update(applied, { durable: true });
         text = `${added || updated ? `Merged: ${added} added, ${updated} updated` : "No new characters or chats"}; settings and response styles updated.${back.added || back.updated ? " Send to share this device's changes back." : ""}`;
       } else {

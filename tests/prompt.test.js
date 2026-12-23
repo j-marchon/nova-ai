@@ -150,15 +150,29 @@ describe("conversation window", () => {
   const long = Array.from({ length: 80 }, (_, i) => msg(i % 2 ? "user" : "assistant", "word ".repeat(60)));
 
   it("cuts on the step grid", () => {
-    const cut = historyCut(long, 2000);
+    const cut = historyCut(long, 4000);
     expect(cut).toBeGreaterThan(0);
     expect(cut % 20).toBe(0);
   });
 
+  it("long replies in a small window: at least a third of it stays, and the start still holds for turns at a time", () => {
+    const chat = Array.from({ length: 200 }, (_, i) => msg(i % 2 ? "user" : "assistant", "x".repeat(i % 2 ? 150 : 1600)));
+    const size = (h) => h.reduce((n, m) => n + Math.ceil(m.content.length / 3.6) + 4, 0);
+    const cuts = [];
+    for (let n = 40; n <= 200; n += 2) {
+      const h = chat.slice(0, n);
+      cuts.push(historyCut(h, 3000));
+      expect(size(trimHistory(h, 3000))).toBeGreaterThan(1000);
+      expect(size(trimHistory(h, 3000))).toBeLessThanOrEqual(3000);
+    }
+    expect(cuts).toEqual([...cuts].sort((a, b) => a - b));
+    expect(new Set(cuts).size).toBeLessThan(cuts.length / 2);
+  });
+
   it("never drops what the memory has not covered yet", () => {
-    const cut = historyCut(long, 2000);
-    expect(trimHistory(long, 2000, cut - 20)).toHaveLength(long.length - (cut - 20));
-    expect(trimHistory(long, 2000, Infinity)).toHaveLength(long.length - cut);
+    const cut = historyCut(long, 4000);
+    expect(trimHistory(long, 4000, cut - 20)).toHaveLength(long.length - (cut - 20));
+    expect(trimHistory(long, 4000, Infinity)).toHaveLength(long.length - cut);
   });
 
   it("trims anyway once the uncovered window passes twice the budget", () => {

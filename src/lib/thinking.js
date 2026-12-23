@@ -36,19 +36,27 @@ export function thinkDirective(model, on) {
   return null;
 }
 
-/* Tags used by models that stream their thinking as ordinary content. */
-export const THINK_OPEN = /<\s*(think|thinking|thought|reason|reasoning)\s*>/i;
+/* What a local model gets to think in, on top of the reply. A small context
+   has to hold it beside the prompt, so it is less than a service gets. */
+export const LOCAL_THINKING_ROOM = 1500;
 
-export const THINK_CLOSE = /<\s*\/\s*(think|thinking|thought|reason|reasoning)\s*>/i;
+/* Tags used by models that stream their thinking as ordinary content, and
+   Gemma 4's thought channel (SillyTavern's "Gemma 4" reasoning format), which
+   a text-completion server hands back as text, empty when thinking is off. */
+export const THINK_OPEN = /<\s*(think|thinking|thought|reason|reasoning)\s*>|<\|channel>(?:thought\n?)?/i;
+
+export const THINK_CLOSE = /<\s*\/\s*(think|thinking|thought|reason|reasoning)\s*>|<channel\|>/i;
 
 /* could still turn out to be the front half of one of those tags */
-export const PARTIAL_TAG = /^<\/?[a-zA-Z]{0,9}$/;
+export const PARTIAL_TAG = /^<\/?\|?[a-zA-Z]{0,9}\|?$/;
 
 /* Splits a token stream into visible text and thinking, tolerating tags that
-   arrive split across two chunks. Feed it every chunk, then flush(). */
-export function makeThinkFilter() {
+   arrive split across two chunks. Feed it every chunk, then flush().
+   `inside`: the stream starts in the middle of the thinking (a prompt that
+   opened the thought itself). */
+export function makeThinkFilter({ inside: startInside = false } = {}) {
   let buf = "";
-  let inside = false;
+  let inside = startInside;
 
   const step = (final) => {
     let text = "";

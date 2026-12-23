@@ -17,6 +17,12 @@ export function useSystemLight() {
   return light;
 }
 
+/* The phone's clock and battery icons follow Nova's scheme; left alone they
+   follow the phone's, dark on dark. Before WebView 140 the page stops below
+   the bar and the bar stays black (Capacitor's SystemBars), so light icons. */
+export const barStyle = (scheme, ua = navigator.userAgent) =>
+  scheme === "light" && Number(/Chrome\/(\d+)/.exec(ua)?.[1] ?? 140) >= 140 ? "LIGHT" : "DARK";
+
 export function useResolvedScheme(pref) {
   const sysLight = useSystemLight();
   const scheme = pref === "auto" ? (sysLight ? "light" : "dark") : pref === "light" ? "light" : "dark";
@@ -27,6 +33,8 @@ export function useResolvedScheme(pref) {
     /* the page itself takes --nv-bg (index.css), so a skin's own colour wins */
     const bg = scheme === "light" ? "#ffffff" : "#131313";
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bg);
+    const cap = window.Capacitor;
+    if (cap?.isNativePlatform?.()) cap.Plugins?.SystemBars?.setStyle({ style: barStyle(scheme) })?.catch?.(() => {});
   }, [scheme]);
   return scheme;
 }

@@ -11,7 +11,7 @@
    unrelated changes (a job, a count, the whole list), not a fresh array. */
 
 import { useLayoutEffect, useSyncExternalStore } from "react";
-import { activeModel, sourceOf } from "./api.js";
+import { shownModel, sourceOf } from "./api.js";
 import { modelLabel } from "./models.js";
 
 export const PERCENT_MS = 250;   /* percent emits: about 4 per second */
@@ -79,7 +79,7 @@ const message = (err) => (typeof err === "string" ? err : err?.message) || "Some
 /* "Gemini Flash 3.8" for whatever answers right now, or for `modelId`. */
 export function activityModelLabel(settings, modelId) {
   const src = sourceOf(settings);
-  const id = modelId || activeModel(settings);
+  const id = modelId && modelId !== "local" ? modelId : shownModel(settings);
   return id ? modelLabel(id, src) : "";
 }
 

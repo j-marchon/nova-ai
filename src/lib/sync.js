@@ -1,6 +1,7 @@
 import { activeProvider } from "./providers.js";
 import { endpointFor, sendTo, unreachable, unwrapError } from "./api.js";
 import { CREDENTIAL_KEY, backupParts, backupSummary, readBackup } from "./backup.js";
+import { keepDeviceDefaults } from "./data.js";
 
 /* ---------- syncing devices through Nova Bridge ----------
 
@@ -84,8 +85,8 @@ export async function syncSend(settings, data, { baseRev = null, version = "", d
 export async function syncGet(settings, { signal } = {}) {
   const res = await call(settings, "/sync/data", { signal });
   const rev = Number(res.headers.get("X-Nova-Rev")) || 0;
-  const { state, skins } = readBackup(await res.text());
-  return { state, rev, skins };
+  const { state, skins, gen } = readBackup(await res.text());
+  return { state: keepDeviceDefaults({ settings }, state, gen), rev, skins };
 }
 
 export const deviceName = () => {
@@ -98,13 +99,37 @@ export const deviceName = () => {
 
 const stamp = (x) => Number(x?.updatedAt) || 0;
 
+/* When each chat in the Bridge's copy was last changed, noted at every Send
+   and Get (settings.syncSeen): it tells a chat this device or the other has
+   written in since from one only the other did. */
+export const chatStamps = (chats) => Object.fromEntries((chats || []).filter((c) => c?.id).map((c) => [c.id, stamp(c)]));
+
+/* A chat written in on both devices: the newer copy, with the messages only
+   the older one has put back after the one they followed there.
+   shortcut: notes, memory and the phone are the newer copy's alone, merge them too if people miss them. */
+function mergeChat(mine, theirs, seen) {
+  const [newer, older] = stamp(theirs) > stamp(mine) ? [theirs, mine] : [mine, theirs];
+  if (seen != null && stamp(older) === seen) return newer; // only the newer copy moved on
+  const messages = [...(newer.messages || [])];
+  const have = new Set(messages.map((m) => m?.id));
+  let last = null;
+  for (const m of older.messages || []) {
+    if (!m?.id) continue;
+    if (!have.has(m.id)) messages.splice(last ? messages.findIndex((x) => x?.id === last) + 1 : 0, 0, m);
+    last = m.id;
+  }
+  /* newer than both, so every device takes the merged one */
+  return messages.length === (newer.messages || []).length ? newer : { ...newer, messages, updatedAt: stamp(newer) + 1 };
+}
+
 /* Merging: everything on either device is kept. Something on both keeps the
    copy changed more recently (chats, and anything saved in an editor from
-   now on, carry updatedAt); with no way to tell, this device's own copy.
+   now on, carry updatedAt); with no way to tell, this device's own copy. A
+   chat both devices wrote in keeps the messages of both (mergeChat).
    Nothing is deleted, so something deleted on one device comes back from
    the other's copy; Replace is for making a device match exactly.
    Returns the patch for update() and what changed, for the note. */
-export function mergeLibrary(local, remote) {
+export function mergeLibrary(local, remote, seen = {}) {
   const patch = {};
   let added = 0, updated = 0;
   for (const key of SYNCED) {
@@ -117,7 +142,10 @@ export function mergeLibrary(local, remote) {
       if (!item?.id) continue;
       const i = at.get(item.id);
       if (i == null) { out.push(item); at.set(item.id, out.length - 1); added++; changed = true; }
-      else if (stamp(item) > stamp(out[i])) { out[i] = item; updated++; changed = true; }
+      else {
+        const next = key === "chats" ? mergeChat(out[i], item, seen?.[item.id]) : stamp(item) > stamp(out[i]) ? item : out[i];
+        if (next !== out[i]) { out[i] = next; updated++; changed = true; }
+      }
     }
     if (changed) patch[key] = out;
   }
@@ -130,14 +158,14 @@ export function replaceLibrary(remote) {
 }
 
 /* settings that belong to this device, whatever the copy says */
-export const DEVICE_SETTINGS = ["syncRev", "syncAt", "bridgeLan", "bridgeTailnet", "bridgeCardOpen", "dailyBackup", "updateCheck", "defaultsGen"];
+export const DEVICE_SETTINGS = ["syncRev", "syncAt", "syncSeen", "bridgeLan", "bridgeTailnet", "bridgeCardOpen", "dailyBackup", "updateCheck", "defaultsGen"];
 const isBridge = (p) => p?.preset === "nova-bridge";
 const filled = (v) => v != null && v !== "";
 
 /* The copy's value, with every credential it left blank (a backup sent
    without Include API keys) filled from this device's own. */
 function keepSecrets(theirs, mine) {
-  if (Array.isArray(theirs)) return theirs.map((v, i) => keepSecrets(v, Array.isArray(mine) ? mine[i] : undefined));
+  if (Array.isArray(theirs)) return theirs.map((v, i) => keepSecrets(v, !Array.isArray(mine) ? undefined : v?.id ? mine.find((x) => x?.id === v.id) : mine[i]));
   if (!theirs || typeof theirs !== "object") return theirs;
   const out = {};
   for (const [k, v] of Object.entries(theirs)) {
@@ -183,7 +211,7 @@ export function syncSettings(mine = {}, theirs = {}, how = "merge") {
 /* Everything getting the copy changes on this device: the library (merged
    or replaced), settings, appearance (but its UI size) and name. */
 export function applySync(local, remote, how = "merge") {
-  const library = how === "merge" ? mergeLibrary(local, remote).patch : replaceLibrary(remote);
+  const library = how === "merge" ? mergeLibrary(local, remote, local.settings?.syncSeen).patch : replaceLibrary(remote);
   const appearance = remote.appearance ? { ...local.appearance, ...remote.appearance, uiScale: local.appearance?.uiScale, bubbleScale: local.appearance?.bubbleScale, skinInChat: local.appearance?.skinInChat } : local.appearance;
   return {
     ...library,

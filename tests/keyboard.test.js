@@ -30,6 +30,20 @@ describe("keyboard clearance", () => {
     listeners.keyboardWillShow({ keyboardHeight: 300 });
     expect(inset()).toBe(100);
   });
+  it("keeps clear of the keyboard when the phone is turned with it open", () => {
+    const listeners = {};
+    vi.stubGlobal("Capacitor", { Plugins: { Keyboard: { addListener: (name, callback) => { listeners[name] = callback; return { remove() {} }; } } } });
+    const turn = (w, h) => { vi.stubGlobal("innerWidth", w); vi.stubGlobal("innerHeight", h); window.dispatchEvent(new Event("resize")); };
+    vi.stubGlobal("innerWidth", 412); vi.stubGlobal("innerHeight", 867);
+    cleanup = watchKeyboard();
+    listeners.keyboardWillShow({ keyboardHeight: 336 });
+    turn(915, 364);
+    listeners.keyboardDidShow({ keyboardHeight: 261 });
+    expect(inset()).toBe(261);
+    listeners.keyboardDidShow({ keyboardHeight: 336 });
+    turn(412, 867);
+    expect(inset()).toBe(336);
+  });
   it("follows a browser visual viewport without moving the document", () => {
     vi.stubGlobal("Capacitor", undefined);
     vi.stubGlobal("innerHeight", 844);

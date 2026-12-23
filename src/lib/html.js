@@ -50,24 +50,46 @@ export function displaySource(text, rules, role, depth) {
    renamed with a pv- prefix and every rule in a <style> is limited to the
    bubble (scopeCss), so none of it can restyle the app. */
 const CONFIG = {
-  FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "frame", "object", "embed", "form", "input", "button", "textarea", "select", "option", "link", "meta", "base", "math", "use", "foreignObject", "image", "script"],
+  FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "frame", "object", "embed", "form", "input", "button", "textarea", "select", "option", "link", "meta", "base", "math", "use", "foreignObject", "image", "feImage", "script"],
   FORBID_ATTR: ["srcset", "background"],
   FORCE_BODY: true,
 };
 
 const MAX_CSS = 60000;
-const unsafeValue = /url\s*\(|expression\s*\(|javascript:|@import|behavior\s*:|-moz-binding/i;
+const unsafeValue = /url\s*\(|image-set\s*\(|\b(?:image|src)\s*\(|expression\s*\(|javascript:|@import|behavior\s*:|-moz-binding/i;
+const STRING = `"(?:\\\\[^]|[^"\\\\\n\r\f])*"|'(?:\\\\[^]|[^'\\\\\n\r\f])*'`;
+const CSS_TOKEN = new RegExp(`${STRING}|\\\\[^]|/\\*|[^]`, "g");
+const CSS_STRING = new RegExp(STRING, "g");
+const noComments = (css) => css.replace(/\/\*[^]*?(?:\*\/|$)/g, "");
 
-/* One declaration list ("a:b;c:d"), minus what may not leave the bubble. */
+/* CSS text cut at `sep`, outside strings and brackets. Nothing when a string,
+   bracket, brace or comment is left open: a browser would read on past it,
+   out of the rule this is put back into. */
+function cssParts(text, sep) {
+  const parts = [];
+  const open = [];
+  let from = 0;
+  for (const { 0: t, index } of text.matchAll(CSS_TOKEN)) {
+    if (t === "(" || t === "[") open.push(t === "(" ? ")" : "]");
+    else if (t === ")" || t === "]") { if (open.pop() !== t) return []; }
+    else if (/^(?:["'{}]|\/\*)$/.test(t)) return [];
+    else if (t === sep && !open.length) { parts.push(text.slice(from, index)); from = index + 1; }
+  }
+  return open.length ? [] : [...parts, text.slice(from)];
+}
+
+/* One declaration list ("a:b;c:d"), minus what may not leave the bubble. An
+   escape outside a string (\75rl) only serves to hide a word from this. */
 function cleanDeclarations(list) {
   const out = [];
-  for (const raw of list.split(/;(?![^(]*\))/)) {
+  for (const raw of cssParts(list, ";")) {
     const i = raw.indexOf(":");
     if (i < 1) continue;
-    const prop = raw.slice(0, i).trim().toLowerCase();
+    let prop = raw.slice(0, i).trim();
+    if (!prop.startsWith("--")) prop = prop.toLowerCase();
     let value = raw.slice(i + 1).trim();
-    if (!prop || !value || unsafeValue.test(value)) continue;
-    if (prop === "position" && /^(fixed|sticky)\b/i.test(value)) continue;
+    if (!/^[\w-]+$/.test(prop) || !value || unsafeValue.test(value) || value.replace(CSS_STRING, "").includes("\\")) continue;
+    if (prop === "position" && !/^(static|relative|absolute)\b/i.test(value)) continue;
     if (prop === "z-index") value = String(Math.max(-1, Math.min(20, parseInt(value, 10) || 0)));
     out.push(`${prop}:${value}`);
   }
@@ -85,7 +107,7 @@ function scopeSelector(sel) {
 
 /* A preset's CSS, limited to the bubble it came in. */
 export function scopeCss(css) {
-  const src = String(css || "").replace(/\/\*[\s\S]*?\*\//g, "").slice(0, MAX_CSS);
+  const src = noComments(String(css || "").slice(0, MAX_CSS));
   const walk = (text) => {
     let out = "";
     let i = 0;
@@ -101,18 +123,31 @@ export function scopeCss(css) {
       const body = text.slice(open + 1, j - 1);
       i = j;
       if (prelude.startsWith("@")) {
+        if (cssParts(prelude, ";").length !== 1) continue;
         if (/^@(media|supports|container|layer)\b/i.test(prelude)) { const inner = walk(body); if (inner) out += `${prelude}{${inner}}`; }
-        else if (/^@(-webkit-)?keyframes\b/i.test(prelude)) { const frames = body.replace(/([^{}]+)\{([^{}]*)\}/g, (m, k, d) => `${k.trim()}{${cleanDeclarations(d)}}`); out += `${prelude}{${frames}}`; }
+        else if (/^@(-webkit-)?keyframes\b/i.test(prelude)) { const frames = [...body.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, k]) => /^[\w\s.,%-]+$/.test(k)).map(([, k, d]) => `${k.trim()}{${cleanDeclarations(d)}}`); out += `${prelude}{${frames.join("")}}`; }
         continue;
       }
-      const selectors = prelude.split(/,(?![^(]*\))/).map(scopeSelector).filter(Boolean);
-      const decls = cleanDeclarations(body);
+      const selectors = cssParts(prelude, ",").map(scopeSelector).filter(Boolean);
+      /* shortcut: rules nested in a rule are cut, scope them too if a preset needs them */
+      let flat = "";
+      let nested = 0;
+      for (const [t] of body.matchAll(CSS_TOKEN)) {
+        if (t === "{") { if (!nested++) flat = flat.slice(0, flat.lastIndexOf(";") + 1); }
+        else if (t === "}") nested--;
+        else if (!nested) flat += t;
+      }
+      const decls = cleanDeclarations(flat);
       if (selectors.length && decls) out += `${selectors.join(",")}{${decls}}`;
     }
     return out;
   };
   return walk(src);
 }
+
+/* SVG attributes that take a CSS value. They may point at this bubble's own
+   shapes (url(#id), renamed like every id), at nothing else. */
+const SVG_PAINT = /^(?:clip-path|cursor|fill|filter|marker(?:-\w+)?|mask|stroke)$/i;
 
 let purify = null;
 function purifier() {
@@ -121,18 +156,22 @@ function purifier() {
   purify.addHook("afterSanitizeElements", (node) => {
     if (node.nodeName?.toLowerCase() !== "style") return;
     const css = scopeCss(node.textContent);
-    if (css) node.textContent = css;
+    /* no tag inside: a <style> is put in the page as it is written */
+    if (css && !/<[/!a-z]/i.test(css)) node.textContent = css;
     else node.parentNode?.removeChild(node);
   });
   purify.addHook("afterSanitizeAttributes", (node) => {
-    const st = node.style;
-    if (st && node.hasAttribute?.("style")) {
-      for (const prop of Array.from({ length: st.length }, (_, i) => st[i])) {
-        const v = st.getPropertyValue(prop);
-        if ((prop === "position" && /^(fixed|sticky)/.test(v)) || unsafeValue.test(v)) st.removeProperty(prop);
-        else if (prop === "z-index") st.setProperty(prop, String(Math.max(-1, Math.min(20, parseInt(v, 10) || 0))));
+    for (const { name, value } of [...(node.attributes || [])]) {
+      if (name === "style") {
+        const v = cleanDeclarations(noComments(value));
+        if (v === value.trim().replace(/\s*([:;])\s*/g, "$1").replace(/;$/, "")) continue;
+        node.removeAttribute(name);
+        if (v && node.style) node.style.cssText = v;
+      } else if (SVG_PAINT.test(name)) {
+        const v = value.replace(/url\(\s*["']?#([^"')\s]+)["']?\s*\)/gi, "url(#pv-$1)");
+        if (/\\|image-set|url\s*\((?!#pv-)/i.test(v)) node.removeAttribute(name);
+        else if (v !== value) node.setAttribute(name, v);
       }
-      if (!st.length) node.removeAttribute("style");
     }
     for (const attr of ["class", "id"]) {
       const v = node.getAttribute?.(attr);

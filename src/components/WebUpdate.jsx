@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { UpdateDialog } from "./UpdateDialog.jsx";
+import { showToast } from "../lib/toast.js";
 
 /* The web app's update: a new release waiting in the service worker. Update
    saves the library and reloads into it. */
 export function WebUpdate({ prepare }) {
   const [worker, setWorker] = useState(null);
   const [later, setLater] = useState(false);
-  const [note, setNote] = useState("");
   useEffect(() => {
     if (!('serviceWorker' in navigator) || location.protocol !== 'https:' || window.Capacitor?.isNativePlatform?.()) return;
     let alive = true;
@@ -17,7 +17,7 @@ export function WebUpdate({ prepare }) {
       registration = r;
       inspect();
       r.addEventListener('updatefound', found);
-    }).catch(() => { if (alive) setNote('Offline installation unavailable. You can continue online.'); });
+    }).catch(() => { if (alive) showToast('Offline installation unavailable. You can continue online.', { tone: 'warn' }); });
     return () => { alive = false; registration?.removeEventListener('updatefound', found); };
   }, []);
   if (worker && !later) {
@@ -27,6 +27,5 @@ export function WebUpdate({ prepare }) {
         worker.postMessage('ACTIVATE');
       }} />;
   }
-  if (!note) return null;
-  return <div role="status" className="fixed top-0 inset-x-0 z-[9998] p-3 bg-zinc-900 text-white">{note}</div>;
+  return null;
 }

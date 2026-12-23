@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
-import { StorageReadError, loadData, resetStorageForTests, saveData, storageReadFailed } from "../src/lib/storage.js";
+import { StorageReadError, loadData, openDb, resetStorageForTests, saveData, storageReadFailed } from "../src/lib/storage.js";
 import { emptyData, normalizeData } from "../src/lib/data.js";
 
 const img = (c) => `data:image/jpeg;base64,${c.repeat(2000)}`;
@@ -79,6 +79,24 @@ describe("a failed load never becomes an overwrite", () => {
     expect(back.username).toBe("Restored");
     /* the old chat does not come back appended after the restored ones */
     expect(back.chats.map((c) => c.id)).toEqual(["r"]);
+  });
+
+  it("opens the database again when the browser closed it", async () => {
+    await saveData(state());
+    (await openDb()).close();
+    await saveData({ ...state(), username: "Bea" });
+    (await openDb()).close();
+    expect((await loadData()).username).toBe("Bea");
+  });
+
+  it("fails the save when it cannot be opened again, never moving to localStorage", async () => {
+    await saveData(state());
+    (await openDb()).close();
+    vi.spyOn(indexedDB, "open").mockImplementation(() => { throw new Error("no database"); });
+    await expect(saveData({ ...state(), username: "Bea" })).rejects.toThrow();
+    expect(localStorage.length).toBe(0);
+    vi.restoreAllMocks();
+    expect((await loadData()).username).toBe("Ana");
   });
 
   it("uses localStorage where there is no IndexedDB, and reports a full one clearly", async () => {

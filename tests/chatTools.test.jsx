@@ -7,10 +7,12 @@ import React, { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { IDBFactory } from "fake-indexeddb";
 import { chatFromImport, chatToJsonl, readChatJsonl } from "../src/lib/chatFile.js";
-import { joinContinuation } from "../src/lib/text.js";
+import { dropHalfTag, joinContinuation, trimToSentence } from "../src/lib/text.js";
 import { bookFrom, toCharacterBook, toWorldInfo, triggered } from "../src/lib/lore.js";
 import { emptyData } from "../src/lib/data.js";
 import { ChatPage } from "../src/pages/ChatPage.jsx";
+import { StreamingBubble } from "../src/pages/chat/StreamingBubble.jsx";
+import { createStreamStore } from "../src/pages/chat/streamStore.js";
 import { HistoryPage } from "../src/pages/HistoryPage.jsx";
 import { resetStorageForTests } from "../src/lib/storage.js";
 
@@ -63,6 +65,15 @@ describe("continuing a reply", () => {
   it("drops a restated ending before the new text", () => {
     expect(joinContinuation("The lamp flickered over the map.", "flickered over the map. Then it went out."))
       .toBe("The lamp flickered over the map. Then it went out.");
+  });
+});
+
+describe("a reply cut inside a tag", () => {
+  it("loses the half tag and the quote opened for it, nothing else", () => {
+    expect(dropHalfTag('Quiet.\n\n"<subtext thought="She asked. What')).toBe("Quiet.\n\n");
+    expect(dropHalfTag('"Fine," she said. </sub')).toBe('"Fine," she said. ');
+    for (const whole of ['<side name="Liss">"Dex."</side>', "I <3 you", "2 < 3", 'She said "no"', "a <b and c\nThe next line."]) expect(dropHalfTag(whole)).toBe(whole);
+    expect(trimToSentence('The bar goes quiet. Liss stops. <subtext thought="She asked. What')).toBe("The bar goes quiet. Liss stops.");
   });
 });
 
@@ -130,6 +141,14 @@ describe("History", () => {
     expect(host.textContent).not.toContain("Line 1");
   });
 
+  it("shows a reply's words in the list, not its tags", async () => {
+    const data = seed();
+    data.chats[0].messages[0].content = '<style>.a{color:red}</style><side name="Liss">"Dex won."</side> *She has 2 < 3 left.*<!-- note -->';
+    await mount(<Harness initial={data} render={(d, update) => <HistoryPage data={d} update={update} openChat={() => {}} />} />);
+    expect(host.textContent).toContain('"Dex won." She has 2 < 3 left.');
+    expect(host.textContent).not.toMatch(/side name|color:red|note/);
+  });
+
   it("imports a SillyTavern chat for a card you have", async () => {
     await mount(<Harness initial={seed()} render={(data, update) => <HistoryPage data={data} update={update} openChat={() => {}} />} />);
     const jsonl = [
@@ -195,5 +214,21 @@ describe("no model picked", () => {
     await flush();
     expect(host.textContent).toContain("Pick a model for OpenRouter");
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("the head over a reply being written", () => {
+  const heads = async (text, props) => {
+    const store = createStreamStore();
+    store.set({ text });
+    await mount(<StreamingBubble store={store} look={{}} title="Harbor" {...props} />);
+    return [...host.querySelectorAll(".nv-msg-head")].map((h) => h.textContent);
+  };
+
+  it("matches the saved row: a scene names only who speaks", async () => {
+    expect(await heads("Hello.", {})).toEqual(["Harbor"]);
+    expect(await heads("The rain picks up.", { voiced: true })).toEqual([]);
+    expect(await heads("Hello.", { voiced: true, streamSpeaker: { name: "Mira" } })).toEqual(["Mira"]);
+    expect(await heads("The rain picks up.\n\n**Mira:** Sit down.", { voiced: true })).toEqual(["Mira"]);
   });
 });

@@ -93,6 +93,16 @@ describe("parseModelJson", () => {
     expect(r.value).toEqual([{ a: 1 }, { a: 2 }]);
     expect(r.truncated).toBe(true);
   });
+  it("never takes a small piece inside a malformed reply for the whole reply", () => {
+    const raw = `{"name": {"first": "Marta"}, "story": "Forty years at the Blackwood light.", "greetings": [{"label">"Morning", "text": "You're late."}]}`;
+    expect(() => obj(raw)).toThrow(ModelJsonError);
+    try { obj(raw); } catch (e) { expect(e.reason).toBe("malformed"); }
+  });
+  it("still reads an answer wrapped in stray braces, or after a stray one in prose", () => {
+    expect(obj('In the shape {name, tagline}: {"name":"Marta","tagline":"Keeper","story":"Forty ye').value).toEqual({ name: "Marta", tagline: "Keeper" });
+    expect(obj('{{"name":"Marta","tagline":"Keeper"}}').value).toEqual({ name: "Marta", tagline: "Keeper" });
+    expect(obj('Use {this shape: {"name":"Marta","tagline":"Keeper of letters"}').value).toEqual({ name: "Marta", tagline: "Keeper of letters" });
+  });
   it("rejects a non-object root", () => {
     expect(() => obj("[1,2]")).toThrow(SyntaxError);
     try { obj("[1,2]"); } catch (e) { expect(e.reason).toBe("not-object"); }

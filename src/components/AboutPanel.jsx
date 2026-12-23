@@ -47,7 +47,7 @@ const COMMANDS = [
   ["/continue", "Carry the scene on"],
   ["/note <text>", "Set the author's note"],
   ["/setvar <name> <value>", "Keep a chat variable"],
-  ["/think on|off", "Show or hide thinking"],
+  ["/think off|on|low|medium|high", "How much the model thinks"],
   ["/branch <name>", "Save a checkpoint"],
   ["/imagine <prompt>", "Draw a picture"],
   ["/visualize [prompt]", "Draw the scene"],

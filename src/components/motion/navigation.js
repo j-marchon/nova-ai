@@ -2,6 +2,14 @@ import { useLayoutEffect, useRef } from "react";
 import { gsap, motionMode, pop, set, stop, tween } from "./runtime.js";
 
 export function useSelectionMarker(ref, value) {
+  /* a tab picked further along the row glides to its middle, so the row's
+     own snapping (.nv-settings-tabs) cannot pull it back out of view */
+  useLayoutEffect(() => {
+    const host = ref.current;
+    const tab = host?.querySelector('[aria-pressed="true"],[aria-selected="true"]');
+    if (!tab || (tab.offsetLeft >= host.scrollLeft && tab.offsetLeft + tab.offsetWidth <= host.scrollLeft + host.clientWidth)) return;
+    tween(host, { scrollLeft: Math.max(0, tab.offsetLeft - (host.clientWidth - tab.offsetWidth) / 2), duration: .4 });
+  }, [value]);
   useLayoutEffect(() => {
     const host = ref.current;
     if (!host) return;

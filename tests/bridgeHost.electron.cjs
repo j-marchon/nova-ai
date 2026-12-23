@@ -78,7 +78,7 @@ if (!process.versions.electron) {
       assert.equal(await js('document.documentElement.dataset.skin'), "nova");
       /* Claude sits where GitHub Copilot was */
       const subs = (await js('bridge.info()')).subscriptions.map((p) => p.id);
-      assert.deepEqual(subs, ["antigravity", "claude", "openai", "gemini-web", "hoplite"]);
+      assert.deepEqual(subs, ["antigravity", "claude", "openai", "gemini-web", "hoplite", "zed", "opencode", "kilo"]);
       assert.deepEqual(await js('bridge.signout("claude")'), {});
       assert.ok(JSON.parse(fs.readFileSync(path.join(dir, "auth.json"))).skipCli.includes("claude"));
       assert.equal(await js('(async()=>(await bridge.stop()).running)()'), false);
