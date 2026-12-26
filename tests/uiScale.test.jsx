@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatAppearance } from "../src/components/chatAppearance.js";
 import { applyUiScale, layoutRect, layoutViewport, normalizeUiScale, toLayout } from "../src/lib/uiScale.js";
 import { emptyData, normalizeData } from "../src/lib/data.js";
-import { AppearancePanel } from "../src/pages/SettingsPage.jsx";
+import { AppearancePanel } from "../src/pages/settings/Look.jsx";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let host, root;
@@ -29,18 +29,22 @@ describe("global UI size", () => {
     expect(layoutRect({ top: 125, left: 250, width: 375, height: 500 })).toEqual({ top: 100, left: 200, width: 300, height: 400 });
     expect(layoutViewport().width).toBe(window.innerWidth / 1.25);
   });
-  it("the global slider saves and resets UI size without changing theme or chat opacity", async () => {
+  it("the global slider sets a named UI size and goes back to Normal without changing theme or chat opacity", async () => {
     let current;
     function Settings() {
       const [appearance, setAppearance] = useState({ ...emptyData.appearance, scheme: "dark" }); current = appearance;
       return <AppearancePanel ap={appearance} onChange={patch => setAppearance(previous => ({ ...previous, ...patch }))} />;
     }
     await act(async () => root.render(<Settings />));
-    const input = [...host.querySelectorAll('input[type="range"]')].find(el => el.min === "0.7");
+    const input = host.querySelector('input[type="range"][aria-label="Size"]');
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-    await act(async () => { setter.call(input, "1.2"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => { setter.call(input, "5"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    /* the size waits for the slider to be let go, which may happen anywhere */
+    expect(current.uiScale).toBe(1);
+    await act(async () => window.dispatchEvent(new Event("pointerup")));
     expect(current.uiScale).toBe(1.2); expect(current.scheme).toBe("dark");
-    await act(async () => [...host.querySelectorAll("button")].find(el => el.textContent === "Reset size").click());
+    await act(async () => { setter.call(input, "3"); input.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => window.dispatchEvent(new Event("pointerup")));
     expect(current.uiScale).toBe(1);
   });
 });

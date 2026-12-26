@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import React, { act, useRef } from "react";
+import React, { Activity, act, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gsap, motionMode, setMotionPreference, settleMotion, shake, tween } from "../src/components/motion/runtime.js";
 import { useMotionRoot } from "../src/components/motion/hooks.js";
 import { Modal, Toggle } from "../src/components/ui.jsx";
 import { MotionList } from "../src/components/motion/MotionList.jsx";
+import { Tooltips } from "../src/components/Tooltips.jsx";
 import { MediaCrossfade } from "../src/components/motion/MediaCrossfade.jsx";
 import { Disclosure } from "../src/components/motion/Disclosure.jsx";
 
@@ -261,5 +262,37 @@ describe("motion policy and lifecycle", () => {
     await render(items(["a", "b"]));
     expect(gsap.getTweensOf(host.querySelector('[data-motion-key=".$b"]'))).toHaveLength(0);
   });
-
+  it("a list is swapped without motion on first show, when kept hidden, while typing, past 50 rows and for more than 4 changes", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({left:0,top:0,width:100,height:40,right:100,bottom:40});
+    const abc = "abcdefgh".split(""), many = Array.from({ length: 51 }, (_, i) => `r${i}`);
+    const items = (ids, shown = true) => <Surface><input id="q" /><Activity mode={shown ? "visible" : "hidden"}><MotionList>{ids.map(id => <button key={id}>{id}</button>)}</MotionList></Activity></Surface>;
+    const moving = () => host.querySelectorAll("[data-motion-ghost]").length + [...host.querySelectorAll("[data-motion-key]")].filter(el => gsap.getTweensOf(el).length).length;
+    await render(items(["a", "b"]));
+    expect(moving()).toBe(0);
+    await render(items(["a", "b"], false)); await render(items(["a", "b"]));
+    expect(moving()).toBe(0);
+    await render(items(abc));
+    expect(moving()).toBe(0);
+    host.querySelector("#q").focus();
+    await render(items(abc.slice(1)));
+    expect(moving()).toBe(0);
+    host.querySelector("#q").blur();
+    await render(items(many)); await render(items(many.slice(1)));
+    expect(moving()).toBe(0);
+    await render(items(["a"])); await render(items(["a", "b"]));
+    expect(moving()).toBe(1);
+  });
+  it("a tip shows what the button is for and the key that does it, and goes on press", async () => {
+    vi.useFakeTimers();
+    media.matches = true; // a pointer that can hover
+    vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}]);
+    await render(<Surface mode="off"><button data-tip="New chat" data-key="Ctrl N">+</button><Tooltips /></Surface>);
+    const button = host.querySelector("button");
+    await act(async () => { button.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })); vi.advanceTimersByTime(1000); });
+    const tip = host.querySelector("#nv-tip");
+    expect([tip.dataset.on, tip.textContent, button.getAttribute("aria-describedby")]).toEqual(["1", "New chatCtrl N", "nv-tip"]);
+    await act(async () => { button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" })); vi.advanceTimersByTime(1000); });
+    expect(tip.dataset.on).toBe("0");
+    vi.useRealTimers();
+  });
 });

@@ -26,7 +26,7 @@ import path from "node:path";
 const WIN = process.platform === "win32";
 const MODEL_OK = /^[a-z0-9][a-z0-9.\-_]{0,63}$/i;
 const MAX_AT_ONCE = 2;
-/* a Windows command line holds about 32,000 characters */
+/* a Windows command line holds about 32,000 characters; elsewhere one argument holds 128 KB, counted in bytes */
 const MAX_PROMPT = WIN ? 28000 : 120000;
 let running = 0;
 
@@ -62,7 +62,7 @@ function run(args, { signal, timeout = 0 } = {}) {
     let out = "", err = "", done = false;
     const finish = (fn) => { if (!done) { done = true; clearTimeout(timer); signal?.removeEventListener?.("abort", stop); fn(); } };
     const stop = () => { try { child.kill(); } catch {} finish(() => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))); };
-    const timer = timeout ? setTimeout(() => { try { child.kill(); } catch {} finish(() => reject(new Error("Antigravity did not answer."))); }, timeout) : null;
+    const timer = timeout ? setTimeout(() => { try { child.kill(); } catch {} finish(() => reject(Object.assign(new Error("Antigravity did not answer."), { status: 504 }))); }, timeout) : null;
     if (signal?.aborted) return stop();
     signal?.addEventListener?.("abort", stop, { once: true });
     child.stdout.setEncoding("utf8");
@@ -76,21 +76,27 @@ function run(args, { signal, timeout = 0 } = {}) {
 
 const tsv = (text) => String(text).split(/\r?\n/).map((l) => l.split("\t")).filter((c) => c.length >= 2 && c[0].trim());
 
-/* [{ id, name }] as `agy models` lists them; a failure means signed out */
+/* [{ id, name }] as `agy models` lists them; status 401 only when agy says it is signed out */
 export async function agyModels() {
   const { code, out, err } = await run(["models"], { timeout: 30000 });
   const rows = tsv(out).filter((c) => MODEL_OK.test(c[0].trim())).map((c) => ({ id: c[0].trim(), name: c[1].trim() }));
-  if (code || !rows.length) throw Object.assign(new Error(err.trim().split("\n").pop() || "Antigravity is signed out. Run agy once and sign in."), { status: 401 });
+  if (code || !rows.length) {
+    const out401 = !code || /(not|n't) (signed|logged) in|signed out|logged out|(sign|log) ?in\b|unauthenticated/i.test(err);
+    throw Object.assign(new Error(err.trim().split("\n").pop() || (code ? "Antigravity could not list its models. Try again." : "Antigravity is signed out. Run agy once and sign in.")), { status: out401 ? 401 : 502 });
+  }
   return rows;
 }
 
 let statusCache = null;
-/* { installed, loggedIn }; cached for a minute */
+/* { installed, loggedIn }; cached for a minute. A run that failed without
+   saying "signed out" (no network, a slow start) is `unsure` and not kept:
+   the last good answer stands, unless `fresh`. */
 export async function agyStatus({ fresh = false } = {}) {
   if (!fresh && statusCache && Date.now() - statusCache.at < 60000) return statusCache.value;
   let value;
   if (!agyBinary()) value = { installed: false, loggedIn: false };
-  else value = { installed: true, loggedIn: await agyModels().then(() => true, () => false) };
+  else value = await agyModels().then(() => ({ installed: true, loggedIn: true }), (e) => ({ installed: true, loggedIn: false, ...(e.status === 401 ? {} : { unsure: true }) }));
+  if (value.unsure) return !fresh && statusCache?.value.loggedIn ? statusCache.value : value;
   statusCache = { at: Date.now(), value };
   return value;
 }
@@ -230,7 +236,7 @@ export async function agyChat({ prompt, model, conversation, signal, emit, open 
   let file = null;
   try {
     let text = prompt;
-    if (text.length > MAX_PROMPT) {
+    if ((WIN ? text.length : Buffer.byteLength(text)) > MAX_PROMPT) {
       /* too long for a command line: agy reads it from a file in its folder */
       file = path.join(scratch(), `conversation-${crypto.randomUUID()}.txt`);
       fs.writeFileSync(file, text, { mode: 0o600 });
@@ -240,7 +246,7 @@ export async function agyChat({ prompt, model, conversation, signal, emit, open 
       `-p=${text}`, "--output-format", "stream-json", "--model", model,
       "--mode", "plan", "--sandbox", "--disable-slash-commands",
       ...(/^[\w-]{8,64}$/.test(conversation || "") ? ["--conversation", conversation] : []),
-    ], { signal });
+    ], { signal, timeout: 15 * 60000 });
     let result = null;
     for (const line of out.split(/\r?\n/)) {
       try { const d = JSON.parse(line); if (d.event === "result" && d.result) result = d.result; } catch {}
@@ -255,7 +261,7 @@ export async function agyChat({ prompt, model, conversation, signal, emit, open 
     const u = result.usage || {};
     const answer = String(result.response || "");
     emit({
-      usage: { prompt_tokens: (u.input_tokens || 0) + (u.cache_read_tokens || 0), completion_tokens: (u.output_tokens || 0) + (u.thinking_tokens || 0) },
+      usage: { prompt_tokens: (u.input_tokens || 0) + (u.cache_read_tokens || 0), completion_tokens: (u.output_tokens || 0) + (u.thinking_tokens || 0), prompt_tokens_details: { cached_tokens: u.cache_read_tokens || 0 } },
       finishReason: /length|max/i.test(result.finished_reason || "") ? "length" : "stop",
     });
     return { conversationId: /^[\w-]{8,64}$/.test(result.conversation_id || "") ? result.conversation_id : null, answer };

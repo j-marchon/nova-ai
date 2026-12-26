@@ -5,13 +5,13 @@
     <!-- a game page (public/game.html) may only ever load Nova's own page: no frame can be sent elsewhere -->
     <meta http-equiv="Content-Security-Policy" content="frame-src 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-visual" />
-    <meta name="theme-color" content="#131313" />
+    <meta name="theme-color" content="#0d0e0f" />
     <!-- DNS, TCP and TLS to OpenRouter are all done before the first message
          is sent, rather than being paid inside the send. On mobile data that
          handshake is regularly 300-600ms of the wait before a reply starts. -->
     <link rel="preconnect" href="https://openrouter.ai" crossorigin />
     <link rel="dns-prefetch" href="https://openrouter.ai" />
-    <link rel="preload" href="/src/assets/fonts/OverusedGroteskRoman-VF.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/src/assets/fonts/archivo-latin-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" href="/icon-192.png" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
@@ -21,7 +21,7 @@
     <meta name="apple-mobile-web-app-title" content="Nova" />
     <title>Nova</title>
     <!-- until the stylesheet (body, --nv-bg) is in -->
-    <style>body{background:#131313}</style>
+    <style>body{background:#0d0e0f}</style>
   </head>
   <body>
     <div id="root"></div>

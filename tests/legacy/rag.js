@@ -1,3 +1,4 @@
+import { UNSPACED } from "../../src/lib/lore.js";
 /* ---------- recalling older messages ----------
 
    "Recall related messages" (Settings → Memory). Messages that have fallen
@@ -56,13 +57,20 @@ export function tokenize(text, { filterStopwords = true, useStem = true } = {}) 
   const normalized = String(text)
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .normalize("NFC")
     .toLowerCase()
     .replace(/[*_"“”`~[\](){}:;,.<>?!+=|/\\-]/g, " ")
-    .replace(/[^\p{L}\p{N}\s]/gu, " ");
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ");
 
   const rawTokens = normalized.split(/\s+/).filter(Boolean);
   const out = [];
   for (const t of rawTokens) {
+    /* two-character pieces where words have no spaces, added after 1.5.2 */
+    if (UNSPACED.test(t)) {
+      const c = [...t];
+      out.push(...(c.length === 1 ? c : c.slice(1).map((x, i) => c[i] + x)));
+      continue;
+    }
     if (filterStopwords && STOPWORDS.has(t)) continue;
     if (t.length < 2) continue;
     const token = useStem ? stem(t) : t;

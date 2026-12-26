@@ -120,6 +120,8 @@ describe("memory", () => {
 
   it("cleans think blocks and headings from a note", () => {
     expect(cleanNote("<think>hmm</think>\n# Updated memory\nThey met.")).toBe("They met.");
+    expect(cleanNote("They met.\n<think>and then the answer was cut")).toBe("They met.");
+    expect(cleanNote("<thinking>never finished")).toBe("");
   });
 });
 

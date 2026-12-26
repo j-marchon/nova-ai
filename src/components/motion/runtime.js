@@ -1,6 +1,27 @@
 import { gsap } from "gsap";
 
-export const MOTION = Object.freeze({ press: .1, feedback: .32, transition: .44, exit: .22, stagger: .035, staggerCap: .24, spring: "expo.out", bounce: "power4.out", ease: "expo.out", leave: "power2.in" });
+// A CSS cubic-bezier as a function of time, so GSAP and the Web Animations
+// API draw the very same curves.
+const bezier = (x1, y1, x2, y2) => {
+  const at = (a, b, t) => ((1 - 3 * b + 3 * a) * t + (3 * b - 6 * a)) * t * t + 3 * a * t;
+  return (x) => {
+    if (x <= 0 || x >= 1) return x <= 0 ? 0 : 1;
+    let lo = 0, hi = 1, t = x;
+    for (let i = 0; i < 18; i++) { if (at(x1, x2, t) < x) lo = t; else hi = t; t = (lo + hi) / 2; }
+    return at(y1, y2, t);
+  };
+};
+// The three curves of the app (--ease-out, --ease-in-out, --ease-drawer):
+// arrivals and answers, moving across the screen, whole pages and panels.
+const CURVES = { nvOut: [.23, 1, .32, 1], nvInOut: [.77, 0, .175, 1], nvDrawer: [.32, .72, 0, 1] };
+for (const [name, c] of Object.entries(CURVES)) gsap.registerEase(name, bezier(...c));
+
+// Seconds. Out is always faster than in, and nothing bounces: `spring`,
+// `bounce` and `leave` stay as names for older callers and are all ease-out.
+export const MOTION = Object.freeze({
+  press: .12, release: .16, hover: .14, feedback: .16, transition: .26, exit: .15, move: .3, stagger: .03, staggerCap: .21,
+  ease: "nvOut", spring: "nvOut", bounce: "nvOut", leave: "nvOut", inOut: "nvInOut", drawer: "nvDrawer",
+});
 
 // One policy for every animation, including effects created outside React.
 let preference = "full";
@@ -42,6 +63,7 @@ export function tween(target, vars) {
     const { onComplete, duration, delay, ease, overwrite, ...values } = next;
     stop(target); gsap.set(target, values); onComplete?.(); return null;
   }
+  if ("opacity" in vars) for (const el of elementsOf(target)) settleInto(el);
   if (mode === "calm") {
     for (const key of ["x", "y", "xPercent", "yPercent", "scale", "scaleX", "scaleY", "rotation", "height", "width", "scrollTop"]) {
       if (key in next) { gsap.set(target, { [key]: next[key] }); delete next[key]; }
@@ -67,8 +89,9 @@ const EASES = {
   "power2.in": "cubic-bezier(0.55, 0.085, 0.68, 0.53)",
   "sine.inOut": "cubic-bezier(0.37, 0, 0.63, 1)",
   none: "linear",
+  ...Object.fromEntries(Object.entries(CURVES).map(([name, c]) => [name, `cubic-bezier(${c.join(", ")})`])),
 };
-const easeOf = (name) => EASES[name] || (typeof name === "string" && name.startsWith("cubic-bezier(") ? name : EASES["expo.out"]);
+const easeOf = (name) => EASES[name] || (typeof name === "string" && name.startsWith("cubic-bezier(") ? name : EASES.nvOut);
 // A skin (src/skins/effects.js) may give arrivals its own character: a function
 // from (element, the standard arrival) to the arrival to use. Off and Calm
 // still apply on top, in enter().
@@ -88,6 +111,19 @@ function cancelEntries(target, how = "cancel") {
     a[how]();
   }
 }
+// Where an arrival cut short is drawn now, worked out from its own progress:
+// asking the page would force a style pass.
+function cutShort(el) {
+  const a = entries.get(el), from = a?.nvFrom;
+  const p = from ? a.effect?.getComputedTiming?.().progress : null;
+  if (p == null) return null;
+  return { opacity: from.opacity + (1 - from.opacity) * p, x: from.x * (1 - p), y: from.y * (1 - p), scale: from.scale + (1 - from.scale) * p };
+}
+// A tween taking over from an arrival starts from there.
+function settleInto(el) {
+  const now = cutShort(el);
+  if (now) { cancelEntries(el); gsap.set(el, now); }
+}
 // The handle a caller gets back: ended settled (progress(1)) or dropped (kill).
 const handle = (anim) => ({
   progress(p) { if (p >= 1) anim.finish(); return this; },
@@ -95,25 +131,76 @@ const handle = (anim) => ({
   repeat: () => 0,
   then: (fn) => anim.finished.then(fn, () => {}),
 });
-export function enter(target, { x = 0, y = 14, scale = 1, delay = 0, duration = MOTION.transition, ease = MOTION.ease, origin } = {}) {
+// Something arrives: from a small offset or scale and no opacity to its place.
+// Called again (or over a running tween) it carries on from where it is.
+export function enter(target, { x = 0, y = 14, scale = 1, opacity = 0, delay = 0, duration = MOTION.transition, ease = MOTION.ease, origin } = {}) {
   if (!target || motionMode() === "off" || document.visibilityState === "hidden") return;
   const full = motionMode() === "full";
   /* no WAAPI (jsdom, a very old WebView): the GSAP tween it used to be */
   if (typeof target.animate !== "function") {
-    gsap.set(target, { opacity: 0, x: full ? x : 0, y: full ? y : 0, scale: full ? scale : 1, ...(full && origin ? { transformOrigin: origin } : {}) });
+    gsap.set(target, { opacity, x: full ? x : 0, y: full ? y : 0, scale: full ? scale : 1, ...(full && origin ? { transformOrigin: origin } : {}) });
     return tween(target, { opacity: 1, x: 0, y: 0, scale: 1, duration, delay, ease, clearProps: "opacity,transform,transformOrigin" });
   }
+  let from = cutShort(target), again = !!from;
+  if (gsap.isTweening(target)) {
+    from = { opacity: Number(gsap.getProperty(target, "opacity")), x: Number(gsap.getProperty(target, "x")), y: Number(gsap.getProperty(target, "y")), scale: Number(gsap.getProperty(target, "scaleX")) };
+    again = true;
+    gsap.killTweensOf(target); gsap.set(target, { clearProps: "opacity,transform" });
+  }
   cancelEntries(target);
-  const from = full && (x || y || scale !== 1) ? `translate(${x}px, ${y}px) scale(${scale})` : "none";
+  from ||= { opacity, x, y, scale };
+  if (!full) from = { opacity: from.opacity, x: 0, y: 0, scale: 1 };
+  const moves = from.x || from.y || from.scale !== 1;
+  const at = full && origin ? { transformOrigin: origin } : {};
   const anim = target.animate(
-    [{ opacity: 0, transform: from, ...(full && origin ? { transformOrigin: origin } : {}) }, { opacity: 1, transform: "none", ...(full && origin ? { transformOrigin: origin } : {}) }],
-    { duration: (full ? duration : Math.min(duration, .1)) * 1000, delay: (full ? delay : 0) * 1000, easing: easeOf(ease), fill: "backwards" },
+    [{ opacity: from.opacity, transform: moves ? `translate(${from.x}px, ${from.y}px) scale(${from.scale})` : "none", ...at }, { opacity: 1, transform: "none", ...at }],
+    { duration: (full ? duration : Math.min(duration, .1)) * 1000, delay: (full && !again ? delay : 0) * 1000, easing: easeOf(ease), fill: "backwards" },
   );
-  anim.id = ENTER;
+  anim.id = ENTER; anim.nvFrom = from;
   entries.set(target, anim); running.add(anim);
   const done = () => { running.delete(anim); if (entries.get(target) === anim) entries.delete(target); };
   anim.onfinish = done; anim.oncancel = done;
   return handle(anim);
+}
+
+// An element the layout has just moved is drawn where it was (dx, dy layout px
+// away) and slides into its place. `opacity` carries on an arrival it cut.
+export function slideFrom(el, dx, dy, { opacity = 1, duration = MOTION.move, ease = MOTION.inOut } = {}) {
+  if (!el || motionMode() !== "full" || document.visibilityState === "hidden") return;
+  if (typeof el.animate === "function") return enter(el, { x: dx, y: dy, opacity, duration, ease });
+  gsap.set(el, { x: dx, y: dy });
+  return tween(el, { x: 0, y: 0, duration, ease, clearProps: "transform" });
+}
+// Ends whatever is moving `el` and says how solid it was, for slideFrom.
+export function settle(el) {
+  const opacity = cutShort(el)?.opacity ?? 1;
+  if (entries.has(el) || gsap.isTweening(el)) { stop(el); gsap.set(el, { clearProps: "transform,opacity" }); }
+  return opacity;
+}
+
+// The marker behind the chosen tab: put at `box` ({ x, y, w, h }, layout px in
+// its row), or travelling there from where it is drawn now. It uses the
+// translate and scale properties, so a skin's own move (transform) lies on top.
+const placed = new WeakMap();
+export function travelTo(el, box, { animate = true, duration = MOTION.move, ease = MOTION.inOut } = {}) {
+  if (!el) return;
+  const was = placed.get(el);
+  let from = was?.box;
+  const p = was?.anim?.playState === "running" ? was.anim.effect.getComputedTiming().progress : null;
+  if (p != null) from = Object.fromEntries(Object.entries(was.box).map(([k, v]) => [k, was.from[k] + (v - was.from[k]) * p]));
+  else if (from && Object.keys(box).every((k) => box[k] === from[k])) return;
+  was?.anim?.cancel();
+  const now = { box, from };
+  placed.set(el, now);
+  Object.assign(el.style, { translate: `${box.x}px ${box.y}px`, transformOrigin: "0 0", width: `${box.w}px` }, box.h ? { height: `${box.h}px` } : null);
+  if (!animate || !from?.w || !box.w || motionMode() !== "full" || document.visibilityState === "hidden" || typeof el.animate !== "function") return;
+  const anim = now.anim = el.animate([
+    { translate: `${from.x}px ${from.y}px`, scale: `${from.w / box.w} ${box.h ? from.h / box.h : 1}` },
+    { translate: `${box.x}px ${box.y}px`, scale: "1 1" },
+  ], { duration: duration * 1000, easing: easeOf(ease) });
+  running.add(anim);
+  const done = () => running.delete(anim);
+  anim.onfinish = done; anim.oncancel = done;
 }
 
 // Android's own curve for the keyboard (InsetsController: 285ms on
@@ -149,38 +236,37 @@ export function keyboardGlide(el, dy, { add = false, ms = KEYBOARD.ms } = {}) {
   anim.onfinish = done; anim.oncancel = done;
 }
 
-// A springy scale-in for icons and small marks; Calm keeps only the fade.
-export function pop(target, { from = .6, rotation = 0, y = 0, duration = .5, ease = "expo.out" } = {}) {
+// A small mark that has just changed its meaning (a tick, a filled heart)
+// grows into place; Calm keeps only the fade.
+export function pop(target, { from = .8, rotation = 0, y = 0, duration = .2, ease = MOTION.ease } = {}) {
   if (!target || motionMode() === "off" || document.visibilityState === "hidden") return;
   stop(target);
-  if (motionMode() === "full") set(target, { scale: from, rotation, y });
+  if (motionMode() === "full") set(target, { scale: from, rotation, y, opacity: .4 });
   else set(target, { opacity: .5 });
   return tween(target, { scale: 1, rotation: 0, y: 0, opacity: 1, duration, ease, clearProps: "opacity,transform" });
 }
 
-// An icon replacing another comes in out of a blur; Calm keeps a short fade.
-// It used to animate a CSS blur too. A blur filter is slow to paint on a
-// weak phone, and any tween that stopped it partway (the send button's
-// launch does) left the icon blurred for good. A scale and fade reads the
-// same at this size, and an interrupted one is cleared.
-export function blurSwap(target, { duration = .32 } = {}) {
+// An icon replacing another in the same button: a scale and fade, never a
+// blur (slow to paint on a weak phone, and one stopped partway stayed
+// blurred for good).
+export function blurSwap(target, { duration = .16 } = {}) {
   if (!target || motionMode() === "off" || document.visibilityState === "hidden") return;
   stop(target);
   set(target, { clearProps: "filter" });
-  if (motionMode() === "full") set(target, { opacity: 0, scale: .6, rotation: -20 });
+  if (motionMode() === "full") set(target, { opacity: 0, scale: .8 });
   else set(target, { opacity: .3 });
   const clear = () => set(target, { clearProps: "opacity,transform" });
-  return tween(target, { opacity: 1, scale: 1, rotation: 0, duration, ease: "back.out(2)", clearProps: "opacity,transform", onInterrupt: clear });
+  return tween(target, { opacity: 1, scale: 1, duration, clearProps: "opacity,transform", onInterrupt: clear });
 }
 
 // State feedback never moves readable text or subscribes to streamed content.
 export function respond(target, { icon = false } = {}) {
   if (!target || motionMode() === "off" || document.visibilityState === "hidden") return;
   stop(target);
-  set(target, { opacity: .5, ...(icon && motionMode() === "full" ? { scale: .6, rotation: -12 } : {}) });
-  return tween(target, { opacity: 1, ...(icon ? { scale: 1, rotation: 0 } : {}), duration: icon ? .5 : MOTION.feedback, ease: icon ? "expo.out" : MOTION.ease, clearProps: icon ? "opacity,transform" : "opacity" });
+  set(target, { opacity: .5, ...(icon && motionMode() === "full" ? { scale: .9 } : {}) });
+  return tween(target, { opacity: 1, ...(icon ? { scale: 1 } : {}), duration: MOTION.feedback, clearProps: icon ? "opacity,transform" : "opacity" });
 }
-export function shake(target, { duration = .35, distance = 6 } = {}) {
+export function shake(target, { duration = .3, distance = 5 } = {}) {
   const mode = motionMode();
   if (!target || mode === "off" || document.visibilityState === "hidden") return;
   stop(target);

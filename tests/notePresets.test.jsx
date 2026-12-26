@@ -7,7 +7,6 @@ import { makeBackup, readBackup } from "../src/lib/backup.js";
 import { executeSlashCommand, parseSlashCommand } from "../src/lib/slash.js";
 import { ChatPage } from "../src/pages/ChatPage.jsx";
 import { CreatePage } from "../src/pages/CreatePage.jsx";
-import { SettingsPage } from "../src/pages/SettingsPage.jsx";
 import { clearToasts, toasts } from "../src/lib/toast.js";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -40,12 +39,6 @@ const click = async (el) => { await act(async () => el.click()); await flush(); 
 const btn = (text, scope = document) => [...scope.querySelectorAll("button")].find((b) => b.textContent.includes(text));
 
 describe("tab order", () => {
-  it("Settings tabs open with Info and end with Backup and Update", async () => {
-    await mount(<SettingsPage data={emptyData} update={() => {}} />);
-    const labels = [...host.querySelectorAll("[aria-label='Settings tabs'] button")].map((b) => b.textContent.trim());
-    expect(labels).toEqual(["Info", "Nova Bridge", "Model", "Replies", "Memory", "Look", "Usage", "Backup", "Update"]);
-  });
-
   it("Create tabs run characters, universes, personas, lorebooks, with no Social tab", async () => {
     await mount(<CreatePage data={emptyData} update={() => {}} onEdit={() => {}} startChat={() => {}} startGroupChat={() => {}} openChat={() => {}} />);
     const pills = [...host.querySelectorAll("button[aria-pressed]")].map((b) => b.textContent);
@@ -148,13 +141,13 @@ describe("Notes tab", () => {
   const openNote = async () => {
     await mount(<Host />);
     await flush();
-    await click(host.querySelector("button[aria-label='Chat settings']"));
-    await click([...host.querySelectorAll("button[aria-pressed]")].find((b) => b.textContent === "Quick tweaks"));
+    await click(host.querySelector("button[aria-label='More options']"));
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Notes")));
   };
-  const noteBox = () => document.querySelector(".nv-sheet-body textarea");
+  const noteBox = () => document.querySelector('[role="dialog"] textarea');
   const nameBox = () => document.querySelector("input[aria-label='Preset name']");
   const exact = (text) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
-  const presetRow = (name) => [...document.querySelectorAll("button[aria-pressed]")].find((b) => b.closest("[data-inverted], .nv-glass") && b.textContent.startsWith(name));
+  const presetRow = (name) => [...document.querySelectorAll("button[aria-pressed]")].find((b) => b.closest(".nv-choice") && b.textContent.startsWith(name));
   const key = async (el, k) => { await act(async () => el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }))); await flush(); };
   const withPresets = (presets, note = chat.authorsNote) => ({ ...emptyData, settings: { ...emptyData.settings, authorNotePresets: presets }, characters: [mira], chats: [{ ...chat, authorsNote: note }] });
 
@@ -177,12 +170,10 @@ describe("Notes tab", () => {
     expect(cur.chats[0].messages.at(-1)).toMatchObject({ role: "system", content: 'Author\'s Note loaded: "Slow Burn"' });
   });
 
-  it("is labelled Quick tweaks, with just the note: no Sent as and no sliders", async () => {
+  it("is just the note: no Sent as and no sliders", async () => {
     cur = withPresets([]);
     await openNote();
-    const labels = [...host.querySelectorAll("[aria-label='Chat settings sections'] button")].map((b) => b.textContent.trim());
-    expect(labels).toEqual(["Persona", "Look", "Memory", "Quick tweaks", "Bookmarks", "Tokens"]);
-    const body = document.querySelector(".nv-sheet-body");
+    const body = document.querySelector('[role="dialog"][aria-label="Notes"]');
     expect(body.textContent).not.toContain("Sent as");
     expect(body.textContent).not.toContain("Placed");
     expect(body.querySelectorAll("input[type='range']")).toHaveLength(0);
@@ -224,7 +215,7 @@ describe("Notes tab", () => {
     expect(cur.settings.authorNotePresets).toEqual([]);
     await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
     await flush();
-    expect(document.body.textContent).toContain("Chat settings");
+    expect(document.body.textContent).toContain("Notes");
     expect(exact("Save preset")).toBeTruthy();
     await click(exact("Save preset"));
     expect(nameBox().value).toBe("");
@@ -266,12 +257,26 @@ describe("Notes tab", () => {
     expect(presetRow("Tense").getAttribute("aria-pressed")).toBe("false");
   });
 
+  it("a note typed by hand can be brought back after a preset replaced it", async () => {
+    cur = withPresets([{ id: "a", name: "Tense", text: "Keep it tense." }]);
+    await openNote();
+    await click(presetRow("Tense"));
+    const undo = toasts.get().find((t) => t.undo);
+    expect(undo.text).toBe("Note replaced");
+    await act(async () => undo.undo()); await flush();
+    expect(cur.chats[0].authorsNote.text).toBe("Be slow.\nVery slow.");
+    clearToasts();
+    /* one that is a preset itself is still there to pick */
+    await click(presetRow("Tense")); clearToasts(); await click(presetRow("Tense"));
+    expect(toasts.get().some((t) => t.undo)).toBe(false);
+  });
+
   it("Edit renames and rewrites the stored preset, not the chat's note", async () => {
     cur = withPresets([{ id: "a", name: "Tense", text: "Keep it tense." }]);
     await openNote();
     await click(document.querySelector("[aria-label='Edit Tense']"));
-    const [nameInput] = [...document.querySelectorAll(".nv-sheet-body input")].filter((i) => i.value === "Tense");
-    const textInput = [...document.querySelectorAll(".nv-sheet-body textarea")].find((t) => t.value === "Keep it tense.");
+    const [nameInput] = [...document.querySelectorAll('[role="dialog"] input')].filter((i) => i.value === "Tense");
+    const textInput = [...document.querySelectorAll('[role="dialog"] textarea')].find((t) => t.value === "Keep it tense.");
     await type(nameInput, "Taut");
     await type(textInput, "Keep it taut.");
     await click(exact("Save"));

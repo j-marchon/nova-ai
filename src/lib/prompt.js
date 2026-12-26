@@ -6,7 +6,8 @@ import { genParams, thinkingOn } from "./styles.js";
 import { LOCAL_THINKING_ROOM, thinkDirective } from "./thinking.js";
 import { estTokens, msgTokens, trimHistory } from "./window.js";
 import { MEMORY_MIN, activeSummary, memoryCovered } from "./memory.js";
-import { DEFAULT_LORE_BUDGET, DEFAULT_SCAN_DEPTH, lorePlace, selectLore } from "./lore.js";
+import { DEFAULT_LORE_BUDGET, loreOptions, lorePlace, loreRules, selectLore } from "./lore.js";
+import { DEFAULT_PRESET_ID } from "./defaultPreset.js";
 import { runMacros } from "./macros.js";
 import { PLAY_RULES, compactGames, playOf } from "./play.js";
 import { SCENE_VOICE } from "./storyVoice.js";
@@ -253,6 +254,8 @@ export function buildApiMessages({
   extra, memory, scene, mode, swipe = false, direction, lorebooks, scope, vars = {}, seed,
   world, phone, play,
   authorsNote, recalledContext, loreTimed, onLoreTimed,
+  /* told of each text as it is filled, and each message sent (trace.js); it changes nothing */
+  onPart,
 }) {
   const userName = persona?.name || username || "You";
   const style = genParams(settings);
@@ -279,7 +282,26 @@ export function buildApiMessages({
     lastMessage: lastOf(), lastUserMessage: lastOf("user"), lastCharMessage: lastOf("assistant"),
     model: activeModel(settings),
   };
-  const fill = (t, name = charName) => runMacros(t || "", { vars, user: userName, char: name, fields, seed });
+  /* Lorebooks. Always-on entries go in the fixed block, keyword entries at
+     the end (below). See lore.js for why that split keeps the cache. */
+  const lore = settings.loreOn !== false && lorebooks?.length
+    ? selectLore(lorebooks, history, loreOptions({ settings, character, universe, ensemble, user: userName, mode, swipe, timed: loreTimed }))
+    : { constant: [], triggered: [], timed: loreTimed };
+  /* the next timed-effects record (lore.js), the caller's to save */
+  onLoreTimed?.(lore.timed);
+  /* entries for {{outlet::name}}, and which of them a text above has read */
+  const outletOf = (e) => (lorePlace(e).where === "outlet" ? loreRules(e).outletName : "");
+  const outletsRead = new Set();
+  const outlet = (name) => {
+    outletsRead.add(name);
+    return lore.constant.concat(lore.triggered).filter((e) => name && outletOf(e) === name).map((e) => e.content.trim()).join("\n");
+  };
+  const everyone = [...(universe ? universe.characters || [] : [character]), ...(ensemble || [])].map((c) => c?.name).filter(Boolean).join(", ");
+  const fill = (t, name = charName) => {
+    const out = runMacros(t || "", { vars, user: userName, char: name, group: everyone || charName, outlet, fields, seed });
+    onPart?.(t, out);
+    return out;
+  };
   const useCard = settings.cardInstructions !== false;
 
   /* The framing sentence is style-derived. It used to say "immersive" for
@@ -359,21 +381,12 @@ export function buildApiMessages({
   }
 
   const baseSys = sys;
-  if (persona?.description) sys += `\n\n[About ${userName}]\n${persona.description}`;
+  if (persona?.description) sys += `\n\n[About ${userName}]\n${fill(persona.description)}`;
 
-  /* Lorebooks. Always-on entries here, in the fixed block; keyword entries
-     at the end (below). See lore.js for why that split keeps the cache. */
-  const lore = settings.loreOn !== false && lorebooks?.length
-    ? selectLore(lorebooks, history, {
-        depth: settings.loreDepth || DEFAULT_SCAN_DEPTH,
-        budget: settings.loreBudget || DEFAULT_LORE_BUDGET,
-        recursion: settings.loreRecursion,
-        timed: loreTimed,
-      })
-    : { constant: [], triggered: [], timed: loreTimed };
-  /* the next timed-effects record (lore.js), the caller's to save */
-  onLoreTimed?.(lore.timed);
-  if (lore.constant.length) sys += `\n\n[World info]\n${lore.constant.map((e) => fill(e.content.trim())).join("\n\n")}`;
+  /* an outlet entry goes here too unless the card's text already placed it */
+  const unread = (list) => list.filter((e) => !outletsRead.has(outletOf(e) || null));
+  const constant = unread(lore.constant);
+  if (constant.length) sys += `\n\n[World info]\n${constant.map((e) => fill(e.content.trim())).join("\n\n")}`;
 
   /* The long-term memory. After the cards and before [Style]: it changes only
      when the window's start moves, which reprocesses everything after the
@@ -391,6 +404,7 @@ export function buildApiMessages({
     /* a game's code is read back only for the newest game (play.js compactGames) */
     const inWindow = trimHistory(compactGames(history), historyBudget(settings), covered, historyCeiling(settings));
     const kept = applyPromptRegex(inWindow.filter((m) => !m.hidden), chatRegex(style, universe ? null : character, "prompt"), { user: userName, char: charName });
+    for (const m of kept) onPart?.(m, m.content);
     const cast = universe ? [] : [character, ...linked];
     const fmt = (f, value, c) => (f && value ? fill(f.replace(/\{\{(scenario|personality)\}\}|\{0\}/gi, () => value), c?.name) : value);
     const named = (c, t) => (cast.length > 1 && t ? `[${c.name}]\n${t}` : t);
@@ -412,15 +426,35 @@ export function buildApiMessages({
       return wi ? fmt(opt.wi_format && opt.wi_format !== "{0}" ? opt.wi_format : "", wi) || wi : "";
     };
     const examplesOf = cast.map((c) => fill(c.exampleDialogs, c.name)).filter(Boolean);
+    /* The card's own instructions take the place of the preset's main and
+       post-history blocks (buildStMessages). A preset without such a block,
+       or one block for a cast of several, has no place for them: each goes
+       with its card, or just before what closes the prompt. Switched off or
+       locked is the preset's choice, and nothing is sent. */
+    const homeless = (id) => {
+      const b = style.st.blocks.find((x) => x.id === id);
+      return useCard && (!b || (cast.length > 1 && b.on !== false && !b.locked));
+    };
+    const ownText = (c, t) => (cardText(t) ? fill(cardText(t), c.name) : "");
+    const withSystem = homeless("main");
+    /* Nova's Default names who is who; an imported preset gets the bare
+       texts, as in SillyTavern */
+    const headed = (h, t) => (style.presetId === DEFAULT_PRESET_ID && t.trim() ? `[${h}]\n${t}` : t);
     const sections = {
       worldInfoBefore: wiText(wiAt.before),
       worldInfoAfter: wiText(wiAt.after),
-      personaDescription: persona?.description ? fill(String(persona.description)).trim() : "",
-      charDescription: universe ? baseSys : cast.map((c) => named(c, fill(c.description, c.name))).filter(Boolean).join("\n\n"),
-      charPersonality: cast.map((c) => named(c, fmt(opt.personality_format, fill(c.personality, c.name), c))).filter(Boolean).join("\n\n"),
-      scenario: cast.map((c) => named(c, fmt(opt.scenario_format, fill(c.scenario, c.name), c))).filter(Boolean).join("\n\n"),
+      personaDescription: headed(`About ${userName}`, persona?.description ? fill(String(persona.description)).trim() : ""),
+      charDescription: universe ? baseSys : cast.map((c) => {
+        const t = named(c, [fill(c.description, c.name), withSystem ? ownText(c, c.systemPrompt) : ""].filter(Boolean).join("\n\n"));
+        return cast.length > 1 ? t : headed(c.name, t);
+      }).filter(Boolean).join("\n\n"),
+      charPersonality: headed("Personality", cast.map((c) => named(c, fmt(opt.personality_format, fill(c.personality, c.name), c))).filter(Boolean).join("\n\n")),
+      scenario: headed("Scenario", cast.map((c) => named(c, fmt(opt.scenario_format, fill(c.scenario, c.name), c))).filter(Boolean).join("\n\n")),
       dialogueExamples: [...wiAt.emTop, ...examplesOf, ...wiAt.emBottom].join("\n<START>\n"),
+      cardPost: homeless("jailbreak") && mode !== "impersonate" ? cast.map((c) => named(c, ownText(c, c.postHistoryInstructions))).filter(Boolean).join("\n\n") : "",
     };
+    const blocks = [...style.st.blocks];
+    if (sections.cardPost) blocks.splice(blocks.findIndex((b) => b.id === "chatHistory") + 1, 0, { id: "cardPost", marker: true });
     /* Nova's own context, as SillyTavern's extensions add theirs: the
        author's note and the card's note at their depth, notes on the scene
        just above the newest message, Nova Scope right under it */
@@ -458,7 +492,7 @@ export function buildApiMessages({
     if (context.length) inject.push({ depth: 1, role: "system", content: context.join("\n\n") });
     if (scope && mode !== "impersonate") inject.push({ depth: 0, order: 50, role: "system", content: scope });
     const out = buildStMessages({
-      st: style.st,
+      st: { ...style.st, blocks },
       fill,
       sections,
       history: kept.map((m) => ({
@@ -469,7 +503,7 @@ export function buildApiMessages({
       })),
       inject,
       summary: summary ? `${STORY_SO_FAR}\n${summary}` : "",
-      card: useCard && cast.length === 1 ? { system: cardText(character?.systemPrompt), post: cardText(character?.postHistoryInstructions) } : {},
+      card: useCard && cast.length === 1 ? { system: character?.systemPrompt, post: character?.postHistoryInstructions } : {},
       mode,
       swipe,
       extra: mode && mode !== "normal" ? "" : extra,
@@ -499,9 +533,9 @@ export function buildApiMessages({
       return f ? fill(f.replace(/\{\{(scenario|personality)\}\}|\{0\}/gi, () => value), c?.name) : fallback;
     };
     const sections = {
-      worldInfoBefore: lore.constant.length ? lore.constant.map((e) => fill(e.content.trim())).join("\n\n") : "",
+      worldInfoBefore: constant.map((e) => fill(e.content.trim())).join("\n\n"),
       worldInfoAfter: "",
-      personaDescription: persona?.description ? String(persona.description).trim() : "",
+      personaDescription: persona?.description ? fill(String(persona.description)).trim() : "",
       charDescription: universe ? baseSys : per((c) => {
         const d = fill(c.description, c.name);
         const ins = useCard && cardText(c.systemPrompt) ? `\n\n${fill(cardText(c.systemPrompt), c.name)}` : "";
@@ -571,6 +605,7 @@ export function buildApiMessages({
   /* an imported preset's prompt-only regex, then the card's (tavern.js):
      what is sent is trimmed, what is saved and shown is not */
   const sent = applyPromptRegex(kept, chatRegex(style, universe ? null : character, "prompt"), { user: userName, char: charName });
+  for (const m of sent) onPart?.(m, m.content);
   const msgs = [
     { role: "system", content: sys },
     ...sent.map((m) => {
@@ -635,8 +670,9 @@ export function buildApiMessages({
   };
 
   /* Keyword lore for this turn, shared by both modes below. */
-  const loreNote = lore.triggered.length
-    ? `[World info, relevant right now:\n${lore.triggered.map((e) => fill(e.content.trim())).join("\n\n")}]`
+  const keyed = unread(lore.triggered);
+  const loreNote = keyed.length
+    ? `[World info, relevant right now:\n${keyed.map((e) => fill(e.content.trim())).join("\n\n")}]`
     : "";
 
   /* Recall (rag.js): passages of older messages that share the most words with

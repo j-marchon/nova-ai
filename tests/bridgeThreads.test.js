@@ -31,7 +31,8 @@ it("keeps a Nova chat in its one thread through tidied replies, new lore and a m
   const p = resumePrompt(view(two), f);
   expect(p).toMatch(/The lighthouse/);
   expect(p).toMatch(/Walk\?/);
-  expect(p).not.toMatch(/You are Mara|The pier|Hello/);
+  expect(p).toMatch(/last reply now reads:\nHello\./);
+  expect(p).not.toMatch(/You are Mara|The pier/);
   /* without the chat id the same request matches nothing */
   expect(findThread(threads, "m", view(two))).toBeNull();
   /* another chat, even with the same character, or another model: no thread */
@@ -66,7 +67,8 @@ describe("with Nova's chat id", () => {
     expect(found).toMatchObject({ from: 2, drop: 0, swipe: false });
     const prompt = resumePrompt(threadView(tidied), found);
     expect(prompt).toMatch(/Walk\?/);
-    expect(prompt).not.toMatch(/You are Mara|waves/);
+    expect(prompt).toMatch(/last reply now reads:[^]*waves/);
+    expect(prompt).not.toMatch(/You are Mara/);
   });
 
   it("keeps the thread when the system prompt changes, and sends only the new part", () => {
@@ -113,5 +115,70 @@ describe("with Nova's chat id", () => {
     t = keepThread(t, { id: "t2", key: "other", view: threadView([head, ...turns]), reply: "Sure.", chat: "c1" });
     expect(t.map((x) => x.id)).toEqual(["t2"]);
     expect(cacheKey("gpt", first, "c1")).toBe(cacheKey("gpt", [{ role: "system", content: "Other" }], "c1"));
+  });
+});
+
+describe("a chat changed by hand", () => {
+  const head = { role: "system", content: "You are Mara." };
+  const u = (content) => ({ role: "user", content });
+  const a = (content) => ({ role: "assistant", content });
+  const note = (content) => ({ role: "system", content });
+  const seen = (msgs, reply, before = []) => keepThread(before, { id: "t1", key: "m", view: threadView([head, ...msgs]), reply, chat: "c1" });
+  const find = (t, msgs) => findThread(t, "m", threadView([head, ...msgs]), new Set(), "c1");
+  const prompt = (t, msgs) => resumePrompt(threadView([head, ...msgs]), find(t, msgs));
+
+  it("tells the thread how its last reply reads after an edit or a return to an earlier version", () => {
+    const t = seen([u("Hi")], "She draws her sword and stabs you.");
+    const next = [u("Hi"), a("She pours you some tea."), u("I sit down.")];
+    expect(find(t, next)).toMatchObject({ from: 2, drop: 0, edited: 1 });
+    expect(prompt(t, next)).toMatch(/last reply now reads[^]*pours you some tea[^]*I sit down/);
+    /* a reply left as it was is not repeated */
+    expect(prompt(t, [u("Hi"), a("She draws her sword and stabs you."), u("Ouch.")])).not.toMatch(/now reads|sword/);
+  });
+
+  it("starts over when an earlier message was edited or deleted", () => {
+    const t = seen([u("I am Ana."), a("Hello, Ana."), u("Nice pier.\n\nVery old.")], "It is.");
+    const after = [a("It is."), u("What is my name?")];
+    expect(find(t, [u("I am Ana."), a("Hello, Ana."), u("Nice pier.\n\nVery old."), ...after])).toMatchObject({ drop: 0 });
+    expect(find(t, [u("I am Lena."), a("Hello, Ana."), u("Nice pier.\n\nVery old."), ...after])).toBeNull();
+    expect(find(t, [u("I am Ana."), a("Hello, Lena."), u("Nice pier.\n\nVery old."), ...after])).toBeNull();
+    expect(find(t, [u("I am Ana."), a("Hello, Ana."), u("Nice pier.\n\nVery new."), ...after])).toBeNull();
+    expect(find(t, [u("Nice pier.\n\nVery old."), a("It is."), u("I am Ana."), ...after])).toBeNull();
+    expect(find(t, [u("I am Ana."), ...after])).toBeNull();
+  });
+
+  it("keeps the thread when only Nova's own text around a message moved on, or an old prop lost its HTML", () => {
+    const prop = "She hands it over.\n<!-- HTML_START -->\n<style>.x{color:red}</style>\n<div>At my place\n<b>at nine</b></div>\n<!-- HTML_END -->";
+    const t = seen([u("Hi"), a(prop), u("Walk?\n\n[Reply style: short.]")], "Sure.");
+    const next = [u("Hi"), a("She hands it over.\n[prop: At my place at nine]"), u("Walk?"), a("Sure."), u("Left.\n\n[Reply style: short.]")];
+    expect(find(t, next)).toMatchObject({ from: 4, drop: 0 });
+  });
+
+  it("sends a note that returns to an earlier value again", () => {
+    let t = seen([u("one")], "1.");
+    const two = [u("one"), a("1."), note("[Mood: calm]"), u("two")];
+    t = seen(two, "2.", t);
+    const three = [u("one"), a("1."), u("two"), a("2."), note("[Mood: furious]"), u("three")];
+    t = seen(three, "3.", t);
+    const four = [u("one"), a("1."), u("two"), a("2."), u("three"), a("3."), note("[Mood: calm]"), u("four")];
+    expect(prompt(t, four)).toMatch(/Mood: calm/);
+    expect(prompt(t, four)).toMatch(/no longer appl/);
+  });
+
+  it("says which instructions still count once a note was removed", () => {
+    const t = seen([note("Always write in Spanish."), u("one")], "Uno.");
+    const p = prompt(t, [u("one"), a("Uno."), u("two")]);
+    expect(p).toMatch(/no longer appl[^]*"You are Mara\."/);
+    expect(p).not.toMatch(/Spanish/);
+    /* nothing changed: nothing said */
+    const same = seen([u("one")], "Uno.");
+    expect(prompt(same, [u("one"), a("Uno."), u("two")])).not.toMatch(/no longer appl|Mara/);
+  });
+
+  it("takes a new picture under the same words as a new message", () => {
+    const pic = (url) => ({ role: "user", content: [{ type: "text", text: "Look" }, { type: "image_url", image_url: { url } }] });
+    const t = seen([pic("data:image/png;base64,AA")], "A cat.");
+    expect(find(t, [pic("data:image/png;base64,AA"), a("A cat."), u("Yes")])).toMatchObject({ from: 2, drop: 0 });
+    expect(find(t, [pic("data:image/png;base64,BB"), a("A cat."), u("Yes")])).toBeNull();
   });
 });

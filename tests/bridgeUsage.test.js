@@ -12,7 +12,7 @@ fs.writeFileSync(process.env.NOVA_BRIDGE_AUTH_FILE, JSON.stringify({
   antigravity: { source: "agy-cli" },
   claude: { source: "claude-code" },
 }));
-process.env.NOVA_BRIDGE_AGY_BIN = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "fixtures", "fake-agy.mjs");
+process.env.NOVA_BRIDGE_AGY_BIN = path.join(import.meta.dirname, "fixtures", "fake-agy.mjs");
 const { server } = await import("../bridge/bridge.mjs");
 
 const realFetch = globalThis.fetch;

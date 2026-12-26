@@ -70,8 +70,12 @@ const type = async (el, value) => {
 };
 const buttons = () => [...document.querySelectorAll("button")];
 const button = (pred) => buttons().find((b) => (typeof pred === "string" ? b.textContent.trim() === pred : pred(b.textContent.trim())));
-const toggle = () => buttons().find((b) => b.textContent.trim().startsWith("Card studio"));
-const panel = () => document.querySelector('section[aria-label^="Card studio · "]');
+const toggle = () => buttons().find((b) => b.textContent.trim().startsWith("Fill with AI"));
+const closePanel = () => click(panel().closest('[role="dialog"]').querySelector('[aria-label="Close"]'));
+/* a group of the form, folded on the phone */
+const unfold = (title) => click(document.querySelector(`section.nv-ed-fold[aria-label="${title}"] > button[aria-expanded="false"]`));
+const advanced = () => click(button((t) => t.startsWith("Advanced")));
+const panel = () => document.querySelector('section[aria-label^="Fill with AI · "]');
 const briefBox = () => panel()?.querySelector("textarea");
 const body = () => document.body.textContent;
 const inputs = () => [...document.querySelectorAll("input")];
@@ -126,7 +130,7 @@ afterEach(() => {
 });
 
 describe("the dropdown", () => {
-  it("expands and collapses in place, with no full-screen studio or steps", async () => {
+  it("opens over the form and closes again, with no steps", async () => {
     await mount(form("characters"));
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
     expect(panel()).toBeNull();
@@ -137,7 +141,7 @@ describe("the dropdown", () => {
     expect(body()).not.toMatch(/1\. Idea|2\. Write|Use card/);
     /* an empty form has no part selector */
     expect(panel().querySelector('[aria-label="Part to write"]')).toBeNull();
-    await click(toggle());
+    await closePanel();
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
     expect(panel()).toBeNull();
   });
@@ -202,27 +206,29 @@ describe("manual character template", () => {
     let saved;
     const initial = { id: "old", name: "Ada", description: "Original bio.", personality: "An old opinion.", exampleDialogs: "{{user}}: Hi\n{{char}}: Hello." };
     await mount(form("characters", { initial, onSave: (v) => { saved = v; } }));
-    await click(button("Advanced"));
-    const area = (name) => [...document.querySelectorAll("label")].find((l) => l.querySelector(".nv-label")?.textContent === name)?.querySelector("textarea");
+    await advanced();
+    const area = (name) => [...document.querySelectorAll("label")].find((l) => (l.querySelector(".nv-label") || l).textContent === name)?.control;
     expect(area("Preliminary notes").value).toBe(initial.description);
-    expect(area("Personality notes").value).toBe(initial.personality);
     await type(area("My story"), "She left at dawn.");
+    await unfold("Personality");
+    expect(area("Personality notes").value).toBe(initial.personality);
     await type(document.querySelector('[aria-label="Likes 1"]'), "Bus tickets");
     await click(button("Add like"));
     await type(document.querySelector('[aria-label="Likes 2"]'), "Night trains");
     await click(document.querySelector('[aria-label="Remove like 1"]'));
-    await click(button((t) => t.startsWith("Metadata")));
-    await type(document.querySelector('[aria-label="Tags 1"]'), "railway");
+    await type(document.querySelector('input[placeholder="Add a tag"]'), "railway,");
+    await unfold("Scenario");
     await type(area("Scenario"), "The ticket office is closing.");
-    await click(button("Advanced"));
+    await advanced();
     expect(area("Description").value).toContain("She left at dawn.");
     await click(button("Save"));
     expect(saved.tags).toEqual(["railway"]);
     expect(saved.exampleDialogs).toBe(initial.exampleDialogs);
     expect(saved.scenario).toBe("The ticket office is closing.");
     await mount(form("characters", { key: "reopened", initial: saved }));
-    await click(button("Advanced"));
+    await advanced();
     expect(area("My story").value).toBe("She left at dawn.");
+    await unfold("Personality");
     expect(area("Personality notes").value).toBe(initial.personality);
     expect(document.querySelector('[aria-label="Likes 1"]').value).toBe("Night trains");
   });
@@ -266,8 +272,9 @@ describe("writing into the form", () => {
     expect(requests[1].messages.at(-1).content).toContain("Her sister.");
     expect(requests[1].messages.at(-1).content).toContain("A keeper.");
     expect(requests[1].messages[0].content).not.toContain('{"questions":');
-    await click(button("Advanced"));
+    await advanced();
     expect(areas().some((t) => t.value === "Ink-stained hands.")).toBe(true);
+    await unfold("Personality");
     expect(areas().some((t) => t.value === "Keep the lamp burning.")).toBe(true);
     await click(button("Save"));
     expect(saved.scenario).toBe("A storm.");
@@ -388,7 +395,7 @@ describe("card checks", () => {
     vi.stubGlobal("fetch", route(() => ({ reply: sample.characters })));
     const initial = { id: "c1", name: "Edda", description: "Edda keeps the lamp for {{user}}. She waits for {{user}} and hides it from {{user}}.", firstMessage: "*Fog.*" };
     await mount(form("characters", { initial }));
-    expect(toggle().textContent).toContain("2 to check");
+    expect(toggle().getAttribute("data-tip") || "").toContain("2 to check");
     await click(toggle());
     expect(panel().textContent).toContain("The profile mentions {{user}} 3 times");
     expect(panel().textContent).toContain("Only one opening");
@@ -405,10 +412,10 @@ describe("card checks", () => {
   it("stays out of personas, universes and new cards", async () => {
     for (const kind of KINDS) {
       await mount(form(kind, { key: kind }));
-      expect(toggle().textContent).toBe("Card studio");
+      expect(toggle().getAttribute("data-tip") || "").toBe("");
     }
     await mount(form("personas", { key: "p", initial: { id: "p1", name: "Ana", description: "{{user}} {{user}} {{user}}" } }));
-    expect(toggle().textContent).toBe("Card studio");
+    expect(toggle().getAttribute("data-tip") || "").toBe("");
   });
 });
 
@@ -558,7 +565,7 @@ describe("background jobs", () => {
     const h = startActivity({ owner: { cardKind: "personas" } });
     await mount(form("personas"));
     expect(activity.get().find((j) => j.id === h.id).focused).toBe(true);
-    await click(toggle());
+    await closePanel();
     expect(activity.get().find((j) => j.id === h.id).focused).toBe(false);
   });
 
@@ -587,7 +594,7 @@ describe("background jobs", () => {
     expect(panel()).toBeNull();
     await act(async () => window.dispatchEvent(new CustomEvent("nova-card-studio", { detail: "characters" })));
     await flush();
-    expect(panel().getAttribute("aria-label")).toBe("Card studio · character");
+    expect(panel().getAttribute("aria-label")).toBe("Fill with AI · character");
   });
 
   it("stores the item on the job", async () => {
@@ -637,8 +644,7 @@ describe("writer model on every provider, no Gemma", () => {
     await click(toggle());
     await click(button((t) => t.startsWith("Written by")));
     expect(body()).toContain("Choose a model");
-    /* the picker opens on Models; the starred one is under Favorites */
-    await click(button("Favorites"));
+    await click(document.querySelector('[aria-label="Favourites only"]'));
     await click(button("vendor/fav-model"));
     expect(onSettings).toHaveBeenCalledWith({ writerModels: { [s.providers[0].id]: "vendor/fav-model" } });
   });

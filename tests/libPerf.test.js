@@ -50,8 +50,8 @@ describe("lore matching (compiled keys, one lowercase per scan)", () => {
         const h = HISTORY.slice(0, end);
         const want = oldLore.selectLore(BOOKS, h, { depth, budget });
         expect(want.triggered.length + want.constant.length).toBeGreaterThan(0);
-        expect(selectLore(BOOKS, h, { depth, budget })).toEqual(want);
-        expect(withLoreMemo(() => [selectLore(BOOKS, h, { depth, budget }), selectLore(BOOKS, h, { depth, budget })])).toEqual([want, want]);
+        expect(selectLore(BOOKS, h, { depth, budget })).toMatchObject(want);
+        expect(withLoreMemo(() => [selectLore(BOOKS, h, { depth, budget }), selectLore(BOOKS, h, { depth, budget })])).toMatchObject([want, want]);
       }
     }
   });

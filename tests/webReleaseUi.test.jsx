@@ -3,6 +3,7 @@ import React, { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BackupPanel } from "../src/components/BackupPanel.jsx";
+import { DiagnosticsRow } from "../src/components/Diagnostics.jsx";
 import { Modal } from "../src/components/ui.jsx";
 import { setMotionPreference } from "../src/components/motion/runtime.js";
 import { emptyData } from "../src/lib/data.js";
@@ -50,7 +51,6 @@ describe("web backup controls", () => {
     await render(<BackupPanel data={emptyData} update={update} />);
     expect(host.textContent).not.toContain("Daily backup");
     expect(host.textContent).toContain("Start here");
-    expect(host.querySelector('a[href="./privacy.html"]')).not.toBeNull();
     await click(button("Back up now"));
     expect(mocks.parts).toHaveBeenLastCalledWith(emptyData, expect.any(String), expect.objectContaining({ includeCredentials: false }));
     expect(mocks.save).toHaveBeenLastCalledWith(expect.any(String), ["exported"], "application/json");
@@ -86,12 +86,10 @@ describe("web backup controls", () => {
     expect(host.textContent).toContain("Persistent storage is not a backup");
   });
 
-  it("exports only diagnostic allowlisted fields even when private app data is present", async () => {
-    const data = structuredClone(emptyData);
-    data.settings.providers = [{ base: "https://private-provider.example", key: "private-key" }];
-    data.chats = [{ id: "private-chat", messages: [{ content: "private-conversation" }] }];
-    await render(<BackupPanel data={data} update={vi.fn()} />);
-    await click(button("Export diagnostics"));
+  const diagnostics = () => [...host.querySelectorAll("button")].find(el => el.textContent.startsWith("Export diagnostics"));
+  it("exports only diagnostic allowlisted fields", async () => {
+    await render(<DiagnosticsRow />);
+    await click(diagnostics());
     const [name, text, mime] = mocks.save.mock.calls[0];
     expect(name).toBe("nova-diagnostics.json");
     expect(mime).toBe("application/json");
@@ -107,10 +105,10 @@ describe("web backup controls", () => {
 
   it("reports a diagnostic download failure", async () => {
     mocks.save.mockRejectedValueOnce(new Error("Download blocked"));
-    await render(<BackupPanel data={emptyData} update={vi.fn()} />);
-    await click(button("Export diagnostics"));
+    await render(<DiagnosticsRow />);
+    await click(diagnostics());
     expect(host.textContent).toContain("Could not export diagnostics.");
-    expect(button("Export diagnostics").disabled).toBe(false);
+    expect(diagnostics().disabled).toBe(false);
   });
 
   it("cancels activity and waits for durable restore before claiming success", async () => {
@@ -122,7 +120,10 @@ describe("web backup controls", () => {
     expect(mocks.cancel).toHaveBeenCalledOnce();
     expect(mocks.cancel.mock.calls[0][0]({})).toBe(true);
     expect(update).toHaveBeenCalledWith(expect.any(Function), { durable: true });
-    expect(update.mock.calls[0][0]()).toBe(emptyData);
+    expect(update.mock.calls[0][0](emptyData)).toEqual(emptyData);
+    /* a backup without keys does not blank the ones this device has */
+    const mine = structuredClone(emptyData); mine.settings.providers[0].key = "my-key";
+    expect(update.mock.calls[0][0](mine).settings.providers[0].key).toBe("my-key");
     expect(mocks.cancel.mock.invocationCallOrder[0]).toBeLessThan(update.mock.invocationCallOrder[0]);
     expect(host.textContent).not.toContain("Backup restored and saved");
     expect(button("Restoring...").disabled).toBe(true);

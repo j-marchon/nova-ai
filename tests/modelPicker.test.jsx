@@ -22,7 +22,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     const u = String(url);
     if (u.includes("/endpoints")) return Response.json({ data: { endpoints: [] } });
-    if (u.endsWith("/models/user")) return new Response("{}", { status: 401 });
+    if (u.endsWith("/models/user")) return new Response("{}", { status: 500 }); // cannot tell what the key allows
     return Response.json({ data: CATALOG });
   }));
 });

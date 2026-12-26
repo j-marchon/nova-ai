@@ -169,8 +169,9 @@ describe("completeJson detail budget", () => {
   it("sends reasoning_effort to the bridge and to OpenAI-format reasoning ids", async () => {
     expect((await run("nova-bridge", { maxTokens: 16000, effort: "high" })).reasoning_effort).toBe("high");
     expect((await run("custom", { maxTokens: 8000, effort: "medium" }, { model: "gpt-5-mini" })).reasoning_effort).toBe("medium");
+    // this test server is a local one: it is told not to think
     const plain = await run("custom", { maxTokens: 8000, effort: "medium" }, { model: "llama-3" });
-    expect(plain.reasoning_effort).toBeUndefined();
+    expect(plain.reasoning_effort).toBe("none");
     expect(plain.max_tokens).toBe(8000);
   });
   it("Gemini keeps its thinking flag and gets only the budget", async () => {

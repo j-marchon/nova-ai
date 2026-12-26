@@ -1,6 +1,6 @@
-import { MSG_OVERHEAD, trimHistory } from "./window.js";
+import { MSG_OVERHEAD, WIDE, WIDE_TOKENS, trimHistory } from "./window.js";
 import { activeSummary, memoryCovered } from "./memory.js";
-import { DEFAULT_LORE_BUDGET, DEFAULT_SCAN_DEPTH, selectLore, withLoreMemo } from "./lore.js";
+import { loreOptions, selectLore, withLoreMemo } from "./lore.js";
 import { buildApiMessages, historyBudget, historyCeiling, repetitionNotes } from "./prompt.js";
 import { genParams } from "./styles.js";
 import { runMacros } from "./macros.js";
@@ -10,24 +10,25 @@ import { runMacros } from "./macros.js";
 /**
  * Approximate token estimator; not model-specific BPE tokenization.
  * Matches BPE patterns (contractions, words, numbers, punctuation, whitespace chunks)
- * for Western/Latin scripts and individual characters for CJK and non-Latin scripts.
+ * for most scripts; Chinese, Japanese and Korean by the character (window.js).
  */
 const TOKEN_RE =
-  /'s|'t|'re|'ve|'m|'ll|'d|[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]| ?[\p{L}]+| ?[\p{N}]+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+/gu;
+  /'s|'t|'re|'ve|'m|'ll|'d| ?[\p{L}]+| ?[\p{N}]+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+/gu;
 
 export function estimateTokens(text) {
   if (!text) return 0;
   const s = String(text);
   if (!s.length) return 0;
+  const rest = s.replace(WIDE, "");
 
   /* counted, not collected: no array holding every piece of a long chat.
      `test` steps through the same matches `match` would (none is empty),
      without building a result for each the way `exec` does. */
   let count = 0;
   TOKEN_RE.lastIndex = 0;
-  while (TOKEN_RE.test(s)) count++;
+  while (TOKEN_RE.test(rest)) count++;
 
-  return Math.max(count, Math.ceil(s.length / 3.6));
+  return Math.ceil(Math.max(count, rest.length / 3.6) + (s.length - rest.length) * WIDE_TOKENS);
 }
 
 /**
@@ -168,14 +169,12 @@ export function calculateCardTokens({ character, universe, ensemble, persona, us
   return estimateTokens(text.trim());
 }
 
-export function calculateLoreTokens({ lorebooks, history = [], settings = {}, loreTimed } = {}) {
+export function calculateLoreTokens({ lorebooks, history = [], settings = {}, loreTimed, character, universe, ensemble, user } = {}) {
   if (!lorebooks) return 0;
   if (Array.isArray(lorebooks)) {
     if (lorebooks.length === 0) return 0;
     if (lorebooks[0]?.entries !== undefined) {
-      const depth = settings?.loreDepth || DEFAULT_SCAN_DEPTH;
-      const budget = settings?.loreBudget || DEFAULT_LORE_BUDGET;
-      const lore = selectLore(lorebooks, history, { depth, budget, recursion: settings?.loreRecursion, timed: loreTimed });
+      const lore = selectLore(lorebooks, history, loreOptions({ settings, character, universe, ensemble, user, timed: loreTimed }));
       const active = [...(lore.constant || []), ...(lore.triggered || [])];
       return active.reduce((sum, e) => sum + estimateTokens(e.content || ""), 0);
     }
@@ -297,7 +296,7 @@ export function breakdownTokens({
     sections: {
       systemTokens: calculateSystemTokens({ character, universe, ensemble, persona, username, settings, history }),
       cardTokens: calculateCardTokens({ character, universe, ensemble, persona, username, vars }),
-      loreTokens: calculateLoreTokens({ lorebooks, history, settings, loreTimed }),
+      loreTokens: calculateLoreTokens({ lorebooks, history, settings, loreTimed, character, universe, ensemble, user: persona?.name || username || "You" }),
       noteTokens: calculateNoteTokens({ authorsNote, history }),
       memoryTokens: memoryTokens(memory, scene, () => (coveredOf() > 0 ? memory.summary.trim() : "")) + ambientTokens({ universe, world, phone }),
       historyTokens: historyTokens(history, settings, max, coveredOf),

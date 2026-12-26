@@ -41,9 +41,8 @@ export function PhoneSettings({ ctx }) {
   const changeLevel = (id) => (id === "off" && ctx.turnOff ? ctx.turnOff() : ctx.act((x) => setLevel(x, id)));
   return (
     <div className="px-5 pt-4 pb-8 space-y-4" data-testid="phone-settings-page">
-      <h3 className="px-1 text-lg font-bold text-zinc-100">Settings</h3>
       <div>
-        <p id="phone-level" className="mb-1.5 px-1 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">Phone activity</p>
+        <p id="phone-level" className="nv-label mb-1.5 px-1">Phone activity</p>
         <div aria-labelledby="phone-level" role="group">
           <Segmented options={LEVEL_OPTIONS} value={level} onChange={changeLevel} />
         </div>
@@ -64,14 +63,14 @@ export function PhoneSettings({ ctx }) {
         />
       )}
       <div>
-        <p id="phone-fame" className="mb-1.5 px-1 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">How known you are</p>
+        <p id="phone-fame" className="nv-label mb-1.5 px-1">How known you are</p>
         <div aria-labelledby="phone-fame" role="group">
           <Segmented options={FAME_OPTIONS} value={me.fame ?? 0} onChange={(fame) => ctx.act((x) => setMe(x, { fame }))} />
         </div>
       </div>
       <FollowersField label="Your followers" value={me.followers} onCommit={(followers) => ctx.act((x) => setMe(x, { followers }))} />
       <div>
-        <p id="phone-wealth" className="mb-1.5 px-1 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">How much money you have</p>
+        <p id="phone-wealth" className="nv-label mb-1.5 px-1">How much money you have</p>
         <div aria-labelledby="phone-wealth" role="group" data-testid="phone-wealth">
           <Segmented options={WEALTH_OPTIONS} value={wealth} onChange={(w) => ctx.act((x) => setMe(x, { traits: { wealth: w }, from: "manual" }))} />
         </div>
@@ -96,7 +95,7 @@ function AboutField({ field, label, value, onCommit }) {
   const commit = () => { if (draft != null && draft.trim() !== (value || "")) onCommit(field, draft.trim()); setDraft(null); };
   return (
     <label className="block min-w-0">
-      <span className="mb-1 block px-1 text-[11px] text-zinc-500">{label}</span>
+      <span className="nv-meta mb-1 block px-1">{label}</span>
       <TextInput
         value={draft ?? value ?? ""}
         maxLength={60}
@@ -113,7 +112,7 @@ function About({ ctx, traits }) {
   const set = (k, v) => ctx.act((x) => setMe(x, { traits: { [k]: v }, from: "manual" }));
   return (
     <section aria-labelledby="phone-about" data-testid="phone-about">
-      <p id="phone-about" className="mb-1.5 px-1 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">About you</p>
+      <p id="phone-about" className="nv-label mb-1.5 px-1">About you</p>
       <div className="grid grid-cols-2 gap-x-2.5 gap-y-2">
         {ABOUT.map(([k, label]) => <AboutField key={k} field={k} label={label} value={traits[k]} onCommit={set} />)}
       </div>
@@ -142,19 +141,19 @@ function Usage({ ctx }) {
   const total = n0(u.tokensIn) + n0(u.tokensOut);
   return (
     <section aria-labelledby="phone-usage-title" data-testid="phone-usage" className="pt-2">
-      <p id="phone-usage-title" className="mb-1.5 px-1 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">Tokens</p>
-      <div className="px-3.5 py-3 rounded-2xl bg-[var(--nv-control)] border border-[var(--nv-line)] space-y-3">
+      <p id="phone-usage-title" className="nv-label mb-1.5 px-1">Tokens</p>
+      <div className="nv-phone-pane px-4 py-3 space-y-3">
         <div data-testid="phone-usage-total">
-          <p className="text-2xl font-semibold tabular-nums text-zinc-100">{formatTokens(total)}<span className="ml-1.5 text-xs font-normal text-zinc-500">used</span></p>
-          <p className="mt-0.5 text-xs text-zinc-400 tabular-nums">
+          <p className="text-2xl font-semibold tabular-nums text-zinc-100">{formatTokens(total)}<span className="ml-1.5 text-[13px] font-normal text-zinc-500">used</span></p>
+          <p className="mt-0.5 text-[13px] text-zinc-400 tabular-nums">
             {formatTokens(n0(u.tokensIn))} in · {formatTokens(n0(u.tokensOut))} out · {calls} {calls === 1 ? "request" : "requests"}
             {n0(u.est) > 0 ? " · some counted from the text" : ""}
           </p>
         </div>
         {rows.length > 0 && (
           <div>
-            <p className="mb-1 text-[11px] text-zinc-500">Next request</p>
-            <dl className="space-y-1 text-xs" data-testid="phone-usage-estimates">
+            <p className="nv-meta mb-1">Next request</p>
+            <dl className="space-y-1 text-[13px]" data-testid="phone-usage-estimates">
               {rows.map(([k, label]) => {
                 const e = estimates[k];
                 return (
@@ -184,7 +183,7 @@ export function FollowersField({ label, value, onCommit }) {
   };
   return (
     <label className="block min-w-0" data-testid="followers-field">
-      <span className="mb-1 block px-1 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">{label}</span>
+      <span className="nv-label mb-1.5 block px-1">{label}</span>
       <TextInput
         value={draft ?? (Number.isFinite(value) ? compactCount(value) : "")}
         placeholder="e.g. 250K or 1.2M"

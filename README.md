@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/j-marchon/nova-releases/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/j-marchon/nova-releases?label=release&color=blue"></a>
   <a href="https://github.com/j-marchon/nova-releases/releases/latest"><img alt="Downloads" src="https://img.shields.io/github/downloads/j-marchon/nova-releases/total?label=downloads&color=brightgreen"></a>
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-source--available-blue"></a>
 </p>
 
 ---
@@ -23,11 +23,11 @@ Nova is a browser-first roleplay chat app that connects to your own AI providers
 | | |
 |---|---|
 | 🎭 **Roleplay chat** | One-on-one, groups (Nova Scope) and whole worlds (Universes) with a World sheet |
-| 📱 **Phone-first** | Smooth on a Galaxy A14; works just as well on desktop with a full side-panel layout |
+| 📱 **Phone-first** | Made for a Galaxy A14, with its own layout on a computer: chats at the side, the open chat's settings beside it |
 | 🔌 **Bring your own provider** | OpenRouter, Google AI Studio, Gemini Web (via Nova Bridge), local/self-hosted, or any OpenAI-compatible endpoint |
 | 🌉 **Nova Bridge** | A local gateway that lets Nova use a Gemini account's models with no API key — runs as its own desktop app or alongside the desktop shell |
 | 🃏 **SillyTavern compatible** | Import and export character cards (PNG & JSON), presets, lorebooks, and chat files |
-| 🤖 **AI Card Studio** | Describe a character and the AI writes the full card — with structured interviews to flesh out the details |
+| 🤖 **Fill with AI** | Describe a character and the AI writes the full card, with an optional interview first to flesh out the details |
 | 📝 **Advanced character editor** | Structured fields for appearance, story, speech, personality, goals, fears, quirks and limits, or free-form text |
 | 🧠 **Story memory** | Scene tracker, story summary, and recall (RAG) keep the model aware of what has happened |
 | 🎨 **Skins** | The look is a costume: skins change colours, fonts, backgrounds and animations without changing what the app does |
@@ -98,7 +98,7 @@ src/              Web app (React 19 + Vite + Tailwind)
   ├─ lib/         Core logic: API, cards, chat, memory, TTS, macros, ...
   ├─ pages/       Chat, Create, History, Settings
   ├─ skins/       Skin engine, scene layers, skin store
-  └─ prompts/     Card Studio writing prompts
+  └─ prompts/     Fill with AI writing prompts
 bridge/           Nova Bridge gateway and its Electron window
 desktop/          Desktop shell (Electron) and packager
 mobile/android/   Capacitor Android app
@@ -125,11 +125,11 @@ npm run test:bridge-ui  # Bridge UI tests
 
 ## 🤝 Contributing
 
-Nova is open source. Contributions, bug reports and feature requests are welcome — open an issue or a pull request.
+Bug reports, feature requests and contributions are welcome — open an issue or a pull request.
 
 ## 📜 License
 
-[MIT](LICENSE)
+Nova is source-available: the code is public so anyone can read it and check that the app is safe. Copying it, reusing it in other projects or publishing your own version is not allowed without permission. See [LICENSE](LICENSE). Versions released before this change stay under MIT.
 
 ## 💬 Links
 

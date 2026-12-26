@@ -7,7 +7,8 @@
    thr_<n>; --resume=<id> continues it, its usage counted from 100/10.
    FAKE_HOPLITE_FAIL=sandbox: a new thread fails on the sandbox limit.
    FAKE_HOPLITE_ORGS=1: signed in to several workspaces, so `auth status`
-   needs --org-id, as the real one does. */
+   needs --org-id, as the real one does.
+   FAKE_HOPLITE_FAIL=hang: a new thread never answers. */
 import fs from "node:fs";
 import path from "node:path";
 
@@ -37,6 +38,7 @@ process.stdin.on("end", () => {
   const resume = args.find((a) => a.startsWith("--resume="))?.slice(9);
   const thread = resume || `thr_${fs.existsSync(process.env.FAKE_HOPLITE_LOG || "") ? fs.readFileSync(process.env.FAKE_HOPLITE_LOG, "utf8").split("\n").length : 0}`;
   out({ type: "thread", threadId: thread });
+  if (process.env.FAKE_HOPLITE_FAIL === "hang" && !resume) { setInterval(() => {}, 1000); return; }
   if (resume) out({ type: "usage", input_tokens: 100, output_tokens: 10 });
   if (process.env.FAKE_HOPLITE_FAIL === "limit" || (process.env.FAKE_HOPLITE_LIMITED && key() === process.env.FAKE_HOPLITE_LIMITED)) {
     out({ error: "HopliteTurnFailed", failure: { code: "UsageLimitReached", message: "Daily included usage reached.", resetsAt: "2026-12-05T00:00:00Z" }, exit_code: 1 });

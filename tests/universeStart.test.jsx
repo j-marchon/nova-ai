@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/* New chats from Create (App.jsx startChat): a universe starts as a living
+/* New chats from the Library (App.jsx startChat): a universe starts as a living
    world (Scope Auto), and any chat starts with the phone level
    chosen in settings. */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -53,7 +53,8 @@ async function startFromCreate(tab, settings = {}, name = "") {
   await act(async () => root.render(<App />));
   await flush();
   if (tab !== "Characters") await click(buttons().find((b) => b.textContent.trim().startsWith(tab)));
-  await click(buttons().find((b) => b.getAttribute("aria-label") === "New chat" || b.textContent.trim() === "New"));
+  /* a card without a chat starts one */
+  await click(host.querySelector(".lib-main"));
   /* no persona: the name for this chat is asked first (NamePrompt) */
   const field = document.querySelector("input[aria-label='Your name']");
   expect(field).toBeTruthy();

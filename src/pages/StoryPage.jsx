@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { BookMarked, BookOpen, Bold, Brain, ChevronLeft, Download, FileCode2, FileJson, FileText, Heading, Italic, PenLine, Redo2, RotateCcw, SeparatorHorizontal, Settings as Gear, SlidersHorizontal, Cpu, Square, Undo2, Wand2 } from "lucide-react";
-import { AccBtn, ActionMenu, Button, Field, Modal, Segmented, Skeleton, Slider, TextArea, TextInput, ToggleRow } from "../components/ui.jsx";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { Bold, BookOpen, Brain, ChevronLeft, Cpu, Download, FileCode2, FileJson, FileText, Heading, Italic, List, MoreHorizontal, PenLine, Redo2, RotateCcw, SeparatorHorizontal, SlidersHorizontal, Square, Type, Undo2, X } from "lucide-react";
+import { AccBtn, ActionMenu, Button, Field, Modal, ScrollTabs, Segmented, Skeleton, Slider, TextArea, TextInput, ToggleRow, useBackLayer } from "../components/ui.jsx";
 import { RP } from "../components/RP.jsx";
+import { pageSlide } from "../components/motion/effects.js";
+import { motionMode } from "../components/motion/runtime.js";
 import { saveFile } from "../lib/cards.js";
 import { entryLabel, newBook, newEntry } from "../lib/lore.js";
 import { ModelPicker, useEndpointLabel } from "../components/models.jsx";
@@ -10,12 +13,16 @@ import { activeModel, completeText, hasKey } from "../lib/api.js";
 import { activityModelLabel, runActivity, useActivity, useActivityFocus } from "../lib/activity.js";
 import { estimateTokens } from "../lib/tokens.js";
 import { showToast } from "../lib/toast.js";
+import { onLeaving } from "../lib/drafts.js";
+import { useWide } from "../lib/wide.js";
 import {
   STORY_AUTO, STORY_CREATIVITY, STORY_EXPORTS, STORY_LENGTHS, STORY_TEXT_SIZE, STORY_WINDOW, cleanChunk, exportStory, insertBreak, joinChunk, normalizeStory,
   storyBlocks, storyLore, storyMemoryRequest, storyMemoryStep, storyRequest, toggleHeading, wordCount, wrapSelection,
 } from "../lib/storyMode.js";
 
 const SAVE_MS = 400;
+/* the longest a text that keeps changing goes unsaved */
+const SAVE_MAX_MS = 2000;
 const BURST_MS = 1000;
 const SUGGEST_MS = 1500;
 const UNDO_CAP = 100;
@@ -41,10 +48,14 @@ export function storyProgress({ round = 0, rounds = 1, written = 0, budget = 1, 
    between marks drawn bold or italic. The marks stay (dimmed) so every
    character lines up with the field. A mark needs a letter against it, so a
    scene break ("* * *") is left alone. */
-const MARKED = /(\*\*\*[^*\s](?:[^*\n]*[^*\s])?\*\*\*|\*\*[^*\s](?:[^*\n]*[^*\s])?\*\*|\*[^*\s](?:[^*\n]*[^*\s])?\*)/g;
+const MARKED = /(\*\*\*[^*\s](?:[^*\n]*[^*\s])?\*\*\*|\*\*[^*\s](?:[^*\n]*[^*\s])?\*\*|\*[^*\s](?:[^*\n]*[^*\s])?\*|^#{1,3}[ \t]+\S.*$)/gm;
 export function StoryMirror({ text }) {
   const parts = text.split(MARKED).map((part, i) => {
     if (i % 2 === 0) return part;
+    if (part[0] === "#") {
+      const at = part.search(/[^#\s]/);
+      return <span key={i} className="nv-fmt-b"><span className="nv-fmt-mark">{part.slice(0, at)}</span>{part.slice(at)}</span>;
+    }
     const n = part.startsWith("***") ? 3 : part.startsWith("**") ? 2 : 1;
     return (
       <span key={i} className={`${n > 1 ? "nv-fmt-b " : ""}${n !== 2 ? "nv-fmt-i" : ""}`}>
@@ -112,22 +123,31 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
   const field = useRef(null);
   const mirror = useRef(null);
 
-  const patch = (fn) => update((d) => ({ ...d, stories: (d.stories || []).map((s) => (s.id === storyId ? { ...fn(normalizeStory(s)), updatedAt: Date.now() } : s)) }));
+  const patch = (fn, opts) => update((d) => ({ ...d, stories: (d.stories || []).map((s) => (s.id === storyId ? { ...fn(normalizeStory(s)), updatedAt: Date.now() } : s)) }), opts);
   const setSettings = (p) => patch((s) => ({ ...s, settings: { ...s.settings, ...p } }));
 
   /* the document saves itself a moment after it changes, and on leaving */
   const saved = useRef(story.text);
   const left = useRef(false);
-  const flush = () => {
+  const waiting = useRef(null); // since when a change waits to be saved
+  const flush = (opts) => {
+    waiting.current = null;
     const text = docRef.current;
     const before = saved.current;
-    if (text === before) return;
+    if (text === before) return undefined;
     saved.current = text;
     /* a run that ends after the page was left never writes over a story edited since */
-    if (left.current) update((d) => (d.stories?.find((s) => s.id === storyId)?.text === before ? { ...d, stories: d.stories.map((s) => (s.id === storyId ? { ...s, text, updatedAt: Date.now() } : s)) } : d));
-    else patch((s) => ({ ...s, text }));
+    if (left.current) return update((d) => (d.stories?.find((s) => s.id === storyId)?.text === before ? { ...d, stories: d.stories.map((s) => (s.id === storyId ? { ...s, text, updatedAt: Date.now() } : s)) } : d), opts);
+    return patch((s) => ({ ...s, text }), opts);
   };
-  useEffect(() => { const t = setTimeout(flush, SAVE_MS); return () => clearTimeout(t); }, [doc]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* at once, not after App's own save delay: a hidden app may be stopped (App says when a save fails) */
+  const saveOnLeaving = () => onLeaving(() => { flush({ durable: true })?.catch(() => {}); });
+  useEffect(saveOnLeaving, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    waiting.current ??= Date.now();
+    const t = setTimeout(() => flush(), Math.min(SAVE_MS, Math.max(0, waiting.current + SAVE_MAX_MS - Date.now())));
+    return () => clearTimeout(t);
+  }, [doc]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { left.current = false; return () => { flush(); left.current = true; }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- undo and redo: one step per generation, one per burst of typing ---- */
@@ -176,6 +196,9 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
     if (busy || !ready) return;
     if (retry && !(last.current && docRef.current === last.current.after)) return;
     const base = retry ? last.current.before : docRef.current;
+    /* Retry keeps the direction it was written with, unless there is a new one */
+    const ask = direction.trim() || (retry && last.current.ask) || "";
+    setDirection("");
     remember(docRef.current);
     setDoc(base);
     setSuggestion("");
@@ -185,11 +208,13 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
     setGen({ phase: "waiting", round: 0, rounds, written: 0, budget: 1, thought: 0, startedAt: Date.now() });
     setNow(Date.now());
     let cur = base;
+    /* the run goes on after the page is left, and so does this */
+    const off = saveOnLeaving();
     try {
       for (let round = 0; round <= storyRef.current.settings.autoContinue; round++) {
         const start = cur;
         let raw = "";
-        const req = storyRequest(storyRef.current, { text: start, books: booksRef.current, lore: settings });
+        const req = storyRequest(ask ? { ...storyRef.current, authorsNote: [storyRef.current.authorsNote.trim(), ask].filter(Boolean).join("\n") } : storyRef.current, { text: start, books: booksRef.current, lore: settings });
         let thought = 0;
         setGen((g) => ({ ...g, phase: "waiting", round, written: 0, budget: req.maxTokens, thought: 0, startedAt: Date.now() }));
         await runActivity({ kind: "story", label: "Story", quiet: false, model: activityModelLabel(settings), owner: { storyId }, dedupeKey: `story:${storyId}` }, async (h) => {
@@ -216,8 +241,11 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
     } catch (e) {
       if (!job.current?.signal?.aborted && e?.name !== "AbortError") showToast(e?.message || "The story could not continue.", { tone: "warn" });
     } finally {
+      off();
       job.current = null;
-      last.current = { before: base, after: docRef.current };
+      last.current = { before: base, after: docRef.current, ask };
+      /* nothing was written: the direction goes back to its field */
+      if (docRef.current === base) setDirection((v) => v || ask);
       if (left.current) flush();
       setBusy(false);
       setGen(null);
@@ -243,7 +271,8 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
         const res = await completeText({ settings, activity: h, signal: h.signal, ...storyMemoryRequest(st.summary, step.chunk) });
         out = String(res?.text || "").trim();
       });
-      if (out) patch((s) => ({ ...s, summary: out, summarizedTo: step.upTo }));
+      /* a memory changed by hand meanwhile stays */
+      if (out) patch((s) => (s.summary === st.summary ? { ...s, summary: out, summarizedTo: step.upTo } : s));
     } catch (e) {
       if (force) showToast(e?.message || "The memory could not be updated.", { tone: "warn" });
     } finally {
@@ -275,7 +304,7 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
   const dropSuggestion = () => { clearTimeout(idle.current); asking.current?.abort(); asking.current = null; setSuggestion(""); };
   const askSuggestion = () => {
     const el = field.current;
-    if (!storyRef.current.settings.suggest || !ready || !el || el.selectionStart !== el.value.length || !docRef.current.trim()) return;
+    if (!storyRef.current.settings.suggest || !ready || el?.tagName !== "TEXTAREA" || el.selectionStart !== el.value.length || !docRef.current.trim()) return;
     const ctl = new AbortController();
     asking.current = ctl;
     const text = docRef.current;
@@ -348,133 +377,234 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
     catch (e) { showToast(e?.message || "Could not save the file.", { tone: "warn" }); }
   };
 
-  const [sheet, setSheet] = useState(null); // "settings" | "tweaks" | "model" | "thinking" | "export"
+  const [sheet, setSheet] = useState(null); // "model" | "thinking"
+  const [menu, setMenu] = useState(null); // { of: "more" | "export" | "chapters", at }
+  const [panel, setPanel] = useState(null); // the tab open in the panel: "notes" | "memory" | "settings"
+  const [direction, setDirection] = useState(""); // what the next continuation should do, sent once with the author's note
   const canRetry = !busy && !!last.current && doc === last.current.after;
   const s = story.settings;
+  const wide = useWide();
+  const roomy = useRoomy();
+  const shell = !wide ? "page" : roomy ? "dock" : "drawer";
+  const closePanel = () => setPanel(null);
+
+  /* ---- chapters: the lines written as headings ---- */
+  const chapters = useMemo(() => storyChapters(doc), [doc]);
+  const [chapter, setChapter] = useState(0);
+  const spots = useRef(null); // how far down each chapter starts, until the text or its box changes
+  const spotsOf = () => {
+    const box = field.current;
+    if (!box) return [];
+    const key = `${reading}|${busy}|${s.textSize}|${box.clientWidth}`;
+    if (spots.current?.doc !== doc || spots.current.key !== key) spots.current = { doc, key, at: chapterSpots(box, reading || busy ? box : mirror.current, chapters, reading) };
+    return spots.current.at;
+  };
+  const followScroll = () => {
+    if (!wide || !chapters.length) return;
+    const top = field.current.scrollTop + 80;
+    const now = spotsOf().findLastIndex((y) => y <= top);
+    setChapter(Math.max(0, now));
+  };
+  const goChapter = (i) => {
+    const y = spotsOf()[i];
+    if (y === undefined) return;
+    field.current.scrollTo({ top: Math.max(0, y - 24), behavior: motionMode() === "full" ? "smooth" : "auto" });
+  };
+
+  const exports = STORY_EXPORTS.map((f) => ({ icon: EXPORT_ICON[f.id], label: f.label, sub: `.${f.ext} · ${EXPORT_SUB[f.id]}`, run: () => exportAs(f.id) }));
+  const more = [
+    ...(wide ? [] : [{ icon: Cpu, label: "Model", sub: endpoint.label, run: () => setSheet("model") }]),
+    ...(chapters.length && !wide ? [{ icon: List, label: "Chapters", sub: `${chapters.length} in this story`, run: () => setMenu({ ...menu, of: "chapters" }) }] : []),
+    { icon: Download, label: "Export story", run: () => { flush(); setMenu({ ...menu, of: "export" }); } },
+    ...(story.opening.trim() && !busy ? [{ icon: RotateCcw, label: "Start over from the opening", run: startOver }] : []),
+  ];
+  function startOver() {
+    remember(docRef.current);
+    setDoc(story.opening);
+    showToast("Back at the opening. Undo brings your text back.");
+  }
 
   if (!found) return null;
+  const text = { fontSize: s.textSize };
   return (
     <div className="nv-screen nv-kb nv-story fixed inset-0 z-40 flex flex-col nv-safe-x" data-noswipe data-testid="story-page">
-      <header className="nv-story-bar shrink-0 flex items-center gap-1 px-2 sm:px-4 h-14 border-b border-[var(--nv-line)]" style={{ marginTop: "var(--sa-t)" }}>
-        <Button variant="icon" icon={ChevronLeft} onClick={() => { flush(); goBack(); }} aria-label="Back" />
-        <h1 className="flex-1 min-w-0 truncate text-[15px] font-semibold text-zinc-100">{story.name || "Untitled story"}</h1>
-        <Button size="sm" icon={Cpu} onClick={() => setSheet("model")} title={endpoint.full} aria-label="Model" className="max-w-[40%] min-w-0">
-          <span className="truncate">{endpoint.label}</span>
-        </Button>
-        <Button variant="icon" icon={Brain} selected={!!(story.premise.trim() || story.summary.trim() || books.length)} onClick={() => setSheet("memory")} aria-label="Memory" title="Memory, summary and lorebooks" />
-        <Button variant="icon" icon={SlidersHorizontal} selected={!!story.authorsNote.trim()} onClick={() => setSheet("tweaks")} aria-label="Quick tweaks" title="Author's note and quick tweaks" />
-        <Button variant="icon" icon={Download} onClick={() => { flush(); setSheet("export"); }} aria-label="Export" title="Export" />
-        <Button variant="icon" icon={Gear} onClick={() => setSheet("settings")} aria-label="Story settings" title="Story settings" />
+      <header className="nv-story-bar" data-long={story.name.length > 40 ? "1" : undefined} style={{ marginTop: "var(--sa-t)" }}>
+        <Button variant="icon" size={wide ? "md" : "lg"} icon={ChevronLeft} onClick={() => { flush(); goBack(); }} aria-label="Back" />
+        <div className="nv-story-head">
+          <h1>{story.name || "Untitled story"}</h1>
+          <p data-testid="story-count" title={books.map((b) => b.name).join(", ") || undefined}>
+            {wordCount(doc).toLocaleString()} words{books.length === 1 ? ` · ${books[0].name}` : books.length ? ` · ${books.length} lorebooks` : ""}
+          </p>
+        </div>
+        {wide && (
+          <Button variant="ghost" size="sm" icon={Cpu} onClick={() => setSheet("model")} title={endpoint.full} aria-label={`Model: ${endpoint.label}`} className="nv-story-model">
+            <span className="truncate">{endpoint.label}</span>
+          </Button>
+        )}
+        <Button variant="icon" size={wide ? "md" : "lg"} icon={reading ? PenLine : BookOpen} onClick={() => setReading((v) => !v)} disabled={busy} aria-pressed={reading} aria-label="Read" title={reading ? "Back to writing" : "Read it as a page"} data-testid="story-read" />
+        <Button variant="icon" size={wide ? "md" : "lg"} icon={SlidersHorizontal} selected={!!panel} onClick={() => setPanel((v) => (v ? null : "notes"))} aria-expanded={!!panel} aria-label="Notes and settings" title="Notes and settings" />
+        <Button variant="icon" size={wide ? "md" : "lg"} icon={MoreHorizontal} onClick={(e) => setMenu({ of: "more", at: e.currentTarget })} aria-label="More" title="More" />
       </header>
 
-      {/* formatting: marks around the selection; Read shows them as a page */}
-      <div className="shrink-0 flex items-center gap-0.5 px-2 sm:px-8 py-1 border-b border-[var(--nv-line)] overflow-x-auto nv-no-scrollbar" role="toolbar" aria-label="Formatting" data-testid="story-format">
-        {FORMATS.map((f) => (
-          <Button key={f.label} variant="icon" icon={f.icon} onClick={() => format(f.run)} disabled={busy || reading} aria-label={f.label} title={f.keys ? `${f.label} (Ctrl+${f.keys.toUpperCase()})` : f.label} />
-        ))}
-        {books.length > 0 && (
-          <span className="ml-2 min-w-0 truncate text-[11px] text-[var(--nv-faint)]" title={books.map((b) => b.name).join(", ")}>
-            <BookMarked size={12} className="inline -mt-0.5 mr-1" aria-hidden />{books.length === 1 ? books[0].name : `${books.length} lorebooks`}
-          </span>
+      <div className="nv-story-body">
+        {wide && chapters.length > 0 && (
+          <nav className="nv-story-chapters" aria-label="Chapters">
+            <p className="nv-label">Chapters</p>
+            {chapters.map((c, i) => (
+              <button key={`${i}-${c.at}`} type="button" data-level={c.level} aria-current={i === chapter ? "true" : undefined} onClick={() => goChapter(i)}>{c.title}</button>
+            ))}
+          </nav>
         )}
-        <span className="flex-1" />
-        <Button size="sm" icon={reading ? PenLine : BookOpen} onClick={() => setReading((v) => !v)} disabled={busy} aria-pressed={reading} data-testid="story-read">
-          {reading ? "Write" : "Read"}
-        </Button>
-      </div>
 
-      <div className="flex-1 min-h-0 flex flex-col w-full">
-        {busy ? (
-          /* while the model writes the text is a page, not a field: the words
-             land on its end and, until they start, a sketch of the lines to come */
-          <div
-            ref={field}
-            aria-busy
-            aria-live="polite"
-            aria-label="Story"
-            className="nv-story-text flex-1 min-h-0 w-full overflow-y-auto whitespace-pre-wrap break-words px-5 sm:px-10 py-5 leading-[1.7] text-zinc-100"
-            style={{ fontSize: s.textSize }}
-            data-testid="story-text"
-          >
-            {doc}
-            {gen && !gen.written && (
-              <div className="mt-[0.6em] space-y-[0.7em]" data-testid="story-skeleton">
-                {[96, 88, 72].map((w) => <Skeleton key={w} className="rounded-md" style={{ width: `${w}%`, height: "0.85em" }} />)}
+        <div className="nv-story-main">
+          {busy ? (
+            /* while the model writes the text is a page, not a field: the words
+               land on its end and, until they start, a sketch of the lines to come */
+            <div ref={field} aria-busy aria-live="polite" aria-label="Story" className="nv-story-text whitespace-pre-wrap" style={text} data-testid="story-text">
+              {doc}
+              {gen && !gen.written && (
+                <div className="mt-[0.6em] space-y-[0.7em]" data-testid="story-skeleton">
+                  {[96, 88, 72].map((w) => <Skeleton key={w} className="rounded-md" style={{ width: `${w}%`, height: "0.85em" }} />)}
+                </div>
+              )}
+            </div>
+          ) : reading ? (
+            <div ref={field} onScroll={followScroll} tabIndex={0} aria-label="Story" className="nv-story-text nv-story-read" style={text} data-testid="story-text">
+              <StoryRead text={doc} />
+            </div>
+          ) : (
+            /* the text is drawn twice: the field on top writes it (its own
+               letters hidden), the layer under it shows the **bold** and *italic*
+               as they would read. Both wrap alike, so the caret lands true. */
+            <div className="relative flex-1 min-h-0 w-full">
+              <div ref={mirror} aria-hidden className="nv-story-text nv-story-mirror" style={text} data-testid="story-mirror">
+                <StoryMirror text={doc} />
+              </div>
+              <textarea
+                ref={field}
+                value={doc}
+                onChange={onChange}
+                onKeyDown={onKeyDown}
+                onScroll={(e) => { if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop; followScroll(); }}
+                aria-label="Story"
+                placeholder="Start writing, or press Begin and let the model open the story."
+                spellCheck
+                className="nv-story-text nv-story-field"
+                style={text}
+                data-testid="story-text"
+              />
+            </div>
+          )}
+
+          <div className="nv-story-foot">
+            <div className="nv-composer" data-busy={busy || undefined}>
+              <span className="nv-composer-arc" aria-hidden />
+              {suggestion && !busy && (
+                <button type="button" onClick={takeSuggestion} className="nv-story-suggestion nv-fade" data-testid="story-suggestion">
+                  <span>{suggestion}</span> <kbd>{wide ? "Tab" : "Add"}</kbd>
+                </button>
+              )}
+              <textarea
+                rows={1}
+                value={direction}
+                onChange={(e) => setDirection(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.key !== "Enter" || e.shiftKey || !wide) return;
+                  e.preventDefault();
+                  if (ready) generate();
+                }}
+                placeholder="What happens next? Optional"
+                aria-label="What happens next"
+                data-testid="story-direction"
+              />
+              <div className="nv-story-tools" role="toolbar" aria-label="Writing" data-testid="story-format">
+                {busy && gen ? (
+                  <button type="button" onClick={() => setSheet("thinking")} className="nv-story-progress" title="Show thinking" data-testid="story-progress">
+                    <Ring value={storyProgress({ ...gen, elapsed: now - gen.startedAt })} />
+                    <span>
+                      {gen.phase === "writing" ? `${Math.round(storyProgress({ ...gen, elapsed: now - gen.startedAt }) * 100)}%` : gen.phase === "thinking" ? "Thinking" : "Starting"}
+                      {gen.rounds > 1 ? ` · ${gen.round + 1} of ${gen.rounds}` : ""}
+                    </span>
+                  </button>
+                ) : (
+                  <>
+                    <Button variant="icon" icon={Undo2} onClick={() => step("past", "future")} disabled={!hist.current.past.length} aria-label="Undo" title="Undo" />
+                    <Button variant="icon" icon={Redo2} onClick={() => step("future", "past")} disabled={!hist.current.future.length} aria-label="Redo" title="Redo" />
+                    <Button variant="icon" icon={RotateCcw} onClick={() => generate({ retry: true })} disabled={!canRetry} aria-label="Retry" title="Write the last part again" />
+                    {wide ? !reading && <span className="nv-story-rule" aria-hidden /> : null}
+                    {!reading && (wide
+                      ? FORMATS.map((f) => <Button key={f.label} variant="icon" icon={f.icon} onClick={() => format(f.run)} aria-label={f.label} title={f.keys ? `${f.label} (Ctrl+${f.keys.toUpperCase()})` : f.label} />)
+                      : <Button variant="icon" icon={Type} onClick={(e) => setMenu({ of: "format", at: e.currentTarget })} aria-label="Formatting" />)}
+                  </>
+                )}
+                <span className="flex-1" />
+                {busy ? (
+                  <button type="button" className="nv-composer-go nv-composer-stop" onClick={stop} data-testid="story-stop"><Square size={13} fill="currentColor" aria-hidden />Stop</button>
+                ) : (
+                  <AccBtn className="nv-composer-go" onClick={() => (ready ? generate() : setSheet("model"))} title={ready ? "Ctrl+Enter" : undefined} data-testid="story-generate">
+                    {!ready ? "Choose a model" : doc.trim() ? "Continue" : "Begin"}
+                  </AccBtn>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {panel && (
+          <StoryPanel shell={shell} tab={panel} onTab={setPanel} onClose={closePanel}>
+            {panel === "notes" && (
+              <NotesTab
+                text={story.authorsNote}
+                presets={settings.authorNotePresets}
+                onPresets={(next) => update((d) => ({ ...d, settings: { ...d.settings, authorNotePresets: typeof next === "function" ? next(d.settings.authorNotePresets || []) : next } }))}
+                onText={(note) => patch((x) => ({ ...x, authorsNote: note }))}
+              />
+            )}
+            {panel === "memory" && (
+              <div className="space-y-6" data-testid="story-memory">
+                <Field label="Always true" hint="Sent with every continuation: who is who, the setting, the style.">
+                  <TextArea rows={4} value={story.premise} onChange={(e) => { const premise = e.target.value; patch((x) => ({ ...x, premise })); }} placeholder="Two sisters run the last ferry on the river" />
+                </Field>
+                <div className="space-y-2">
+                  <Field label="The story so far">
+                    <TextArea rows={6} value={story.summary} onChange={(e) => { const summary = e.target.value; patch((x) => ({ ...x, summary })); }} placeholder="Older text is summed up here once the story is longer than the model reads at once." />
+                  </Field>
+                  <p className="nv-meta" data-testid="story-memory-state">
+                    {story.summarizedTo > 0 ? `${story.summarizedTo.toLocaleString()} of ${doc.length.toLocaleString()} characters are summarised. ` : ""}The model reads the last {STORY_WINDOW.toLocaleString()} characters as they are.
+                  </p>
+                  <ToggleRow on={s.autoMemory} title="Keep it up to date" sub="After a continuation, when older text no longer fits" onClick={() => setSettings({ autoMemory: !s.autoMemory })} />
+                  <Button icon={Brain} onClick={() => summarize(true)} disabled={summing || busy || !ready} className="w-full">
+                    {summing ? "Summarising…" : "Summarise now"}
+                  </Button>
+                </div>
+                <StoryBooks
+                  books={data.lorebooks || []}
+                  ids={story.lorebookIds}
+                  lore={settings}
+                  text={doc}
+                  onToggle={(id) => patch((x) => ({ ...x, lorebookIds: x.lorebookIds.includes(id) ? x.lorebookIds.filter((b) => b !== id) : [...x.lorebookIds, id] }))}
+                />
+                <NewEntry onAdd={addEntry} />
               </div>
             )}
-          </div>
-        ) : reading ? (
-          <div
-            className="nv-story-text nv-story-read flex-1 min-h-0 w-full overflow-y-auto break-words px-5 sm:px-10 py-5 leading-[1.7] text-zinc-100"
-            style={{ fontSize: s.textSize }}
-            data-testid="story-text"
-          >
-            <div className="max-w-[44rem] mx-auto space-y-[0.9em]"><StoryRead text={doc} /></div>
-          </div>
-        ) : (
-          /* the text is drawn twice: the field on top writes it (its own
-             letters hidden), the layer under it shows the **bold** and *italic*
-             as they would read. Both wrap alike, so the caret lands true. */
-          <div className="relative flex-1 min-h-0 w-full">
-            <div ref={mirror} aria-hidden className="nv-story-text nv-story-mirror absolute inset-0 px-5 sm:px-10 py-5 leading-[1.7] text-zinc-100" style={{ fontSize: s.textSize }} data-testid="story-mirror">
-              <StoryMirror text={doc} />
-            </div>
-            <textarea
-              ref={field}
-              value={doc}
-              onChange={onChange}
-              onKeyDown={onKeyDown}
-              onScroll={(e) => { if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop; }}
-              aria-label="Story"
-              placeholder="Start writing, or press Generate and let the model begin."
-              spellCheck
-              className="nv-story-text nv-story-field absolute inset-0 h-full w-full resize-none px-5 sm:px-10 py-5 leading-[1.7] placeholder-zinc-600 outline-none"
-              style={{ fontSize: s.textSize }}
-              data-testid="story-text"
-            />
-          </div>
-        )}
-        {suggestion && !busy && (
-          <button type="button" onClick={takeSuggestion} className="nv-fade shrink-0 text-left px-5 sm:px-10 py-2 text-[15px] leading-snug text-[var(--nv-faint)] border-t border-[var(--nv-line)]" data-testid="story-suggestion">
-            {suggestion} <span className="nv-label ml-1">Tab</span>
-          </button>
+            {panel === "settings" && (
+              <div className="space-y-6" data-testid="story-settings">
+                <Choice label="Length of each continuation">
+                  <Segmented options={STORY_LENGTHS} value={s.length} onChange={(length) => setSettings({ length })} />
+                </Choice>
+                <Choice label="Creativity">
+                  <Segmented options={STORY_CREATIVITY} value={s.temperature} onChange={(temperature) => setSettings({ temperature })} />
+                </Choice>
+                <Choice label="Keep going">
+                  <Segmented options={STORY_AUTO} value={s.autoContinue} onChange={(autoContinue) => setSettings({ autoContinue })} />
+                </Choice>
+                <Slider label="Text size" min={STORY_TEXT_SIZE.min} max={STORY_TEXT_SIZE.max} step={1} value={s.textSize} fmt={(v) => `${v}px`} onChange={(textSize) => setSettings({ textSize })} />
+                <ToggleRow on={s.suggest} title="Suggest as I type" sub="A few words after a pause. Each one is a request to the model." onClick={() => setSettings({ suggest: !s.suggest })} />
+              </div>
+            )}
+          </StoryPanel>
         )}
       </div>
-
-      <footer className="shrink-0 border-t border-[var(--nv-line)]" style={{ paddingBottom: "var(--sa-b)" }}>
-        <div className="w-full flex items-center gap-1.5 px-3 sm:px-6 py-2.5">
-          <Button variant="icon" icon={Undo2} onClick={() => step("past", "future")} disabled={busy || !hist.current.past.length} aria-label="Undo" title="Undo" />
-          <Button variant="icon" icon={Redo2} onClick={() => step("future", "past")} disabled={busy || !hist.current.future.length} aria-label="Redo" title="Redo" />
-          <Button variant="icon" icon={RotateCcw} onClick={() => generate({ retry: true })} disabled={!canRetry} aria-label="Retry" title="Write the last part again" />
-          <span className="flex-1 min-w-0 truncate text-center text-[10px] text-[var(--nv-faint)] tabular-nums" data-testid="story-count">
-            {wordCount(doc).toLocaleString()} words
-          </span>
-          {busy && gen && (
-            <button
-              type="button"
-              onClick={() => setSheet("thinking")}
-              className="shrink-0 flex items-center gap-2 h-10 px-2 rounded-full text-[12px] text-[var(--nv-muted)] tabular-nums"
-              aria-label="Show thinking"
-              title="Show thinking"
-              data-testid="story-progress"
-            >
-              <Ring value={storyProgress({ ...gen, elapsed: now - gen.startedAt })} />
-              <span className="hidden sm:inline">
-                {gen.phase === "writing" ? `${Math.round(storyProgress({ ...gen, elapsed: now - gen.startedAt }) * 100)}%` : gen.phase === "thinking" ? "Thinking" : "Starting"}
-                {gen.rounds > 1 ? ` · ${gen.round + 1}/${gen.rounds}` : ""}
-              </span>
-            </button>
-          )}
-          {busy ? (
-            <Button icon={Square} onClick={stop} aria-label="Stop" data-testid="story-stop">Stop</Button>
-          ) : (
-            <AccBtn icon={ready ? Wand2 : undefined} onClick={() => (ready ? generate() : setSheet("model"))} aria-label="Generate" title="Generate (Ctrl+Enter)" data-testid="story-generate">
-              {ready ? "Generate" : "Choose a model"}
-            </AccBtn>
-          )}
-
-        </div>
-      </footer>
 
       {sheet === "model" && (
         <ModelPicker
@@ -485,92 +615,96 @@ export function StoryPage({ data, update, storyId, goBack, goSettings }) {
         />
       )}
 
-      {sheet === "export" && (
+      {menu && (
         <ActionMenu
-          title="Export story"
-          onClose={() => setSheet(null)}
-          actions={STORY_EXPORTS.map((f) => ({ icon: EXPORT_ICON[f.id], label: f.label, sub: `.${f.ext} · ${EXPORT_SUB[f.id]}`, run: () => exportAs(f.id) }))}
+          key={menu.of}
+          anchor={menu.at}
+          title={{ more: story.name || "Untitled story", export: "Export story", chapters: "Chapters", format: "Formatting" }[menu.of]}
+          onClose={() => setMenu((m) => (m === menu ? null : m))}
+          actions={{
+            more, export: exports,
+            chapters: chapters.map((c, i) => ({ label: c.title, run: () => goChapter(i) })),
+            format: FORMATS.map((f) => ({ icon: f.icon, label: f.label, run: () => format(f.run) })),
+          }[menu.of]}
         />
       )}
 
       {sheet === "thinking" && (
         <Modal title="Thinking" onClose={() => setSheet(null)}>
-          <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-[var(--nv-muted)] max-h-[60vh] overflow-y-auto" data-testid="story-thinking">
+          <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed text-[var(--nv-muted)] max-h-[60vh] overflow-y-auto" data-testid="story-thinking">
             {thinking.trim() || (busy && gen?.phase !== "writing" ? "Waiting for the model…" : "Nothing to show: this model writes without sharing its thoughts.")}
           </p>
-        </Modal>
-      )}
-
-      {sheet === "tweaks" && (
-        <Modal title="Quick tweaks" onClose={() => setSheet(null)}>
-          <NotesTab
-            text={story.authorsNote}
-            presets={settings.authorNotePresets}
-            onPresets={(next) => update((d) => ({ ...d, settings: { ...d.settings, authorNotePresets: typeof next === "function" ? next(d.settings.authorNotePresets || []) : next } }))}
-            onText={(text) => patch((x) => ({ ...x, authorsNote: text }))}
-          />
-        </Modal>
-      )}
-
-      {sheet === "memory" && (
-        <Modal title="Memory" onClose={() => setSheet(null)} wide>
-          <div className="space-y-4" data-testid="story-memory">
-            <Field label="Memory (always sent)">
-              <TextArea rows={4} value={story.premise} onChange={(e) => { const premise = e.target.value; patch((x) => ({ ...x, premise })); }} placeholder="What the model always knows about this story: who is who, the setting, the style" />
-            </Field>
-            <div className="space-y-2">
-              <Field label="Story so far (summary of older text)">
-                <TextArea rows={6} value={story.summary} onChange={(e) => { const summary = e.target.value; patch((x) => ({ ...x, summary })); }} placeholder="Once the story is longer than the model reads at once, the older part is written down here, and you can edit it." />
-              </Field>
-              <p className="text-[11px] text-[var(--nv-faint)] leading-relaxed" data-testid="story-memory-state">
-                {story.summarizedTo > 0 ? `${story.summarizedTo.toLocaleString()} of ${doc.length.toLocaleString()} characters are summarised. ` : ""}The model reads the last {STORY_WINDOW.toLocaleString()} characters as they are.
-              </p>
-              <ToggleRow on={s.autoMemory} title="Keep it up to date" sub="after a generation, when older text has gone past what the model reads" onClick={() => setSettings({ autoMemory: !s.autoMemory })} />
-              <Button icon={Brain} onClick={() => summarize(true)} disabled={summing || busy || !ready} className="w-full">
-                {summing ? "Summarising…" : "Summarise now"}
-              </Button>
-            </div>
-            <StoryBooks
-              books={data.lorebooks || []}
-              ids={story.lorebookIds}
-              lore={settings}
-              text={doc}
-              onToggle={(id) => patch((x) => ({ ...x, lorebookIds: x.lorebookIds.includes(id) ? x.lorebookIds.filter((b) => b !== id) : [...x.lorebookIds, id] }))}
-            />
-            <NewEntry onAdd={addEntry} />
-          </div>
-        </Modal>
-      )}
-
-      {sheet === "settings" && (
-        <Modal title="Story settings" onClose={() => setSheet(null)} wide>
-          <div className="space-y-4" data-testid="story-settings">
-            <Choice label="Length per generation">
-              <Segmented options={STORY_LENGTHS} value={s.length} onChange={(length) => setSettings({ length })} />
-            </Choice>
-            <Choice label="Creativity">
-              <Segmented options={STORY_CREATIVITY} value={s.temperature} onChange={(temperature) => setSettings({ temperature })} />
-            </Choice>
-            <Choice label="Keep going">
-              <Segmented options={STORY_AUTO} value={s.autoContinue} onChange={(autoContinue) => setSettings({ autoContinue })} />
-            </Choice>
-            <Slider label="Text size" min={STORY_TEXT_SIZE.min} max={STORY_TEXT_SIZE.max} step={1} value={s.textSize} fmt={(v) => `${v}px`} onChange={(textSize) => setSettings({ textSize })} />
-            <ToggleRow on={s.suggest} title="Suggest as I type" onClick={() => setSettings({ suggest: !s.suggest })} />
-            {story.opening.trim() && (
-              <Button
-                icon={RotateCcw}
-                onClick={() => { remember(docRef.current); setDoc(story.opening); setSheet(null); }}
-                className="w-full"
-              >
-                Start over from the opening
-              </Button>
-            )}
-          </div>
         </Modal>
       )}
     </div>
   );
 }
+
+/* room for the panel beside the text: the same width as in a chat */
+const roomyQuery = () => (typeof window === "undefined" ? null : window.matchMedia?.("(min-width: 1360px)"));
+const watchRoomy = (changed) => { const q = roomyQuery(); q?.addEventListener?.("change", changed); return () => q?.removeEventListener?.("change", changed); };
+const useRoomy = () => useSyncExternalStore(watchRoomy, () => !!roomyQuery()?.matches, () => false);
+
+/* The lines written as headings: [{ level, title, at }], `at` a place in the text. */
+export function storyChapters(text) {
+  return [...String(text || "").matchAll(/^(#{1,3})[ \t]+(\S.*)$/gm)].map((m) => ({ level: m[1].length, title: m[2].replace(/\*+/g, "").trim() || m[2], at: m.index }));
+}
+
+/* How far down `box` each chapter starts. Read draws headings; the editor and
+   the page being written hold the bare text, where a range finds the place. */
+function chapterSpots(box, text, chapters, reading) {
+  if (!box || !text) return [];
+  const top = text.getBoundingClientRect().top - text.scrollTop;
+  if (reading) return [...text.querySelectorAll('[role="heading"]')].map((h) => h.getBoundingClientRect().top - top);
+  const walk = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let node = walk.nextNode();
+  let from = 0;
+  return chapters.map(({ at }) => {
+    while (node && from + node.length <= at) { from += node.length; node = walk.nextNode(); }
+    if (!node) return 0;
+    range.setStart(node, at - from);
+    range.setEnd(node, Math.min(node.length, at - from + 1));
+    return range.getBoundingClientRect().top - top;
+  });
+}
+
+const PANEL_TABS = [["notes", "Notes"], ["memory", "Memory"], ["settings", "Settings"]];
+
+/* Notes, memory and settings, in the three shells of the chat's own panel. */
+function StoryPanel({ shell, tab, onTab, onClose, children }) {
+  const phone = shell === "page";
+  const root = useRef(null);
+  useEffect(() => { if (shell !== "dock") pageSlide(root.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const inside = (
+    <>
+      {phone && <BackLayer onBack={onClose} el={() => root.current} />}
+      <div className="nv-panel-bar">
+        {phone && <Button variant="icon" size="lg" icon={ChevronLeft} onClick={onClose} aria-label="Back" />}
+        <h2 className="nv-panel-title">This story</h2>
+        {!phone && <Button variant="icon" icon={X} onClick={onClose} aria-label="Close this panel" title="Close" />}
+      </div>
+      <ScrollTabs look="line" value={tab} aria-label="This story" className="nv-panel-tabs">
+        {PANEL_TABS.map(([id, label]) => <button key={id} type="button" aria-pressed={tab === id} data-panel-tab={id} onClick={() => onTab(id)}>{label}</button>)}
+      </ScrollTabs>
+      <div className="nv-panel-scroll nv-kb"><div key={tab} className="nv-panel-page">{children}</div></div>
+    </>
+  );
+  if (phone) {
+    return createPortal(
+      <section ref={root} role="dialog" aria-modal="true" aria-label="This story" tabIndex={-1} className="nv-chat-panel nv-screen nv-safe-x" data-shell="page" data-testid="story-panel">{inside}</section>,
+      document.querySelector(".nv-root") || document.body,
+    );
+  }
+  return (
+    <aside ref={root} aria-label="This story" className="nv-chat-panel" data-shell={shell} data-testid="story-panel" onKeyDown={(e) => { if (e.key === "Escape" && shell === "drawer" && !e.defaultPrevented) { e.stopPropagation(); onClose(); } }}>
+      {inside}
+    </aside>
+  );
+}
+
+/* a component, so only the phone's page joins the pop-up stack */
+function BackLayer({ onBack, el }) { useBackLayer(onBack, el); return null; }
 
 /* One entry of your own: sent when one of its words shows up in the text. */
 function NewEntry({ onAdd }) {
@@ -601,13 +735,13 @@ function StoryBooks({ books, ids, lore, text, onToggle }) {
             <ToggleRow key={b.id} on={ids.includes(b.id)} title={b.name || "Untitled lorebook"} sub={`${b.entries.length} ${b.entries.length === 1 ? "entry" : "entries"}`} onClick={() => onToggle(b.id)} />
           ))}
           {lore.loreOn === false ? (
-            <p className="text-[11px] text-[var(--nv-faint)]">Lorebooks are off in Settings.</p>
+            <p className="nv-meta">Lorebooks are off in Settings.</p>
           ) : active.length > 0 && (
-            <p className="text-[11px] text-[var(--nv-faint)] leading-relaxed">Active now: {active.map(entryLabel).join(" · ")}</p>
+            <p className="nv-meta">Active now: {active.map(entryLabel).join(" · ")}</p>
           )}
         </div>
       ) : (
-        <p className="text-[11px] text-[var(--nv-faint)]">No lorebooks yet. Make or import one under Create → Lorebooks.</p>
+        <p className="nv-meta">No lorebooks yet. Make or import one in your library.</p>
       )}
     </Choice>
   );

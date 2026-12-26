@@ -9,7 +9,7 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "nova-bridge-agy-"));
 process.env.NOVA_BRIDGE_KEY = "test-bridge-key";
 process.env.NOVA_BRIDGE_HOME = TMP;
 process.env.NOVA_BRIDGE_AUTH_FILE = path.join(TMP, "auth.json");
-process.env.NOVA_BRIDGE_AGY_BIN = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "fixtures", "fake-agy.mjs");
+process.env.NOVA_BRIDGE_AGY_BIN = path.join(import.meta.dirname, "fixtures", "fake-agy.mjs");
 process.env.FAKE_AGY_LOG = path.join(TMP, "agy.log");
 process.env.NOVA_BRIDGE_AGY_CRED_FILE = path.join(TMP, "agy-keyring.json");
 fs.writeFileSync(process.env.NOVA_BRIDGE_AUTH_FILE, JSON.stringify({ antigravity: { access_token: "old", refresh_token: "1//old", source: "agy" } }));
@@ -132,4 +132,44 @@ it("adds a reserve agy account through agy's own sign-in and switches to it when
   await bridgeSignOut("antigravity");
   expect(keyring()).toBe(first);
   expect(store().reserves.antigravity).toEqual([]);
+});
+
+it("sends a long prompt in a script of several bytes a letter through a file, off Windows too", async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+  vi.resetModules();
+  try {
+    const { agyChat } = await import("../bridge/agy-cli.mjs");
+    const r = await agyChat({ prompt: `long yes ${"\u3042".repeat(50000)}`, model: "gemini-4-hydrogen-high", emit() {}, open() {} });
+    expect(r.answer).toMatch(/ yes$/);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+    vi.resetModules();
+  }
+});
+
+it("does not take one failed status check for signed out", async () => {
+  const { agyStatus } = await import("../bridge/agy-cli.mjs");
+  const later = (ms) => vi.spyOn(Date, "now").mockReturnValue(Date.now() + ms);
+  expect(await agyStatus({ fresh: true })).toEqual({ installed: true, loggedIn: true });
+  const clock = later(61000);
+  try {
+    /* a broken run says nothing about the sign-in: the last answer stands, a fresh check says so */
+    process.env.FAKE_AGY_BROKEN = "1";
+    expect(await agyStatus()).toEqual({ installed: true, loggedIn: true });
+    expect(await agyStatus({ fresh: true })).toEqual({ installed: true, loggedIn: false, unsure: true });
+    delete process.env.FAKE_AGY_BROKEN;
+    /* signed out for real is believed, and kept for the minute */
+    process.env.FAKE_AGY_OUT = "1";
+    expect(await agyStatus()).toEqual({ installed: true, loggedIn: false });
+    process.env.FAKE_AGY_BROKEN = "1";
+    expect(await agyStatus({ fresh: true })).toMatchObject({ unsure: true });
+    delete process.env.FAKE_AGY_BROKEN;
+    delete process.env.FAKE_AGY_OUT;
+    expect(await agyStatus({ fresh: true })).toEqual({ installed: true, loggedIn: true });
+  } finally {
+    delete process.env.FAKE_AGY_BROKEN;
+    delete process.env.FAKE_AGY_OUT;
+    clock.mockRestore();
+  }
 });

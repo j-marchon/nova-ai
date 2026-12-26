@@ -1,6 +1,6 @@
 import { MotionList } from "./motion/MotionList.jsx";
 import React, { useState } from "react";
-import { ArrowDown, BookMarked, GitBranch, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, GitBranch, Trash2 } from "lucide-react";
 import { AccBtn, Button, Modal, TextInput } from "./ui.jsx";
 import { timeAgo } from "../lib/util.js";
 import { tidyRP } from "../lib/text.js";
@@ -52,164 +52,60 @@ export function BookmarksModal({
     return clean.length > 130 ? clean.slice(0, 127) + "..." : clean;
   };
 
+  const who = (m) => m.speaker || (m.role === "user" ? "You" : characterName);
   const body = (
-      <div className="space-y-4">
-        {/* Create Checkpoint Form */}
-        <div className="p-3.5 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)] space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-200 flex items-center gap-1.5">
-              <Plus size={14} className="text-[var(--acc)]" />
-              Save checkpoint
-            </span>
-            {currentTargetMsg && (
-              <span className="text-[11px] text-zinc-400">
-                Message #{currentTargetIdx + 1} of {messages.length}
-              </span>
-            )}
-          </div>
-
-          {messages.length === 0 ? (
-            <p className="text-xs text-zinc-500">No messages to bookmark yet.</p>
-          ) : (
-            <>
-              {currentTargetMsg && (
-                <div className="text-xs bg-[var(--nv-control)] border border-[var(--nv-edge-ink)] rounded-xl p-2.5 space-y-1">
-                  <div className="flex items-center justify-between text-[11px] text-zinc-400 font-medium">
-                    <span>{currentTargetMsg.speaker || (currentTargetMsg.role === "user" ? "You" : characterName)}</span>
-                    <span className="text-zinc-500">{currentTargetMsg.role}</span>
-                  </div>
-                  <p className="text-zinc-300 italic line-clamp-2">
-                    "{getMessageSnippet(currentTargetMsg)}"
-                  </p>
-                </div>
-              )}
-
-              <div className="flex items-center gap-2">
-                <TextInput
-                  placeholder="Label, e.g. Before the tavern"
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleAdd();
-                    }
-                  }}
-                  className="flex-1 text-xs"
-                />
-                <AccBtn
-                  type="button"
-                  onClick={handleAdd}
-                  disabled={!currentTargetMsg}
-                  className="shrink-0"
-                >
-                  Bookmark
-                </AccBtn>
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* Bookmarks List */}
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between px-1">
-            <h4 className="text-sm font-medium text-zinc-100">
-              Saved checkpoints{bookmarks.length ? ` (${bookmarks.length})` : ""}
-            </h4>
-          </div>
-
-          {bookmarks.length === 0 ? (
-            <div className="text-center py-7 px-4 rounded-2xl border border-dashed border-[var(--nv-line)] bg-[var(--nv-control)]">
-              <BookMarked size={24} className="mx-auto text-zinc-600 mb-2 opacity-60" />
-              <p className="text-xs text-zinc-400">None yet</p>
+      <div className="space-y-6">
+        {!currentTargetMsg ? (
+          <p className="nv-sub">No messages to bookmark yet.</p>
+        ) : (
+          <div className="space-y-2">
+            <p className="nv-label">Message {currentTargetIdx + 1} of {messages.length}</p>
+            <p className="nv-sub line-clamp-2">{who(currentTargetMsg)}: {getMessageSnippet(currentTargetMsg)}</p>
+            <div className="flex items-center gap-2">
+              <TextInput
+                placeholder="A name for this place"
+                aria-label="Bookmark name"
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAdd();
+                  }
+                }}
+                className="flex-1 min-w-0"
+              />
+              <AccBtn type="button" onClick={handleAdd} className="shrink-0">Bookmark</AccBtn>
             </div>
-          ) : (
-            <MotionList className="space-y-2">
+          </div>
+        )}
+
+        {bookmarks.length > 0 && (
+          <div>
+            <p className="nv-label">Saved</p>
+            <MotionList>
               {bookmarks.map((bm) => {
-                const msg = messages.find((m) => m.id === bm.messageId);
-                const msgIdx = msg ? messages.findIndex((m) => m.id === msg.id) : -1;
+                const msgIdx = messages.findIndex((m) => m.id === bm.messageId);
+                const msg = messages[msgIdx];
                 return (
-                  <div
-                    key={bm.id}
-                    className="p-3 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)] hover:bg-[var(--nv-control)]  space-y-2.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
+                  <div key={bm.id} className="nv-cast-row">
+                    <div className="flex items-center gap-1">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <BookMarked size={14} className="text-[var(--acc)] shrink-0" />
-                          <h5 className="text-xs font-medium text-zinc-100 truncate">
-                            {bm.label || "Checkpoint"}
-                          </h5>
-                        </div>
-                        <div className="text-[11px] text-zinc-500 mt-0.5 flex items-center gap-2">
-                          <span>{timeAgo(bm.createdAt)}</span>
-                          {msgIdx >= 0 && (
-                            <>
-                              <span>•</span>
-                              <span>Message #{msgIdx + 1}</span>
-                            </>
-                          )}
-                        </div>
+                        <p className="text-[15px] font-medium truncate">{bm.label || "Checkpoint"}</p>
+                        <p className="nv-meta">{timeAgo(bm.createdAt)}{msg ? `, message ${msgIdx + 1}` : ""}</p>
                       </div>
-
-                      <Button
-                        type="button"
-                        variant="icon"
-                        size="sm"
-                        icon={Trash2}
-                        onClick={() => onDeleteBookmark?.(bm.id)}
-                        title="Delete bookmark"
-                        aria-label="Delete bookmark"
-                      />
+                      {msg && <Button type="button" variant="icon" icon={ArrowDown} onClick={() => onJump?.(bm)} title="Go to this message" aria-label="Jump" />}
+                      <Button type="button" variant="icon" icon={GitBranch} onClick={() => onBranch?.(bm)} title="New chat from here" aria-label="Branch" />
+                      <Button type="button" variant="icon" icon={Trash2} onClick={() => onDeleteBookmark?.(bm.id)} title="Delete bookmark" aria-label="Delete bookmark" />
                     </div>
-
-                    {/* Preview of the bookmarked message */}
-                    <div className="bg-[var(--nv-control)] border border-[var(--nv-edge-ink)] rounded-xl p-2 text-xs">
-                      {msg ? (
-                        <>
-                          <div className="text-[10px] text-zinc-400 font-medium mb-0.5">
-                            {msg.speaker || (msg.role === "user" ? "You" : characterName)}:
-                          </div>
-                          <p className="text-zinc-300 italic line-clamp-2">
-                            "{getMessageSnippet(msg)}"
-                          </p>
-                        </>
-                      ) : (
-                        <p className="text-zinc-500 text-[11px]">Message no longer in the chat</p>
-                      )}
-                    </div>
-
-                    {/* Jump & Branch actions */}
-                    <div className="flex items-center justify-end gap-2 pt-0.5">
-                      {msg && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          icon={ArrowDown}
-                          onClick={() => onJump?.(bm)}
-                          title="Scroll to this message in chat"
-                        >
-                          Jump
-                        </Button>
-                      )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        icon={GitBranch}
-                        onClick={() => onBranch?.(bm)}
-                        className="text-[var(--acc)]"
-                        title="Branch chat up to this checkpoint"
-                      >
-                        Branch
-                      </Button>
-                    </div>
+                    <p className="nv-sub line-clamp-2 mt-1">{msg ? `${who(msg)}: ${getMessageSnippet(msg)}` : "Message no longer in the chat"}</p>
                   </div>
                 );
               })}
             </MotionList>
-          )}
-        </div>
+          </div>
+        )}
       </div>
   );
-  return bare ? body : <Modal title="Bookmarks & Checkpoints" onClose={onClose}>{body}</Modal>;
+  return bare ? body : <Modal title="Bookmarks" onClose={onClose}>{body}</Modal>;
 }

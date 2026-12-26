@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ImageIcon, ImagePlus } from "lucide-react";
-import { Avatar, Button, Modal, TextArea } from "./ui.jsx";
+import { Avatar, Button, Modal, TextArea, useEdited } from "./ui.jsx";
 import { useAvatarFile } from "./clip.jsx";
 import { asDataUrl } from "./phone/media.js";
 import { DEFAULT_NEGATIVE_PROMPT, generateImage, resolveDimensions, resolveImageBackend } from "../lib/imageGen.js";
@@ -12,6 +12,7 @@ import { startActivity } from "../lib/activity.js";
 export function CastPicSheet({ member, settings, onSave, onClose }) {
   const pick = useAvatarFile((v) => { onSave(v); onClose(); }, member.name);
   const [prompt, setPrompt] = useState(() => `Portrait of ${member.name}.${member.description ? ` ${member.description.trim().slice(0, 300)}` : ""}`);
+  const edited = useEdited(prompt);
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState(null);
   const [err, setErr] = useState(null);
@@ -37,7 +38,7 @@ export function CastPicSheet({ member, settings, onSave, onClose }) {
   };
 
   return (
-    <Modal title={`Picture for ${member.name}`} popup onClose={onClose}
+    <Modal title={`Picture for ${member.name}`} popup dirty={edited || !!made} onClose={onClose}
       footer={made ? (
         <div className="flex gap-2">
           <Button className="flex-1" onClick={draw} disabled={busy}>Try again</Button>
@@ -50,14 +51,14 @@ export function CastPicSheet({ member, settings, onSave, onClose }) {
         <div className="flex justify-center"><Avatar src={made || member.avatar} name={member.name} size="w-24 h-24" /></div>
         <Button className="w-full" icon={ImageIcon} onClick={pick.open}>Choose picture</Button>
         {pick.input}
-        {pick.err && <p className="text-[11px] text-zinc-100">{pick.err}</p>}
+        {pick.err && <p role="alert" className="nv-form-error">{pick.err}</p>}
         <div className="space-y-2">
           <p className="nv-label">Draw one</p>
           <TextArea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
           {backend
             ? <Button className="w-full" icon={ImagePlus} onClick={draw} disabled={busy || !prompt.trim()}>{busy ? "Drawing…" : "Generate"}</Button>
-            : <p className="text-[11px] text-zinc-500">Set up an image provider in Settings to draw one.</p>}
-          {err && <p className="text-[11px] text-zinc-100">{err}</p>}
+            : <p className="nv-meta">Set up an image provider in Settings to draw one.</p>}
+          {err && <p role="alert" className="nv-form-error">{err}</p>}
         </div>
       </div>
       {pick.editor}

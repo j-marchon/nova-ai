@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Heart, ListFilter, Loader2, Send, Smartphone } from "lucide-react";
-import { Avatar, Button } from "../ui.jsx";
+import { Avatar, Button, useBackLayer } from "../ui.jsx";
 import { activeModel, hasKey } from "../../lib/api.js";
 import { MOTION, enter, gsap, motionMode, stop, track } from "../motion/runtime.js";
 
@@ -52,6 +52,20 @@ const initialsOf = (name) => {
   return ((w[0]?.[0] || "?") + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase();
 };
 
+/* The first colour emoji of a session loads the system's emoji font, about
+   100 ms of layout on a slow phone: that first one comes a frame after its
+   circle, so it is not added to the tap that opens the phone. */
+let emojiSeen = false;
+function Emoji({ children, size }) {
+  const [on, setOn] = useState(emojiSeen);
+  useEffect(() => {
+    if (on) return undefined;
+    const t = setTimeout(() => { emojiSeen = true; setOn(true); }, 50);
+    return () => clearTimeout(t);
+  }, [on]);
+  return on ? <span style={{ fontSize: Math.round(size * 0.52), lineHeight: 1 }}>{children}</span> : null;
+}
+
 /* A picture where the account has one (the persona, a card, a universe
    character, a Scope cast member), else a look made from its name
    (avatarLook). */
@@ -68,7 +82,7 @@ export function PhoneAvatar({ src, name, size = 36 }) {
       className="shrink-0 inline-flex items-center justify-center rounded-full overflow-hidden select-none relative"
       style={{ ...px, backgroundImage: person ? "none" : `linear-gradient(${135 + a.angle}deg, ${a.bg}, hsl(${a.hue2} ${a.pastel ? "65% 72%" : "60% 34%"}))`, backgroundColor: person ? "hsl(0 0% 34%)" : a.bg, color: a.ink }}
     >
-      {a.kind === "emoji" && <span style={{ fontSize: Math.round(size * 0.52), lineHeight: 1 }}>{a.emoji}</span>}
+      {a.kind === "emoji" && <Emoji size={size}>{a.emoji}</Emoji>}
       {a.kind === "initials" && <span className="font-semibold" style={{ fontSize: Math.round(size * 0.38), lineHeight: 1 }}>{initialsOf(name)}</span>}
       {/* the blank profile picture: a head and shoulders, lighter than the grey under them */}
       {person && <svg viewBox="0 0 40 40" width="100%" height="100%" className="absolute inset-0"><g fill="hsl(0 0% 62%)"><circle cx="20" cy="15.5" r="7" /><path d="M5 40c0-9 6.7-14.5 15-14.5S35 31 35 40Z" /></g></svg>}
@@ -78,6 +92,14 @@ export function PhoneAvatar({ src, name, size = 36 }) {
 
 /* An account's profile page: through the stack's own opener when it has one, else as a route. */
 export const openAccount = (ctx, key) => (ctx.openAccount ? ctx.openAccount(key) : ctx.open({ app: "profile", account: key }));
+
+/* on the back stack only while this is mounted */
+export function BackLayer({ onBack, el }) { useBackLayer(onBack, el); return null; }
+
+/* one beat of an icon when its like or repost turns on (motion.md) */
+export const beat = (el) => {
+  if (el?.animate && motionMode() === "full") el.animate([{ transform: "scale(1)" }, { transform: "scale(1.2)" }, { transform: "scale(1)" }], { duration: 260, easing: "ease-out" });
+};
 
 /* A one-line text field and a send button: Enter sends, empty cannot.
    The field itself is never disabled (a tap must always bring up the
@@ -107,7 +129,7 @@ export function PhoneInput({ placeholder, onSend, disabled = false, label, sendL
           aria-label={label || placeholder}
           enterKeyHint="send"
           maxLength={500}
-          className="flex-1 min-w-0 h-10 px-4 rounded-full bg-[var(--nv-control)] border border-[var(--nv-line)] text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-[var(--nv-ink)]"
+          className="flex-1 min-w-0 h-10 px-4 rounded-full bg-[var(--nv-control)] border border-[var(--nv-line)] text-[15px] text-zinc-100 placeholder-zinc-500 outline-none focus:border-[var(--nv-key)]"
         />
         <Button type="button" variant="primary" icon={Send} onClick={send} disabled={!can} aria-label={sendLabel} className="w-10 px-0 shrink-0 [--nv-btn-icon:15px]" />
       </div>
@@ -119,20 +141,20 @@ export function LikeButton({ liked, count, onClick }) {
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={(e) => { if (!liked) beat(e.currentTarget.firstElementChild); onClick?.(e); }}
       aria-pressed={!!liked}
       aria-label={liked ? `Unlike, ${count} likes` : `Like, ${count} likes`}
-      className="inline-flex items-center gap-1.5 h-9 px-2 -ml-2 rounded-full text-xs text-zinc-400 hover:text-zinc-100"
-      style={liked ? { color: "var(--nv-ink)" } : undefined}
+      className="inline-flex items-center gap-1.5 h-10 min-w-10 px-2 -ml-2 rounded-full text-[13px] text-zinc-400 hover:text-zinc-100"
+      style={liked ? { color: "var(--nv-like)" } : undefined}
     >
-      <Heart size={15} fill={liked ? "currentColor" : "none"} />
+      <Heart size={18} fill={liked ? "currentColor" : "none"} />
       <span className="tabular-nums">{count}</span>
     </button>
   );
 }
 
 /* the one line an empty app shows */
-export const EmptyLine = ({ children }) => <p className="px-5 py-10 text-center text-sm text-zinc-500">{children}</p>;
+export const EmptyLine = ({ children }) => <p className="px-5 py-10 text-center text-[15px] text-zinc-500">{children}</p>;
 
 /* The shape of a post on its way in, in a post card's exact geometry
    (PostCard: px-4 py-3, gap-3, a 40px avatar, the 40px byline row, two
@@ -153,7 +175,7 @@ export function SkeletonPost() {
           <div className="h-5 flex items-center"><Bone className="h-3 w-full rounded-md" /></div>
           <div className="h-5 flex items-center"><Bone className="h-3 w-2/3 rounded-md" /></div>
         </div>
-        <div className="mt-0.5 h-9 flex items-center justify-between max-w-[340px] pr-6"><Bone className="h-3.5 w-8 rounded-md" /><Bone className="h-3.5 w-8 rounded-md" /><Bone className="h-3.5 w-8 rounded-md" /><Bone className="h-3.5 w-8 rounded-md" /></div>
+        <div className="mt-0.5 h-10 flex items-center justify-between max-w-[340px] pr-6"><Bone className="h-3.5 w-8 rounded-md" /><Bone className="h-3.5 w-8 rounded-md" /><Bone className="h-3.5 w-8 rounded-md" /><Bone className="h-3.5 w-8 rounded-md" /></div>
       </div>
     </div>
   );
@@ -193,6 +215,7 @@ export function SkeletonRows({ count = 3 }) {
 const offsetTop = (el) => { let y = 0; for (let n = el; n; n = n.offsetParent) y += n.offsetTop; return y; };
 export function useScrollAnchor(list, deps) {
   const mark = useRef(null);
+  const fresh = useRef(true);
   const rowsOf = () => {
     const box = list.current;
     if (!box) return null;
@@ -224,7 +247,9 @@ export function useScrollAnchor(list, deps) {
         for (const row of box.children) if (row.dataset.motionKey) { stop(row); gsap.set(row, { clearProps: "transform,opacity" }); }
       }
     }
-    record();
+    /* a page just opened is at the top: reading scrollTop now would lay it all out inside the commit */
+    if (fresh.current) fresh.current = false;
+    else record();
   }, deps); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const sc = scroller();
@@ -256,12 +281,12 @@ export function SetupCard({ ctx, compact = false }) {
   useEffect(() => { if (!ctx.h.tick?.error) start(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section aria-label="Phone setup" className={compact ? "" : "px-5 pt-8 pb-6"} data-testid="phone-setup">
-      <div className="nv-phone-pane rounded-2xl px-4 pt-4 pb-4 bg-[var(--nv-control)] border border-[var(--nv-line)] text-center">
-        <span className="mx-auto mb-3 w-11 h-11 rounded-full flex items-center justify-center" style={{ background: "var(--nv-bg)", color: "var(--nv-ink)" }} aria-hidden>
+      <div className="nv-phone-pane px-4 pt-4 pb-4 text-center">
+        <span className="mx-auto mb-3 w-11 h-11 rounded-full flex items-center justify-center" style={{ background: "var(--nv-s1)", color: "var(--nv-key)" }} aria-hidden>
           <Smartphone size={20} />
         </span>
-        <p className="text-sm font-semibold text-zinc-100">Set up your phone</p>
-        <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+        <p className="text-[15px] font-semibold text-zinc-100">Set up your phone</p>
+        <p className="mt-1 nv-sub">
           {running ? "Filling it from the story so far. You can keep chatting." : "Fills it from the story so far: people, posts and messages."}
         </p>
         <Button
@@ -314,7 +339,7 @@ function ChoiceMenu({ options, value, onChange, label, current, className, style
     return () => document.removeEventListener("pointerdown", away, true);
   }, [open]);
   return (
-    <div ref={wrap} className="relative shrink-0" {...data}>
+    <div ref={wrap} className="relative shrink-0" {...data} onKeyDown={(e) => { if (open && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setOpen(false); } }}>
       <button
         type="button"
         onClick={() => setOpen((x) => !x)}
@@ -328,7 +353,7 @@ function ChoiceMenu({ options, value, onChange, label, current, className, style
         {children}
       </button>
       {open && (
-        <div ref={menu} role="menu" aria-label={label} className="absolute right-0 top-full mt-1.5 z-30 w-44 py-1 rounded-2xl bg-[var(--nv-bg)] border border-[var(--nv-line)] shadow-lg">
+        <div ref={menu} role="menu" aria-label={label} className="absolute right-0 top-full mt-1.5 z-30 w-44 py-1 rounded-2xl bg-[var(--nv-s2)] border border-[var(--nv-line)] shadow-lg">
           {options.map((o) => (
             <button
               key={o.id}
@@ -336,7 +361,7 @@ function ChoiceMenu({ options, value, onChange, label, current, className, style
               role="menuitemradio"
               aria-checked={o.id === value}
               onClick={() => { setOpen(false); if (o.id !== value) onChange(o.id); }}
-              className="w-full flex items-center gap-2 px-3.5 h-10 text-left text-sm text-zinc-100 hover:bg-[var(--nv-control)]"
+              className="w-full flex items-center gap-2 px-3.5 h-10 text-left text-[14px] text-zinc-100 hover:bg-[var(--nv-control)]"
               {...{ [optionData?.attr || "data-option"]: o.id }}
             >
               <span className="flex-1 min-w-0 truncate">{o.label}</span>
@@ -359,7 +384,7 @@ export function FilterMenu({ value, onChange, label = "Sort" }) {
       data={{ "data-filter-menu": "" }}
       optionData={{ attr: "data-sort-option", button: { "data-filter": "" } }}
       className="w-10 h-10 box-border flex items-center justify-center rounded-full bg-[var(--nv-control)] border border-[var(--nv-line)]"
-      style={value !== "recent" ? { color: "var(--acc, var(--nv-ink))" } : { color: "var(--nv-ink)" }}
+      style={value !== "recent" ? { color: "var(--nv-key)" } : { color: "var(--nv-ink)" }}
     >
       <ListFilter size={17} aria-hidden />
     </ChoiceMenu>

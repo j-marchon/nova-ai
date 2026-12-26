@@ -42,7 +42,7 @@ export function Gallery({ ctx, messages }) {
     <div role="list" aria-label="Pictures" className="grid grid-cols-3 gap-1 p-1">
       {items.map((x) => (
         <div key={x.key} role="listitem" className="aspect-square min-w-0" data-pic={x.key}>
-          <button type="button" onClick={() => ctx.onPreview?.(x.url)} aria-label="View picture" className="block w-full h-full overflow-hidden rounded-md bg-[var(--nv-control)]">
+          <button type="button" onClick={() => ctx.onPreview?.(x.url)} aria-label="View picture" className="block w-full h-full overflow-hidden rounded-[10px] bg-[var(--nv-control)]">
             <img src={x.url} alt="" loading="lazy" className="w-full h-full object-cover" />
           </button>
         </div>

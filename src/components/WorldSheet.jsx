@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { BookOpen, Check, CloudSun, Flag, MapPin, Minus, Plus } from "lucide-react";
 import { Button, Pic, ToggleRow, selStyle } from "./ui.jsx";
-import { parseWorldNote, visibleLog } from "../lib/memory.js";
+import { firstName, mentions, norm, parseWorldNote, visibleLog } from "../lib/memory.js";
 
 /* ============================================================
    The World tab of a universe chat's menu (UniverseMenu.jsx): where
@@ -12,9 +12,6 @@ import { parseWorldNote, visibleLog } from "../lib/memory.js";
    it writes nothing itself.
    ============================================================ */
 
-/* lower case letters and digits only, without a leading "the" */
-const norm = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim().replace(/^the /, "");
-
 /* "The Harbour Market" and "harbour market, by the stalls" are the same place */
 export function samePlace(a, b) {
   const x = norm(a), y = norm(b);
@@ -22,13 +19,6 @@ export function samePlace(a, b) {
   return x === y || y.includes(x) || x.includes(y);
 }
 
-const firstName = (name) => norm(name).split(" ")[0] || "";
-const mentions = (text, name) => {
-  const t = ` ${norm(text)} `;
-  const full = norm(name);
-  const first = firstName(name);
-  return !!full && (t.includes(` ${full} `) || (first.length > 2 && t.includes(` ${first} `)));
-};
 const sameName = (a, b) => {
   const x = norm(a), y = norm(b);
   return !!x && !!y && (x === y || firstName(a) === firstName(b));
@@ -86,7 +76,7 @@ export function WorldPanel({ universe, chat, lead, busy, news = [], onLead, onNa
                     <span className="inline-flex items-center gap-1 text-[11px] shrink-0" style={{ color: "var(--acc)" }}><Check size={12} /> You are here</span>
                   ) : (
                     <Button
-                      variant="primary"
+                      variant="secondary"
                       size="sm"
                       onClick={() => onGo(l.name)}
                       disabled={busy}

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React, { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ChatPage } from "../src/pages/ChatPage.jsx";
+import "../src/components/phone/Phone.jsx"; // comes when first used: here at once
 import { emptyData } from "../src/lib/data.js";
 import { clearActivity } from "../src/lib/activity.js";
 import { settleMotion } from "../src/components/motion/runtime.js";
@@ -76,7 +77,7 @@ function Harness({ initial }) {
 }
 const chat = () => Harness.data.chats[0];
 const mount = async (data = seed()) => { await act(async () => root.render(<Harness initial={data} />)); await flush(); };
-const openPhone = async () => { await click(byLabel("Open phone")); expect(q('[data-testid="phone"]')).toBeTruthy(); };
+const openPhone = async () => { await click(q('.nv-chat-header [aria-label^="In-chat phone"]')); expect(q('[data-testid="phone"]')).toBeTruthy(); };
 const openApp = async (name) => { await click(buttons().find((b) => (b.getAttribute("aria-label") || "").startsWith(name) && b.closest('[aria-label="Apps"]'))); };
 
 beforeEach(() => {
@@ -97,34 +98,34 @@ afterEach(() => {
 });
 
 describe("phone button", () => {
-  it("sits in the composer toolbar with the quick tweaks and model buttons, with a count of what is new", async () => {
+  it("is in the header, with a count of what is new, and leads the plus menu; the model and style are on the message box", async () => {
     await mount();
     const row = q(".nv-composer-actions");
-    expect(row.querySelector('[aria-label="Open phone"]')).toBeTruthy();
-    expect(row.querySelector('[aria-label^="Quick tweaks"]')).toBeTruthy();
-    expect(row.querySelector('[aria-label="Model"]')).toBeTruthy();
-    /* new feed posts light nothing: the one unread DM */
-    expect(row.querySelector('[data-testid="phone-badge"]').textContent).toBe("1");
-    expect(q('[data-testid="phone-off-mark"]')).toBeNull();
+    /* new feed posts count for nothing: the one unread DM */
+    expect(q('.nv-chat-header [aria-label="In-chat phone, 1 new"]')).toBeTruthy();
+    expect(q(".nv-chat-header [aria-label^='Model']")).toBeNull();
+    expect(row.querySelector('[aria-label^="Model"]')).toBeTruthy();
+    expect(row.querySelector('[aria-label^="Reply style"]')).toBeTruthy();
+    await click(byLabel("More options"));
+    expect([...document.querySelectorAll('[data-lead]')].map((e) => e.textContent)).toEqual(["Phone1 new", "Nova ScopeOff"]);
+    await click(q("[data-lead]"));
+    expect(q('[data-testid="phone"]')).toBeTruthy();
   });
   it("is marked off while the phone is off, and a tap offers to turn it on instead of opening it", async () => {
     const d = seed(); d.chats[0].handset.level = "off";
     await mount(d);
-    expect(byLabel("Open phone")).toBeNull();
-    expect(q('[data-testid="phone-off-mark"]')).toBeTruthy();
-    expect(q('[data-testid="phone-badge"]')).toBeNull();
-    await click(byLabel("Phone off. Turn on"));
+    await click(byLabel("In-chat phone, off"));
     expect(q('[data-testid="phone"]')).toBeNull();
     expect(document.body.textContent).toContain("The phone is off for this chat. Everything on it is kept.");
     await click(button("Turn phone on"));
     expect(chat().handset.level).toBe("light");
     expect(q('[data-testid="phone"]')).toBeTruthy();
-    expect(q('[data-testid="phone-off-mark"]')).toBeNull();
+    expect(byLabel("In-chat phone, off")).toBeNull();
   });
   it("turns on at the new-chat default when that is a level", async () => {
     const d = seed(); d.chats[0].handset.level = "off"; d.settings.phoneDefault = "lively";
     await mount(d);
-    await click(byLabel("Phone off. Turn on"));
+    await click(byLabel("In-chat phone, off"));
     await click(button("Turn phone on"));
     expect(chat().handset.level).toBe("lively");
     expect(q('[data-testid="phone"]')).toBeTruthy();
@@ -157,7 +158,7 @@ describe("the phone", () => {
     await flush();
     expect(q('[data-testid="phone"]')).toBeNull();
     expect(chat().handset.level).toBe("off");
-    expect(q('[data-testid="phone-off-mark"]')).toBeTruthy();
+    expect(byLabel("In-chat phone, off")).toBeTruthy();
   });
 
   it("nothing to refresh or sync by hand, anywhere: the phone moves on with the story", async () => {
@@ -259,6 +260,71 @@ describe("the phone", () => {
     expect(byLabel("Apps")).toBeTruthy();
     await escape();
     expect(q('[data-testid="phone"]')).toBeNull();
+  });
+
+  it("beside the chat in a wide window it is a region: the chat is not locked, and Escape is the phone's only from inside it", async () => {
+    vi.stubGlobal("matchMedia", (query) => ({ matches: query === "(min-width: 1024px)", addEventListener() {}, removeEventListener() {} }));
+    await mount();
+    await openPhone();
+    const phone = q('[data-testid="phone"]');
+    expect(phone.getAttribute("role")).toBe("region");
+    expect(phone.getAttribute("aria-modal")).toBeNull();
+    const box = q("textarea");
+    expect(box.closest("[inert]")).toBeNull();
+    await openApp("Murmur");
+    const escapeAt = async (el) => { await act(async () => { el.focus(); el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); }); await flush(); };
+    await escapeAt(box);
+    expect(byLabel("Murmur feed")).toBeTruthy();
+    /* the tapped row left with its page and took the focus: still the phone's Escape */
+    await act(async () => {
+      phone.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      document.activeElement.blur();
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(byLabel("Apps")).toBeTruthy();
+    await escapeAt(phone);
+    act(() => settleMotion());
+    await flush();
+    expect(q('[data-testid="phone"]')).toBeNull();
+  });
+
+  it("beside the chat, story comments neither lock the chat nor lose their Escape", async () => {
+    vi.stubGlobal("matchMedia", (query) => ({ matches: query === "(min-width: 1024px)", addEventListener() {}, removeEventListener() {} }));
+    const d = seed();
+    d.chats[0].handset.stories = [{ id: "s1", by: "npc:bea", text: "Rain", tick: 2, ago: 0, anchor: at("m2") }];
+    await mount(d);
+    await openPhone();
+    await openApp("Murmur");
+    await click(document.querySelector('[aria-label="Stories"] > :nth-child(2) button'));
+    await click(document.querySelector('[data-action="story-comments"]'));
+    expect(q('[data-testid="story-comments"]')).toBeTruthy();
+    expect(q("textarea").closest("[inert]")).toBeNull();
+    await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    await flush();
+    expect(q('[data-testid="story-comments"]')).toBeNull();
+    expect(q('[data-testid="story-viewer"]')).toBeTruthy();
+  });
+
+  it("a long feed draws 20 posts and the next ones when its end comes near", async () => {
+    let near;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(f) { this.f = f; }
+      observe(el) { if (el.closest('[data-testid="phone"]')) near = () => this.f([{ isIntersecting: true }]); }
+      unobserve() {}
+      disconnect() {}
+    });
+    const d = seed();
+    d.chats[0].handset.posts = Array.from({ length: 30 }, (_, i) => post(`n${i}`, "npc:bea", `Post ${i}`, 1, "m0"));
+    await mount(d);
+    await openPhone();
+    await openApp("Murmur");
+    const rows = () => byLabel("Murmur feed").querySelectorAll("[data-post]").length;
+    expect(rows()).toBe(20);
+    expect(button("Load more")).toBeUndefined();
+    await act(async () => near());
+    expect(rows()).toBe(30);
+    expect(button("Load more")).toBeTruthy();
   });
 
   it("does not seed from the phone: opening an empty phone asks nothing", async () => {

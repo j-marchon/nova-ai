@@ -1,0 +1,75 @@
+/* THE PHONE inside a chat: a phone in the app's own material. An opaque
+   body with one rim and round corners, nothing blurred, nothing looping. */
+
+/* Murmur's two signs, a service's own colours */
+.nv-phone { --nv-like: color-mix(in oklch, oklch(.66 .22 12) 88%, var(--nv-ink)); --nv-repost: color-mix(in oklch, oklch(.7 .16 155) 78%, var(--nv-ink)); }
+/* behind the phone: the chat, dimmed */
+.nv-phone-scrim { background: var(--nv-scrim); }
+.nv-phone:not([data-beside]) { background: transparent; }
+.nv-phone[data-beside] { background: var(--nv-bg); }
+[data-testid="phone"] :where(button, input, textarea, select) { border-radius: var(--nv-r-row); }
+[data-testid="phone"] .nv-range::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -9px; background: oklch(1 0 0); }
+[data-testid="phone"] textarea { scrollbar-width: none; }
+[data-testid="phone"] textarea::-webkit-scrollbar { display: none; }
+.nv-root[data-bubbles="full"] .nv-dm-bubble { max-width: 100%; }
+
+/* ---------- the body ---------- */
+.nv-ios-device { background: var(--nv-s1); color: var(--nv-ink); padding-bottom: var(--sa-b); }
+/* the rim lies over everything in it, the wallpaper too */
+.nv-ios-device::after { content: ""; position: absolute; inset: 0; z-index: 40; border-radius: inherit; box-shadow: var(--nv-rim); pointer-events: none; }
+.nv-phone[data-beside] .nv-ios-device { border-radius: 40px; }
+@media (min-width: 480px) {
+  /* a phone's shape at any window size and UI scale: the height sets it, the width follows */
+  .nv-phone:not([data-beside]) .nv-ios-device { height: min(calc(100% - 2rem), 940px); width: auto; max-width: calc(100% - 2rem); aspect-ratio: 9 / 19.5; border-radius: 40px; }
+}
+
+/* the home screen's wallpaper: the chat's picture, or the character's light */
+.nv-phone-wall { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; background: radial-gradient(100% 460px at 50% -60px, var(--nv-glow), transparent); }
+.nv-phone-wall[data-pic]::after { content: ""; position: absolute; inset: 0; background: linear-gradient(color-mix(in oklch, var(--nv-s1) 45%, transparent), color-mix(in oklch, var(--nv-s1) 68%, transparent) 40%, color-mix(in oklch, var(--nv-s1) 86%, transparent)); }
+[data-theme="light"] .nv-phone-wall[data-pic]::after { background: linear-gradient(color-mix(in oklch, var(--nv-s1) 74%, transparent), color-mix(in oklch, var(--nv-s1) 86%, transparent) 40%, color-mix(in oklch, var(--nv-s1) 94%, transparent)); }
+
+/* ---------- its top row and home bar ---------- */
+.nv-phone-hbtn { position: relative; width: 40px; height: 40px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 50% !important; color: var(--nv-muted); }
+.nv-root .nv-phone-home { position: relative; display: flex; align-items: center; justify-content: center; width: 160px; height: 28px; min-height: 28px; margin: 0 auto; }
+.nv-root .nv-phone-home::after { content: ""; position: absolute; inset: -14px 0 0; }
+.nv-phone-home span { width: 112px; height: 4px; border-radius: 2px; background: var(--nv-faint); opacity: .7; }
+html[data-kb="1"] .nv-root .nv-phone-home { display: none; }
+@media (hover: hover) {
+  .nv-phone-hbtn:hover, .nv-phone-row:hover { background: var(--nv-control); color: var(--nv-ink); }
+  .nv-phone-home:hover span { opacity: 1; }
+}
+
+/* ---------- home ---------- */
+.nv-ios-icon { width: 60px; height: 60px; border-radius: 16px; box-shadow: inset 0 1px 0 oklch(1 0 0 / .25); }
+.nv-ios-badge { background: var(--nv-key); color: var(--nv-on-key); }
+.nv-ios-dock { border-radius: var(--nv-r-sheet); background: var(--nv-s2); box-shadow: var(--nv-rim); }
+/* a frame: nothing framed goes inside it */
+.nv-phone-pane { border-radius: var(--nv-r-card); background: var(--nv-s2); box-shadow: var(--nv-rim); }
+
+/* a long feed draws only what is near the screen */
+/* a row holding an open sheet is left alone, or the sheet would be boxed into it */
+[aria-label="Murmur feed"] > :not(:has([role="dialog"])) { content-visibility: auto; contain-intrinsic-size: auto 180px; }
+
+/* while something is being written: the still dot of Phone.jsx, no ring */
+.nv-live-ring { display: none; }
+
+/* the "Skip forward?" pill (phone/SkipPrompt.jsx): with nothing queued it
+   shakes once and turns red */
+.nv-skip { color: var(--nv-ink); border: 1px solid var(--nv-line-strong); box-shadow: 0 10px 30px -12px oklch(0 0 0 / .55); transition: color .2s, border-color .2s; }
+.nv-skip--nope { color: var(--nv-danger); border-color: var(--nv-danger); animation: nv-skip-shake .42s cubic-bezier(.36,.07,.19,.97) both; }
+@keyframes nv-skip-shake { 10%, 90% { transform: translateX(-1px); } 20%, 80% { transform: translateX(3px); } 30%, 50%, 70% { transform: translateX(-6px); } 40%, 60% { transform: translateX(6px); } }
+@media (prefers-reduced-motion: reduce) { .nv-skip--nope { animation: none; } }
+
+/* a search field's own pill is the box; the input inside draws none */
+.nv-phone label > input.bg-transparent:is(*, :hover, :focus) { box-shadow: none; background: transparent; }
+/* four choices across a 360px phone keep their words whole */
+.nv-phone .nv-group > button { padding-inline: 2px; }
+/* four reactions don't fit a narrow phone with words: "Message" keeps its arrow */
+.nv-phone [data-testid="story-reactions"] { container-type: inline-size; }
+@container (max-width: 379px) { .nv-phone .nv-story-word { display: none; } }
+.nv-phone .nv-group { container-type: inline-size; }
+@container (max-width: 340px) { .nv-root .nv-phone .nv-group > button { font-size: 12px; letter-spacing: -.01em; } }
+/* 1024-1199: lying over the chat it hid the send button, so it stands as a narrower column */
+@media (min-width: 1024px) and (max-width: 1199.98px) { .nv-chat-root .nv-phone-slot { position: relative; width: 340px; box-shadow: none; } }
+/* one-line boxes: a long hint is cut, not wrapped into the hidden second line */
+.nv-phone textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -27,7 +27,16 @@ const KEEP = 60;
 const STUBS = 1000;
 const hash = (text) => crypto.createHash("sha256").update(String(text)).digest("base64url").slice(0, 22);
 /* letters and digits only: a reply Nova trimmed or tidied still matches */
-const turnHash = (t) => `${t.role[0]}${hash(String(t.content).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ""))}`;
+const letters = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+/* an older drawn prop is sent as its words alone (defaultPreset.js PROPS) */
+const plain = (t) => String(t.content)
+  .replace(/<!--\s*HTML_START[\s\S]*?HTML_END\s*-->/gi, (p) => p.replace(/<style\b[\s\S]*?<\/style\s*>|<[^>]*>/gi, " "))
+  .replace(/\[prop:/g, "");
+const turnHash = (t) => `${t.role[0]}${hash(letters(plain(t)) + (t.images || []).map((p) => `\n${p?.url || p}`).join(""))}`;
+/* a short mark for each line of a turn, one after the other */
+const MARK = 5;
+const lineMarks = (t) => plain(t).split("\n").map(letters).filter(Boolean).map((l) => hash(l).slice(0, MARK));
+const splitMarks = (s) => String(s || "").match(/.{5}/g) || [];
 const isSystem = (m) => m?.role === "system" || m?.role === "developer";
 
 const text = (m) => splitSystemAndTurns([m]).systemPrompt;
@@ -50,9 +59,11 @@ export function threadView(messages = []) {
   };
 }
 
-/* The thread to resume for this chat, or null: { thread, from, swipe, drop }.
-   `from` is the first turn the thread has not seen; `drop` how many turns the
-   thread saw that the chat no longer has (a swipe is one reply dropped).
+/* The thread to resume for this chat, or null: { thread, from, swipe, drop,
+   edited }. `from` is the first turn the thread has not seen; `drop` how many
+   turns the thread saw that the chat no longer has (a swipe is one reply
+   dropped); `edited` the turn that is the thread's last reply in other words.
+   An older turn that changed or went gives null: the chat starts over.
    `busy` holds ids writing a reply right now; `chat` is Nova's chat id. */
 export function findThread(threads = [], key, view, busy = new Set(), chat = null) {
   const hashes = view.turns.map(turnHash);
@@ -62,28 +73,59 @@ export function findThread(threads = [], key, view, busy = new Set(), chat = nul
   /* the newest turn of the chat the thread has seen, and where it saw it */
   let i = hashes.length - 1, j = -1;
   for (; i >= 0 && (j = t.turns.lastIndexOf(hashes[i])) < 0; i--);
-  if (i < 0) return null;
-  let from = i + 1, drop = t.turns.length - j - 1;
+  if (i < 0 || !sameBefore(t, view.turns, hashes, i, j)) return null;
+  let from = i + 1, drop = t.turns.length - j - 1, edited = -1;
   /* the thread's reply, saved by Nova in another form (a preset's regex,
      tags taken out), or seen in pieces and saved whole (Continue) */
   if (drop > 0 && hashes[from]?.startsWith("a") && t.turns[j + 1].startsWith("a")) {
     let k = j + 1;
     while (t.turns[k + 1]?.startsWith("a")) k++;
-    from++;
+    edited = from++;
     drop = t.turns.length - k - 1;
   }
-  return { thread: t, from, drop, swipe: drop === 1 && t.turns.at(-1).startsWith("a") && from === hashes.length };
+  return { thread: t, from, drop, edited, swipe: drop === 1 && t.turns.at(-1).startsWith("a") && from === hashes.length };
+}
+
+/* Are the turns before the match (i in the chat, j in the thread) the ones the
+   thread saw? Nova puts its own text around the newest messages (a reply
+   style, a note at its depth) and takes it off again, so a turn also counts
+   as the same when the thread saw all its lines, one of them in that turn.
+   shortcut: a line only taken out of an older turn is not noticed, until Nova
+   sends that text to the Bridge as system messages (prompt.js attach). */
+function sameBefore(t, turns, hashes, i, j) {
+  let said = null;
+  while (--i >= 0 && --j >= 0) {
+    if (hashes[i] === t.turns[j]) continue;
+    if (hashes[i][0] !== t.turns[j][0] || turns[i].images) return false;
+    said ||= new Set((t.lines || []).flatMap(splitMarks));
+    const here = new Set(splitMarks(t.lines?.[j]));
+    const now = lineMarks(turns[i]);
+    if (!now.every((m) => said.has(m)) || !now.some((m) => here.has(m))) return false;
+  }
+  return true;
 }
 
 /* the system texts a thread is sent: the head's parts too, so a changed
    lorebook entry or summary reaches the thread it belongs to */
 const sysOf = (view) => [...view.parts, ...view.notes];
 
-/* What to send to a resumed thread: instructions and notes it has not seen,
-   a word on discarded turns, the new turns and whose turn it is. */
+/* What to send to a resumed thread: instructions and notes that were not in
+   the request before, which of the earlier ones still count, a word on a
+   discarded or edited reply, the new turns and whose turn it is. */
 export function resumePrompt(view, found, names = {}) {
   const seen = new Set(found.thread.notes || []);
-  const notes = sysOf(view).filter((n) => !seen.has(hash(n)));
+  const all = sysOf(view);
+  const now = new Set(all.map(hash));
+  const notes = all.filter((n) => !seen.has(hash(n)));
+  const gone = [...seen].filter((h) => !now.has(h)).length;
+  if (gone > notes.length) {
+    /* one was taken away, not replaced: name those that stay by their opening */
+    const stay = all.filter((n) => seen.has(hash(n))).map((n) => `"${n.split("\n")[0].slice(0, 40)}"`);
+    notes.push(`[Some earlier instructions or notes no longer apply. Of those sent before, ${stay.length ? `only the ones that start like this still count: ${stay.join(", ")}` : "none still count"}.]`);
+  } else if (gone) {
+    notes.push("[The instructions and notes above replace earlier ones that no longer apply.]");
+  }
+  if (found.edited >= 0) notes.push(`[Your last reply now reads:\n${view.turns[found.edited].content}]`);
   if (found.swipe) notes.push("[Your last reply was discarded. Write a new, different reply in its place.]");
   return toGeminiWebPrompt([...notes.map((content) => ({ role: "system", content })), ...view.turns.slice(found.from)], names);
 }
@@ -96,15 +138,16 @@ export function resumePrompt(view, found, names = {}) {
 export function keepThread(threads = [], { id, key, view, reply, chat, extra = {} }) {
   if (!id || !chat) return threads;
   const before = threads.find((t) => t.id === id);
-  const seen = new Set(before?.notes || []);
+  const turns = [...view.turns, { role: "assistant", content: reply }].slice(-MAX_SEEN);
   const entry = {
     ...before,
     ...extra,
     id,
     key,
     chat,
-    notes: [...sysOf(view).map(hash).filter((h) => !seen.has(h)), ...seen].slice(0, MAX_SEEN),
-    turns: [...view.turns, { role: "assistant", content: reply }].map(turnHash).slice(-MAX_SEEN),
+    notes: sysOf(view).map(hash).slice(0, MAX_SEEN),
+    turns: turns.map(turnHash),
+    lines: turns.map((t) => lineMarks(t).join("")),
     at: Date.now(),
   };
   const rest = threads.filter((t) => t.chat && t.id !== id && t.chat !== chat);

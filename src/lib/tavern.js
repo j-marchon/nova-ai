@@ -56,12 +56,17 @@ const firesOnReply = (p) => firesOn(p, "normal");
    sections of the card, the persona and the world go, in the preset's order. */
 export const MARKERS = ["worldInfoBefore", "worldInfoAfter", "personaDescription", "charDescription", "charPersonality", "scenario", "dialogueExamples"];
 
+/* The order list SillyTavern's prompt manager uses is character 100001's;
+   others are leftovers. The longest only when that one is not there. */
+function orderOf(o) {
+  const lists = (Array.isArray(o.prompt_order) ? o.prompt_order : []).filter((x) => Array.isArray(x?.order) && x.order.length);
+  return (lists.find((x) => Number(x.character_id) === 100001) || lists.sort((a, b) => b.order.length - a.order.length)[0])?.order || null;
+}
+
 export function readTavernPreset(o) {
   const all = (o.prompts || []).filter((x) => x && typeof x === "object");
   const byId = new Map(all.map((x) => [x.identifier || x.name, x]));
-  const order = Array.isArray(o.prompt_order)
-    ? o.prompt_order.reduce((a, b) => ((b?.order?.length || 0) > (a?.order?.length || 0) ? b : a), null)?.order
-    : null;
+  const order = orderOf(o);
   const entries = order
     ? order.filter((e) => e && e.enabled !== false).map((e) => byId.get(e.identifier)).filter(Boolean)
     : all.filter((x) => x.enabled !== false);
@@ -134,9 +139,7 @@ export function stPresetOf(o) {
   if (!Array.isArray(o?.prompts)) return null;
   const all = o.prompts.filter((x) => x && typeof x === "object" && (x.identifier || x.name));
   const byId = new Map(all.map((x) => [x.identifier || x.name, x]));
-  const order = Array.isArray(o.prompt_order)
-    ? o.prompt_order.reduce((a, b) => ((b?.order?.length || 0) > (a?.order?.length || 0) ? b : a), null)?.order
-    : null;
+  const order = orderOf(o);
   const listed = order
     ? order.filter((e) => e && byId.has(e.identifier)).map((e) => ({ p: byId.get(e.identifier), on: e.enabled !== false }))
     : all.map((p) => ({ p, on: p.enabled !== false }));
@@ -241,9 +244,10 @@ const KIND = {
 export function tavernRegex(scripts, kind = "prompt") {
   if (!Array.isArray(scripts)) return [];
   return scripts
-    .filter((x) => x && !x.disabled && KIND[kind](x) && regexFrom(subbed(x.findRegex)))
+    .filter((x) => x && KIND[kind](x) && regexFrom(subbed(x.findRegex)))
     .map((x) => ({
       name: String(x.scriptName || "Regex"),
+      ...(x.disabled ? { disabled: true } : {}),
       find: String(x.findRegex),
       /* 1: {{macros}} in the pattern are filled in; 2: and escaped */
       sub: [1, 2].includes(Number(x.substituteRegex)) ? Number(x.substituteRegex) : 0,

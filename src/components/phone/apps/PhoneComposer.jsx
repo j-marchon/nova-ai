@@ -53,7 +53,7 @@ export function CountedInput({ placeholder, onSend, disabled = false, label, sen
           aria-label={label || placeholder}
           aria-invalid={over || undefined}
           enterKeyHint="send"
-          className="flex-1 min-w-0 h-10 px-4 rounded-full bg-[var(--nv-control)] border border-[var(--nv-line)] text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-[var(--nv-ink)]"
+          className="flex-1 min-w-0 h-10 px-4 rounded-full bg-[var(--nv-control)] border border-[var(--nv-line)] text-[15px] text-zinc-100 placeholder-zinc-500 outline-none focus:border-[var(--nv-key)]"
         />
         <CharCount n={text.trim().length} max={max} />
         <Button type="button" variant="primary" icon={Send} onClick={send} disabled={!can} aria-label={sendLabel} className="w-10 px-0 shrink-0 [--nv-btn-icon:15px]" />
@@ -107,7 +107,7 @@ export function PhoneComposer({ ctx, quote = false, placeholder, sendLabel = "Po
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
           placeholder={placeholder || (quote ? "Add a comment" : "What's happening?")}
           aria-label={placeholder || (quote ? "Add a comment" : "What's happening?")}
-          className="flex-1 min-w-0 h-10 max-h-28 py-2 px-4 resize-none rounded-[20px] bg-[var(--nv-control)] border border-[var(--nv-line)] text-sm leading-6 text-zinc-100 placeholder-zinc-500 outline-none focus:border-[var(--nv-ink)]"
+          className="flex-1 min-w-0 h-10 max-h-28 py-2 px-4 resize-none rounded-[20px] bg-[var(--nv-control)] border border-[var(--nv-line)] text-[15px] leading-6 text-zinc-100 placeholder-zinc-500 outline-none focus:border-[var(--nv-key)]"
         />
         <CharCount n={n} max={max} />
         {!quote && (
@@ -128,16 +128,16 @@ export function PhoneComposer({ ctx, quote = false, placeholder, sendLabel = "Po
             {image ? (
               <div className="relative rounded-2xl overflow-hidden border border-[var(--nv-line)]" data-testid="composer-picture">
                 <img src={image} alt={desc || "Attached"} className="block w-full max-h-56 object-cover" />
-                <button type="button" onClick={() => setImage(null)} aria-label="Remove photo" className="absolute top-1.5 right-1.5 w-10 h-10 rounded-full flex items-center justify-center" style={{ background: "var(--nv-bg)", color: "var(--nv-ink)" }}>
+                <button type="button" onClick={() => setImage(null)} aria-label="Remove photo" className="absolute top-1.5 right-1.5 w-10 h-10 rounded-full flex items-center justify-center" style={{ background: "var(--nv-s1)", color: "var(--nv-ink)" }}>
                   <X size={15} />
                 </button>
               </div>
             ) : (
-              <button type="button" onClick={() => file.current?.click()} className="w-full h-16 rounded-2xl flex items-center justify-center gap-2 text-sm text-zinc-400 bg-[var(--nv-control)] border border-dashed border-[var(--nv-line-strong)]" data-testid="composer-picture-box">
+              <button type="button" onClick={() => file.current?.click()} className="w-full h-16 rounded-2xl flex items-center justify-center gap-2 text-[15px] text-zinc-400 bg-[var(--nv-control)] border border-dashed border-[var(--nv-line-strong)]" data-testid="composer-picture-box">
                 <Smartphone size={15} className="shrink-0" aria-hidden /> Picture from device
               </button>
             )}
-            <div className="relative rounded-2xl border border-[var(--nv-line)]" style={{ background: "color-mix(in srgb, var(--nv-ink) 7%, var(--nv-bg))" }} data-described-photo="">
+            <div className="relative rounded-2xl bg-[var(--nv-control)]" data-described-photo="">
               <textarea
                 rows={2}
                 value={photo}
@@ -145,7 +145,7 @@ export function PhoneComposer({ ctx, quote = false, placeholder, sendLabel = "Po
                 maxLength={TEXT_LIMITS.photo}
                 placeholder={image ? "Describe the picture" : "Or describe a photo"}
                 aria-label="What the photo shows"
-                className="block w-full resize-none bg-transparent pl-4 pr-12 py-3 text-sm italic leading-relaxed text-zinc-200 placeholder-zinc-500 outline-none"
+                className="block w-full resize-none bg-transparent pl-4 pr-12 py-3 text-[15px] italic leading-relaxed text-zinc-200 placeholder-zinc-500 outline-none"
               />
               <button type="button" onClick={() => { setAttaching(false); setPhoto(""); setImage(null); }} aria-label="Remove described photo" className="absolute top-1 right-1 w-10 h-10 rounded-full flex items-center justify-center text-zinc-400">
                 <X size={15} />

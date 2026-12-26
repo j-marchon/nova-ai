@@ -30,8 +30,8 @@ export function useResolvedScheme(pref) {
     const root = document.documentElement;
     root.dataset.theme = scheme;
     root.classList.toggle("dark", scheme === "dark");
-    /* the page itself takes --nv-bg (index.css), so a skin's own colour wins */
-    const bg = scheme === "light" ? "#ffffff" : "#131313";
+    /* the page itself takes --nv-bg (styles/tokens.css), so a skin's own colour wins */
+    const bg = scheme === "light" ? "#f6f7f8" : "#0d0e0f";
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bg);
     const cap = window.Capacitor;
     if (cap?.isNativePlatform?.()) cap.Plugins?.SystemBars?.setStyle({ style: barStyle(scheme) })?.catch?.(() => {});

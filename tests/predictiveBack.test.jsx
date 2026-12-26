@@ -59,11 +59,11 @@ describe("predictive back", () => {
     expect(plugin.enabled.at(-1)).toBe(false);
     await navTo("Settings");
     expect(plugin.enabled.at(-1)).toBe(true);
-    await navTo("Create");
+    await navTo("Library");
     expect(plugin.enabled.at(-1)).toBe(false);
   });
 
-  it("moves the tab with the gesture and goes back to Create on commit", async () => {
+  it("moves the tab with the gesture and goes back to the first tab on commit", async () => {
     await navTo("Chats");
     expect(current()).toBe("Chats");
     act(() => plugin.emit("start", { progress: 0.1 }));
@@ -73,7 +73,7 @@ describe("predictive back", () => {
     act(() => plugin.emit("commit"));
     await wait(250);
     await flush();
-    expect(current()).toBe("Create");
+    expect(current()).toBe("Library");
     expect([...host.querySelectorAll(".nv-tab")].every((d) => !d.style.transform)).toBe(true);
   });
 
@@ -89,7 +89,7 @@ describe("predictive back", () => {
   });
 
   it("closes an open sheet first, and is on while one is open", async () => {
-    expect(current()).toBe("Create");
+    expect(current()).toBe("Library");
     expect(plugin.enabled.at(-1)).toBe(false);
     /* any sheet: one opened beside the app, as a page would open one */
     const { Modal } = await import("../src/components/ui.jsx");
@@ -112,7 +112,7 @@ describe("predictive back", () => {
     await wait(250);
     await flush();
     expect(open()).toBe(false);
-    expect(current()).toBe("Create");
+    expect(current()).toBe("Library");
     expect(plugin.enabled.at(-1)).toBe(false);
     act(() => r2.unmount());
     other.remove();
@@ -133,11 +133,12 @@ describe("predictive back", () => {
     await act(async () => root.render(<App />));
     await flush();
     await navTo("Chats");
-    await act(async () => host.querySelector(".nv-hold").click());
+    await act(async () => host.querySelector(".nv-chat-row").click());
     /* the chat is its own chunk: wait for it to load */
+    await act(async () => { await import("../src/pages/ChatPage.jsx"); });
     for (let i = 0; i < 100 && !host.querySelector(".nv-chat-root"); i++) await wait(20);
     expect(host.querySelector(".nv-chat-root")).toBeTruthy();
-    const chatsTab = () => [...host.querySelectorAll(".nv-tab")].find((d) => d.textContent.includes("Aria") && d.querySelector(".nv-hold"));
+    const chatsTab = () => [...host.querySelectorAll(".nv-tab")].find((d) => d.textContent.includes("Aria") && d.querySelector(".nv-chat-row"));
     act(() => plugin.emit("start", { progress: 0 }));
     await flush();
     act(() => plugin.emit("progress", { progress: 0.5 }));
@@ -155,6 +156,6 @@ describe("predictive back", () => {
     await navTo("Settings");
     act(() => plugin.emit("commit"));
     await flush();
-    expect(current()).toBe("Create");
+    expect(current()).toBe("Library");
   });
 });

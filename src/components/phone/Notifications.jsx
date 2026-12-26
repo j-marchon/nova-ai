@@ -102,24 +102,24 @@ function Row({ ctx, n }) {
           if (MENTION_KINDS.has(n.kind) && n.unread) ctx.act((x) => markSeen(x, { mentions: n.tick }));
           ctx.open(n.to);
         }}
-        className="w-full flex items-start gap-3 px-3.5 py-2.5 min-h-[56px] text-left"
+        className="nv-phone-row w-full flex items-center gap-3 px-3.5 py-2.5 min-h-[60px] text-left"
         data-notification={n.kind}
         data-unread={n.unread ? "1" : "0"}
       >
         <span className="relative shrink-0">
-          <PhoneAvatar src={n.by ? ctx.avatarOf?.(n.by) : null} name={who || "?"} size={36} />
-          <span aria-hidden className="absolute -bottom-1 -right-1 w-[18px] h-[18px] rounded-full flex items-center justify-center text-white" style={{ background: "#7c3aed", boxShadow: "0 0 0 2px var(--nv-bg)" }}>
+          <PhoneAvatar src={n.by ? ctx.avatarOf?.(n.by) : null} name={who || "?"} size={40} />
+          <span aria-hidden className="absolute -bottom-1 -right-1 w-[18px] h-[18px] rounded-full flex items-center justify-center" style={{ background: "var(--nv-key)", color: "var(--nv-on-key)", boxShadow: "0 0 0 2px var(--nv-s1)" }}>
             <Icon size={10} strokeWidth={2.5} />
           </span>
         </span>
-        <span className="flex-1 min-w-0 leading-tight">
+        <span className="flex-1 min-w-0 leading-snug">
           <span className="flex items-center gap-2 min-w-0">
-            <span className={`flex-1 min-w-0 truncate text-[13px] ${n.unread ? "font-semibold text-zinc-100" : "text-zinc-300"}`}>{n.title}</span>
-            {n.age && <span className="shrink-0 text-[11px] text-zinc-500 tabular-nums">{n.age}</span>}
+            <span className={`flex-1 min-w-0 truncate text-[15px] ${n.unread ? "font-semibold text-zinc-100" : "text-zinc-300"}`}>{n.title}</span>
+            {n.age && <span className="shrink-0 nv-meta tabular-nums">{n.age}</span>}
           </span>
-          {n.text && <span className="block mt-0.5 text-xs text-zinc-500 truncate">{n.text}</span>}
+          {n.text && <span className="block mt-0.5 text-[13px] text-zinc-500 truncate">{n.text}</span>}
         </span>
-        {n.unread && <span aria-label="Unread" className="mt-1.5 w-2 h-2 shrink-0 rounded-full" style={{ background: "#3b82f6" }} />}
+        {n.unread && <span aria-label="Unread" className="w-2 h-2 shrink-0 rounded-full" style={{ background: "var(--nv-key)" }} />}
       </button>
     </div>
   );
@@ -136,7 +136,7 @@ function List({ ctx, list, label }) {
 function MarkAll({ ctx, all }) {
   if (!all.some((n) => n.unread)) return null;
   return (
-    <Button type="button" size="sm" onClick={() => markAllRead(ctx, all)} className="shrink-0 text-zinc-200 border border-[var(--nv-line)]">
+    <Button type="button" variant="secondary" size="sm" onClick={() => markAllRead(ctx, all)} className="shrink-0">
       Mark all read
     </Button>
   );
@@ -148,13 +148,13 @@ export function NotificationCentre({ ctx }) {
   return (
     <section aria-label="Notifications" className="mt-6" data-testid="notification-centre">
       <div className="nv-phone-pane-head flex items-center gap-2 px-1 mb-1.5 min-h-8">
-        <p className="flex-1 min-w-0 text-[11px] font-medium tracking-wide text-zinc-400 uppercase truncate">Notifications</p>
+        <p className="flex-1 min-w-0 nv-label truncate">Notifications</p>
         <MarkAll ctx={ctx} all={all} />
       </div>
-      <div className="nv-phone-pane rounded-2xl overflow-hidden bg-[var(--nv-control)] border border-[var(--nv-line)]">
-        {all.length ? <List ctx={ctx} list={all.slice(0, CENTRE_COUNT)} label="Recent notifications" /> : <p className="px-4 py-4 text-center text-sm text-zinc-500">No notifications yet.</p>}
+      <div className="nv-phone-pane overflow-hidden">
+        {all.length ? <List ctx={ctx} list={all.slice(0, CENTRE_COUNT)} label="Recent notifications" /> : <p className="px-4 py-4 text-[15px] text-zinc-500">No notifications yet.</p>}
         {all.length > CENTRE_COUNT && (
-          <button type="button" onClick={() => ctx.open({ app: "notifications" })} className="w-full h-11 border-t border-[var(--nv-line)] text-sm font-medium text-zinc-200">
+          <button type="button" onClick={() => ctx.open({ app: "notifications" })} className="nv-phone-row w-full h-11 border-t border-[var(--nv-line)] text-[14px] font-medium text-zinc-200">
             See all ({all.length})
           </button>
         )}
@@ -168,10 +168,11 @@ export function NotificationsPage({ ctx }) {
   const all = notificationsOf(ctx);
   return (
     <div data-testid="notifications-page">
-      <div className="flex items-center gap-2 px-4 pt-3 pb-2 min-w-0">
-        <h3 className="flex-1 min-w-0 text-lg font-bold text-zinc-100 truncate">Notifications</h3>
-        <MarkAll ctx={ctx} all={all} />
-      </div>
+      {all.some((n) => n.unread) && (
+        <div className="flex justify-end px-4 py-2">
+          <MarkAll ctx={ctx} all={all} />
+        </div>
+      )}
       {all.length ? <List ctx={ctx} list={all} label="All notifications" /> : <EmptyLine>No notifications yet.</EmptyLine>}
     </div>
   );

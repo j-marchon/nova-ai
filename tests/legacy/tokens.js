@@ -1,5 +1,5 @@
 import { DEFAULT_HISTORY_TOKENS } from "../../src/lib/data.js";
-import { MSG_OVERHEAD, trimHistory } from "../../src/lib/window.js";
+import { MSG_OVERHEAD, WIDE, WIDE_TOKENS, trimHistory } from "../../src/lib/window.js";
 import { activeSummary, memoryCovered } from "../../src/lib/memory.js";
 import { DEFAULT_LORE_BUDGET, DEFAULT_SCAN_DEPTH, selectLore } from "./lore.js";
 import { buildApiMessages, repetitionNotes } from "../../src/lib/prompt.js";
@@ -17,11 +17,13 @@ export function estimateTokens(text) {
   const s = String(text);
   if (!s.length) return 0;
 
-  const matches = s.match(
-    /'s|'t|'re|'ve|'m|'ll|'d|[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]| ?[\p{L}]+| ?[\p{N}]+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+/gu
+  /* Chinese, Japanese and Korean by the character since 1.5.2 (window.js) */
+  const rest = s.replace(WIDE, "");
+  const matches = rest.match(
+    /'s|'t|'re|'ve|'m|'ll|'d| ?[\p{L}]+| ?[\p{N}]+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+/gu
   );
 
-  return Math.max(matches?.length || 0, Math.ceil(s.length / 3.6));
+  return Math.ceil(Math.max(matches?.length || 0, rest.length / 3.6) + (s.length - rest.length) * WIDE_TOKENS);
 }
 
 /**
@@ -240,7 +242,9 @@ export function breakdownTokens({
 
   const systemTokens = calculateSystemTokens({ character, universe, group, persona, username, settings, history });
   const cardTokens = calculateCardTokens({ character, universe, group, persona });
-  const loreTokens = calculateLoreTokens({ lorebooks, history, settings });
+  /* keywords are looked for in "Name: message" since 1.5.2 */
+  const nameOf = (m) => (m.role === "user" ? persona?.name || username || "You" : m.role === "assistant" ? m.speaker || (universe || character)?.name : "");
+  const loreTokens = calculateLoreTokens({ lorebooks, history: history.map((m) => ({ ...m, content: `${nameOf(m) ? `${nameOf(m)}: ` : ""}${m.content || ""}` })), settings });
   const noteTokens = calculateNoteTokens({ authorsNote, history });
   const memoryTokens = calculateMemoryTokens({ memory, scene, history });
   const historyTokens = calculateHistoryTokens({ history, settings, memory, maxTokens: max });

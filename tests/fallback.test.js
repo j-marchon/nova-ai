@@ -137,3 +137,18 @@ describe("the fallback list in backups", () => {
     expect(restored.serviceFallback).toBe(false);
   });
 });
+
+describe("an error inside a stream", () => {
+  it("counts as a used-up allowance only when it says so", async () => {
+    const status = async (error) => {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(sse({ error }), { status: 200 })));
+      const only = newProvider("groq", { key: "k", model: "m" });
+      const s = { ...structuredClone(emptyData.settings), providers: [only], activeProvider: only.id };
+      return streamChat({ settings: s, ...ASK, onToken: () => {} }).catch((e) => e.status);
+    };
+    expect(await status({ message: "The model crashed." })).toBe(500);
+    expect(await status({ code: "server_error", message: "x" })).toBe(500);
+    expect(await status({ type: "rate_limit_error", message: "slow down" })).toBe(429);
+    expect(await status({ code: 429, message: "x" })).toBe(429);
+  });
+});

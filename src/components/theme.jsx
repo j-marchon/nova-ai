@@ -1,8 +1,9 @@
 import { layoutViewport } from "../lib/uiScale.js";
 import { chatAppearance } from "./chatAppearance.js";
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, Cpu, FastForward, ImageIcon, Palette, Repeat2, Reply, X } from "lucide-react";
-import { AccBtn, Button, Modal, Segmented, Slider, ToggleRow } from "./ui.jsx";
+import { ArrowUp, ChevronLeft, Ellipsis, ImageIcon, Plus, X } from "lucide-react";
+import { AccBtn, Block, Button, Modal, Segmented, Slider, ToggleRow } from "./ui.jsx";
+import { useReorder } from "./reorder.js";
 import { DEFAULT_THEME, bgListOf } from "../lib/data.js";
 import { BUBBLE_SCALE_MAX, BUBBLE_SCALE_MIN, normalizeBubbleScale } from "../lib/uiScale.js";
 import { Swatches } from "./color.jsx";
@@ -11,13 +12,6 @@ import { BG_BITRATE, BG_LONG_SIDE, MAX_BG_CLIP, blobToDataUrl, canEncodeVideo, e
 import { BG_MAX_ZOOM, BG_MIN_ZOOM, bgSize, useFraming } from "./framing.js";
 import { ClipProgress, ClipPreview, Media, TrimBar } from "./media.jsx";
 
-/* ============================================================
-   forms
-   ============================================================ */
-
-/* Look & feel for one character or universe: bubble colours and the
-   chat backdrop. Lives inside the creation flow so every story can
-   carry its own mood. */
 /* Look → Chat bubble size, in Settings and in a chat's own Look */
 export function BubbleSizeSlider({ value, onChange }) {
   return (
@@ -30,6 +24,23 @@ export function BubbleSizeSlider({ value, onChange }) {
 /* bubble colours to pick from; none is the skin's own (chatAppearance.js) */
 const BUBBLE_COLORS = ["#1e3a5f", "#3b2f63", "#5b2245", "#6b2a2a", "#24503a", "#e4e4e7"];
 
+/* a saved background has no id of its own */
+const bgIds = new WeakMap();
+let bgCount = 0;
+const bgId = (b) => bgIds.get(b) || (bgIds.set(b, `bg${++bgCount}`), bgIds.get(b));
+
+/* The bubbles as they will be, over the first background this screen shows. */
+function LookPreview({ theme, bg, scale }) {
+  return (
+    <div className="nv-look-preview" aria-hidden="true">
+      {bg && <Media src={bg.image} className="absolute inset-0 w-full h-full object-cover" style={{ opacity: bg.opacity }} />}
+      <MockBubbles paint={chatAppearance(theme, { hasBackground: !!bg })} scale={scale} short />
+    </div>
+  );
+}
+
+/* Look, for one character or universe: bubble colours and the pictures behind
+   the chat. A part of the editor's page and a page of the chat's panel. */
 export function ThemeSection({ theme, onChange, bubbleScale, onBubbleScale }) {
   const [showBg, setShowBg] = useState(false);
   /* the saved background being framed again for this screen, by index */
@@ -47,123 +58,88 @@ export function ThemeSection({ theme, onChange, bubbleScale, onBubbleScale }) {
   /* writing the list also clears the legacy single-image field */
   const setBgs = (list) => set({ bgs: list, bg: null });
 
+  const usable = bgsForScreen(bgs, vp, t.bgDesktopOnly);
+  const ids = bgs.map(bgId);
+  const order = useReorder({ ids, enabled: bgs.length > 1, onReorder: (next) => setBgs(next.map((id) => bgs[ids.indexOf(id)])) });
+  const shift = (e, i) => {
+    const to = i + ({ ArrowLeft: -1, ArrowRight: 1 }[e.key] || 0);
+    if (to === i || to < 0 || to >= bgs.length) return;
+    e.preventDefault();
+    const tile = e.currentTarget, next = bgs.slice();
+    next.splice(to, 0, ...next.splice(i, 1));
+    setBgs(next);
+    requestAnimationFrame(() => tile.focus());
+  };
+
   return (
-    <div className="nv-block space-y-5 p-4 sm:p-5">
-      <div className="flex items-center gap-2">
-        <Palette size={14} style={{ color: "var(--acc)" }} />
-        <span className="text-xs font-medium tracking-wide text-zinc-300 uppercase">Look &amp; feel</span>
-        <span className="flex-1 nv-rule ml-1" />
-      </div>
+    <div className="nv-look">
+      <LookPreview theme={t} bg={usable[0] && bgFor(usable[0], vp)} scale={onBubbleScale ? normalizeBubbleScale(bubbleScale) : 1} />
+
+      {[["userColor", "Your bubbles", "var(--nv-bubble-user)"], ["aiColor", "Their bubbles", "var(--nv-bubble-ai)"]].map(([key, label, skin]) => (
+        <div key={key} role="group" aria-label={label}>
+          <p className="nv-label mb-2.5">{label}</p>
+          <Swatches options={BUBBLE_COLORS} value={t[key] || null} defaultColor={skin} size="w-8 h-8" onChange={c => set({ [key]: c })} />
+        </div>
+      ))}
 
       <Slider label="Bubble opacity" value={chatAppearance(t).alpha} min={0} max={1} step={0.05}
         onChange={value => set({ bubbleAlpha: value })}
         fmt={value => value === 0 ? "Invisible" : `${Math.round(value * 100)}%`} />
 
-      {[["userColor", "Your bubbles", "var(--nv-bubble-user)"], ["aiColor", "Their bubbles", "var(--nv-bubble-ai)"]].map(([key, label, skin]) => (
-        <div key={key}>
-          <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase mb-2">{label}</p>
-          <Swatches options={BUBBLE_COLORS} value={t[key] || null} defaultColor={skin} size="w-7 h-7" onChange={c => set({ [key]: c })} />
-        </div>
-      ))}
-
       {onBubbleScale && <BubbleSizeSlider value={bubbleScale} onChange={onBubbleScale} />}
 
-      <div>
-        <div className="flex items-baseline justify-between mb-2">
-          <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase">Chat background</p>
-          <span className="text-[11px] text-zinc-600">{bgs.length ? `${bgs.length} saved` : ""}</span>
-        </div>
-
+      <div role="group" aria-label="Chat background" className="space-y-3">
+        <p className="nv-label">Chat background</p>
         {bgs.length > 0 && (
-          <div className="nv-fade-x flex items-end gap-2 overflow-x-auto pt-2 pb-2 -mx-1 px-1">
+          <div className="nv-look-bgs">
             {bgs.map((b, i) => {
               /* this screen's crop when there is one, else the picture's own
                  shape; one this screen's chat skips is shown greyed */
               const shown = bgFor(b, vp);
-              const skipped = !bgsForScreen([b], vp, t.bgDesktopOnly).length;
+              const skipped = !usable.includes(b);
+              const { className = "", ...lift } = order.item(ids[i]);
               return (
-              <div key={i} className="relative shrink-0">
-                {/* tap to frame it again for this screen (a still; a video
-                    or GIF keeps its framing) */}
-                <button
-                  type="button"
-                  disabled={!canRecrop(b)}
-                  onClick={() => setRecrop(i)}
-                  data-skipped={skipped ? "1" : undefined}
-                  className="block rounded-lg overflow-hidden"
-                  aria-label={`${canRecrop(b) ? `Crop background ${i + 1} again for this screen` : `Background ${i + 1}`}${skipped ? " (not shown on this screen)" : ""}`}
-                >
-                  <Media
-                    src={shown.image}
-                    className="block h-28 w-auto max-w-none object-cover rounded-lg border border-zinc-800"
-                    /* as tall as the row, as wide as its own shape — 0.64 is
-                       what the old 9/14 crops were baked at */
-                    style={{
-                      aspectRatio: String(shown.aspect || 0.64),
-                      opacity: skipped ? 0.3 : Math.max(0.35, b.opacity),
-                      filter: skipped ? "grayscale(1)" : undefined,
-                    }}
-                  />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBgs(bgs.filter((_, n) => n !== i))}
-                  className="bg-[var(--nv-pane-base)] text-[var(--nv-ink)] absolute -top-1.5 -right-1.5 w-6 h-6 !min-w-0 !min-h-0 flex items-center justify-center rounded-full border border-[var(--nv-line)] after:absolute after:-inset-2.5 after:content-['']"
-                  aria-label="Remove background"
-                >
-                  <X size={11} />
-                </button>
-              </div>
+                <div key={ids[i]} {...lift} className={`relative ${className}`}>
+                  {/* tap to frame it again for this screen (a still; a video
+                      or GIF keeps its framing) */}
+                  <button
+                    type="button"
+                    className="nv-look-bg"
+                    aria-disabled={!canRecrop(b)}
+                    onClick={() => canRecrop(b) && setRecrop(i)}
+                    onKeyDown={(e) => shift(e, i)}
+                    data-skipped={skipped ? "1" : undefined}
+                    aria-label={`${canRecrop(b) ? `Crop background ${i + 1} again for this screen` : `Background ${i + 1}`}${skipped ? " (not shown on this screen)" : ""}`}
+                  >
+                    {/* as wide as its own shape: 0.64 is what the old 9/14 crops were baked at */}
+                    <Media src={shown.image} style={{ aspectRatio: String(shown.aspect || 0.64), opacity: skipped ? 0.3 : Math.max(0.35, b.opacity), filter: skipped ? "grayscale(1)" : undefined }} />
+                  </button>
+                  <button type="button" className="nv-look-off" onClick={() => setBgs(bgs.filter((_, n) => n !== i))} aria-label="Remove background" title="Remove"><X size={13} aria-hidden="true" /></button>
+                </div>
               );
             })}
           </div>
         )}
+        {bgs.length > 1 && <p className="nv-meta">Hold a picture and drag it, or use the arrow keys, to change the order.</p>}
 
-        <Button
-          type="button"
-          icon={ImageIcon}
-          onClick={() => { pendingRef.current = bgs; setShowBg(true); }}
-          className="w-full text-xs text-zinc-500 hover:text-zinc-300"
-        >
-          {bgs.length ? "Add another" : "Add a background image or video"}
+        <Button type="button" icon={bgs.length ? Plus : ImageIcon} onClick={() => { pendingRef.current = bgs; setShowBg(true); }}>
+          {bgs.length ? "Add another" : "Add a picture or clip"}
         </Button>
+
+        {bgs.length > 1 && (
+          <div>
+            <p className="nv-label mb-2">Change every</p>
+            <Segmented value={t.bgSeconds || 20} onChange={(bgSeconds) => set({ bgSeconds })}
+              options={[10, 20, 30, 60, 120].map((sec) => ({ id: sec, label: sec < 60 ? `${sec} s` : `${sec / 60} min` }))} />
+          </div>
+        )}
 
         {/* a phone shows only phone-shaped pictures; a computer can do the same for its own */}
         {bgs.length > 0 && !onPhone() && vp.w >= vp.h && (
-          <div className="mt-3">
-            <ToggleRow
-              on={!!t.bgDesktopOnly}
-              onClick={() => set({ bgDesktopOnly: !t.bgDesktopOnly })}
-              title="Only desktop pictures"
-              sub="Skip pictures framed only for a phone"
-            />
-          </div>
+          <Block>
+            <ToggleRow on={!!t.bgDesktopOnly} onClick={() => set({ bgDesktopOnly: !t.bgDesktopOnly })} title="Only desktop pictures" sub="Skip pictures framed only for a phone" />
+          </Block>
         )}
-
-        {bgs.length > 1 && (
-          <div className="mt-3">
-            <p className="text-xs font-medium tracking-wide text-zinc-400 uppercase mb-2">Change every</p>
-            <div className="flex flex-wrap gap-1.5">
-              {[10, 20, 30, 60, 120].map((sec) => {
-                const on = (t.bgSeconds || 20) === sec;
-                return (
-                  <Button
-                    key={sec}
-                    type="button"
-                    size="sm"
-                    selected={on}
-                    onClick={() => set({ bgSeconds: sec })}
-                    aria-pressed={on}
-                    className={on ? "" : "text-zinc-400 hover:text-zinc-200"}
-                  >
-                    {sec < 60 ? `${sec}s` : `${sec / 60} min`}
-                  </Button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
       </div>
 
       {recrop != null && bgs[recrop] && (
@@ -286,107 +262,29 @@ export function useScreen() {
 /* the framing maths lives in framing.js, shared with the avatar editor */
 export { BG_MAX_ZOOM, BG_MIN_ZOOM, bgSize, clamp, clampBgPos } from "./framing.js";
 
-/* The chat's own furniture, drawn at real size inside the preview so you
-   can see what the header, the bubbles and the composer will cover. */
-const MOCK_SHADOW = { background: "transparent", color: "var(--nv-ink)" };
-
-/* a speaker line in the mock chat; outside ChatChromeMock so it is not a new
-   component type, and remounted, on every render */
-function MockName({ children, mine }) {
+/* Three lines of a chat, in the colours of the real one (chatAppearance). */
+function MockBubbles({ paint, scale = 1, short }) {
+  const theirs = { background: paint.aiBubbleBg, color: paint.aiBubbleFg }, yours = { background: paint.userBubbleBg, color: paint.userBubbleFg };
   return (
-    <div className={`flex items-center gap-2 mb-1 px-0.5 ${mine ? "flex-row-reverse" : ""}`}>
-      <div className="w-6 h-6 rounded-full bg-zinc-800 border border-[var(--nv-edge-ink)] shrink-0" />
-      <span className="text-[11px] text-zinc-400" style={MOCK_SHADOW}>{children}</span>
+    <div className="nv-mock-chat" style={{ "--nv-bubble-scale": scale }}>
+      <p className="nv-mock-msg" style={theirs}>{!short && <em>She leans on the door frame. </em>}You took your time getting here.</p>
+      <p className="nv-mock-msg" data-mine="1" style={yours}>The roads were closed.</p>
+      {!short && <p className="nv-mock-msg" style={theirs}>Then you will stay until morning.</p>}
     </div>
   );
 }
 
+/* The chat's own furniture, drawn at real size inside the preview so you
+   can see what the header, the bubbles and the composer will cover. */
 export function ChatChromeMock({ theme }) {
-  const t = { ...DEFAULT_THEME, ...(theme || {}) };
-  const paint = chatAppearance(t);
-  const { userBubbleBg, aiBubbleBg, userBubbleFg, aiBubbleFg } = paint;
-  const shadow = MOCK_SHADOW;
-  const drop = {};
+  const paint = chatAppearance({ ...DEFAULT_THEME, ...(theme || {}) });
   return (
-    <div className="absolute inset-0 flex flex-col pointer-events-none select-none" style={{ "--nv-control": paint.controlBg }}>
-      {/* header */}
-      <div
-        className="flex items-center gap-3 px-4"
-        style={{ paddingTop: "calc(0.75rem + var(--sa-t))", paddingBottom: "0.75rem" }}
-      >
-        <ChevronLeft size={18} className="text-zinc-400" style={drop} />
-        <div className="w-9 h-9 rounded-full bg-zinc-800 border border-[var(--nv-edge-ink)] shrink-0" />
-        <p className="text-sm font-medium text-zinc-100 truncate flex-1" style={shadow}>Your character</p>
-        <Palette size={17} className="text-zinc-400 shrink-0" style={drop} />
-        <div
-          className="flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border border-[var(--nv-edge-ink)] bg-[var(--nv-control)] shrink-0"
-          style={{ }}
-        >
-          <div className="w-6 h-6 rounded-full bg-zinc-800" />
-          <span className="text-xs text-zinc-200">You</span>
-          <Repeat2 size={13} className="text-zinc-400" />
-        </div>
-      </div>
-
-      {/* messages — the newest sit at the bottom, as they do in a real chat */}
-      <div className="flex-1 min-h-0 px-4 py-6 flex flex-col justify-end gap-5 overflow-hidden">
-        <div className="flex flex-col items-start">
-          <MockName>Your character</MockName>
-          <div
-            className="max-w-[90%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm text-sm leading-relaxed text-zinc-200 border border-[var(--nv-edge-ink)]"
-            style={{ background: aiBubbleBg, color: aiBubbleFg }}
-          >
-            <em className="opacity-75">*leans against the doorframe, watching you*</em> You took your time getting here.
-          </div>
-        </div>
-        <div className="flex flex-col items-end">
-          <MockName mine>You</MockName>
-          <div
-            className="max-w-[90%] px-3.5 py-2.5 rounded-2xl rounded-tr-sm text-sm leading-relaxed text-white"
-            style={{ background: userBubbleBg, color: userBubbleFg }}
-          >
-            The roads were closed.
-          </div>
-        </div>
-        <div className="flex flex-col items-start">
-          <MockName>Your character</MockName>
-          <div
-            className="max-w-[90%] px-3.5 py-2.5 rounded-2xl rounded-tl-sm text-sm leading-relaxed text-zinc-200 border border-[var(--nv-edge-ink)]"
-            style={{ background: aiBubbleBg, color: aiBubbleFg }}
-          >
-            Then you'll stay until morning.
-          </div>
-        </div>
-      </div>
-
-      {/* composer */}
-      <div className="px-4 pt-2" style={{ paddingBottom: "calc(0.75rem + var(--sa-b))" }}>
-        <div
-          className="rounded-3xl border border-[var(--nv-edge-ink)] px-3 pt-2.5 pb-2"
-          style={{ background: paint.composerBg }}
-        >
-          <div className="px-1 text-sm text-zinc-500" style={{ minHeight: "28px" }}>Message…</div>
-          <div className="flex items-center gap-2 mt-1">
-            <div
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full"
-              style={{ background: "var(--nv-control)", color: "var(--nv-ink)" }}
-            >
-              <Reply size={14} />
-              <span className="text-[11px] font-medium">Long</span>
-            </div>
-            <div className="flex-1" />
-            <div
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full"
-              style={{ background: "var(--nv-control)" }}
-            >
-              <Cpu size={14} style={{ color: "var(--acc)" }} />
-              <span className="text-[11px] font-medium" style={{ color: "var(--acc)" }}>Model</span>
-            </div>
-            <div className="p-2.5 rounded-full shrink-0" style={{ background: "var(--acc)" }}>
-              <FastForward size={15} className="text-white" />
-            </div>
-          </div>
-        </div>
+    <div className="nv-mock" aria-hidden="true">
+      <div className="nv-mock-head"><ChevronLeft size={22} /><i /><b>Your character</b><Ellipsis size={20} /></div>
+      <MockBubbles paint={paint} />
+      <div className="nv-mock-box" style={{ background: paint.composerBg }}>
+        <p>Message…</p>
+        <div><span style={{ background: paint.controlBg }}><Plus size={18} /></span><i><ArrowUp size={18} /></i></div>
       </div>
     </div>
   );
@@ -631,7 +529,18 @@ export function BgEditor({ initial, theme, onSave, onDone, onClose }) {
     : null;
 
   return (
-    <Modal title="Chat background" onClose={onClose} wide={screen.w >= 900}>
+    <Modal title="Chat background" onClose={onClose} wide={screen.w >= 900} footer={src && (
+      <div className="flex items-center gap-2">
+        <Button
+          onClick={() => (queue.length ? advance() : fileRef.current?.click())}
+          disabled={busy}
+          className="flex-1"
+        >
+          {queue.length ? "Skip this one" : "Choose another"}
+        </Button>
+        <AccBtn onClick={save} disabled={busy} className="flex-1">{busy ? (clip ? "Preparing…" : "Applying…") : queue.length ? "Add, then the next" : initial ? "Use this crop" : "Add background"}</AccBtn>
+      </div>
+    )}>
       <div ref={boxRef} className="space-y-4">
         <Segmented
           value={mode}
@@ -641,17 +550,18 @@ export function BgEditor({ initial, theme, onSave, onDone, onClose }) {
         {!src ? (
           <button
             onClick={() => fileRef.current?.click()}
-            className="w-full py-12 rounded-xl border border-dashed border-zinc-700 text-zinc-500 hover:text-zinc-300 hover:border-zinc-500  flex flex-col items-center gap-2"
+            type="button"
+            className="nv-frame-pick"
           >
-            <ImageIcon size={22} />
-            <span className="text-sm">Choose images, GIFs or videos</span>
+            <ImageIcon size={24} strokeWidth={1.5} aria-hidden="true" />
+            <span>Choose pictures, GIFs or videos</span>
           </button>
         ) : (
           <>
             <div
               ref={frameRef}
               {...(busy ? {} : handlers)}
-              className="relative mx-auto overflow-hidden rounded-[1.75rem] bg-zinc-950 border border-zinc-800  cursor-move select-none"
+              className="nv-frame-stage"
               style={{ width: frameW, height: frameH, touchAction: "none" }}
             >
               {/* the real screen, drawn at full size and shrunk to fit —
@@ -682,33 +592,15 @@ export function BgEditor({ initial, theme, onSave, onDone, onClose }) {
                 {chrome && <ChatChromeMock theme={theme} />}
               </div>
 
-              <p className="absolute top-2 inset-x-0 text-center text-[10px] text-[var(--nv-ink)] pointer-events-none" style={{ }}>
-                drag to move · pinch to zoom
-                {queue.length > 0 && ` · ${done + 1} of ${done + 1 + queue.length}`}
-              </p>
               {progress != null && <ClipProgress value={progress} onCancel={() => abortRef.current?.abort()} />}
             </div>
 
-            <div className="flex items-center justify-center gap-3">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setChrome((v) => !v)}
-                className="text-zinc-500 hover:text-zinc-300"
-              >
-                {chrome ? "Hide chat overlay" : "Show chat overlay"}
-              </Button>
-              <span className="text-zinc-800">|</span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={reset}
-                className="text-zinc-500 hover:text-zinc-300"
-              >
-                Reset framing
-              </Button>
+            <div className="nv-frame-hint">
+              <p className="nv-meta">
+                {queue.length > 0 && `${done + 1} of ${done + 1 + queue.length}. `}Drag to move it.
+              </p>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setChrome((v) => !v)}>{chrome ? "Hide the chat" : "Show the chat"}</Button>
+              <Button type="button" variant="ghost" size="sm" onClick={reset}>Reset</Button>
             </div>
 
             {clip && clip.duration > 0 && (
@@ -723,20 +615,10 @@ export function BgEditor({ initial, theme, onSave, onDone, onClose }) {
               />
             )}
             <Slider label="Zoom" value={scale} min={BG_MIN_ZOOM} max={BG_MAX_ZOOM} step={0.01} onChange={setZoom} fmt={(v) => `${v.toFixed(2)}×`} />
-            <Slider label={clip ? "Video opacity" : "Image opacity"} value={opacity} min={0.05} max={1} step={0.05} onChange={setOpacity} fmt={(v) => `${Math.round(v * 100)}%`} />
-            <div className="flex items-center gap-2">
-              <Button
-                onClick={() => (queue.length ? advance() : fileRef.current?.click())}
-                disabled={busy}
-                className="flex-1"
-              >
-                {queue.length ? "Skip this one" : clip ? "Change video" : "Change image"}
-              </Button>
-              <AccBtn onClick={save} disabled={busy} className="flex-1">{busy ? (clip ? "Preparing…" : "Applying…") : queue.length ? "Add & next" : "Add background"}</AccBtn>
-            </div>
+            <Slider label={clip ? "Clip opacity" : "Picture opacity"} value={opacity} min={0.05} max={1} step={0.05} onChange={setOpacity} fmt={(v) => `${Math.round(v * 100)}%`} />
           </>
         )}
-        {err && <p className="text-[11px] text-zinc-100 text-center">{err}</p>}
+        {err && <p role="alert" className="nv-form-error">{err}</p>}
         <input
           ref={fileRef}
           type="file"

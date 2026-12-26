@@ -58,7 +58,7 @@ export const DEFAULT_SCAN_DEPTH = 4;
      and_all  every one of them appears too           3 */
 export const LORE_LOGIC = ["and_any", "not_all", "not_any", "and_all"];
 const logicOf = (v) => (LORE_LOGIC.includes(v) ? v : LORE_LOGIC[Number(v)] || "and_any");
-export const DEFAULT_LORE_BUDGET = 800;
+export const DEFAULT_LORE_BUDGET = 2000;
 
 const toList = (v) =>
   (Array.isArray(v) ? v : typeof v === "string" ? v.split(",") : [])
@@ -126,6 +126,7 @@ export function entryFrom(e) {
    2 and 3 the author's note's top and bottom, 4 at `depth` in `role`, 5 and
    6 the example dialogue's top and bottom, 7 an outlet only a macro reads),
    a card book's before_char / after_char. Made in Nova: before the card. */
+const ROLES = ["system", "user", "assistant"];
 const PLACES = ["before", "after", "anTop", "anBottom", "depth", "emTop", "emBottom", "outlet"];
 export function lorePlace(e) {
   const x = e?.imported || {};
@@ -133,12 +134,31 @@ export function lorePlace(e) {
   const raw = ext.position ?? x.position;
   const n = raw === "after_char" ? 1 : raw === "before_char" ? 0 : Number(raw);
   const where = PLACES[Number.isInteger(n) ? n : 0] || "before";
-  const role = ["system", "user", "assistant"][Number(x.role ?? ext.role)] || "system";
+  const role = ROLES[Number(x.role ?? ext.role)] || "system";
   return { where, depth: Math.max(0, Math.round(Number(x.depth ?? ext.depth ?? 4) || 0)), role };
+}
+
+/* SillyTavern settings an entry keeps only from its import, like its place
+   above: which characters and kinds of request it is for, whether it may
+   pass the budget, and the {{outlet::name}} it fills. */
+export function loreRules(e) {
+  const x = e?.imported || {};
+  const ext = x.extensions || {};
+  const f = x.characterFilter ?? x.character_filter ?? ext.character_filter;
+  const triggers = x.triggers ?? ext.triggers;
+  return {
+    characterFilter: f && typeof f === "object" ? f : null,
+    triggers: Array.isArray(triggers) ? triggers : [],
+    ignoreBudget: !!(x.ignoreBudget ?? ext.ignore_budget),
+    outletName: String(x.outletName ?? ext.outlet_name ?? "").trim(),
+  };
 }
 
 /* The SillyTavern fields above, back under the names each format uses. */
 const stFields = (e) => ({
+  ...loreRules(e),
+  depth: lorePlace(e).depth,
+  role: ROLES.indexOf(lorePlace(e).role),
   probability: e.probability ?? 100,
   useProbability: e.useProbability !== false,
   sticky: e.sticky || 0,
@@ -158,6 +178,7 @@ const cardExtNames = {
   groupOverride: "group_override", groupWeight: "group_weight", useGroupScoring: "use_group_scoring",
   excludeRecursion: "exclude_recursion", preventRecursion: "prevent_recursion",
   delayUntilRecursion: "delay_until_recursion", scanDepth: "scan_depth", matchWholeWords: "match_whole_words",
+  characterFilter: "character_filter", ignoreBudget: "ignore_budget", outletName: "outlet_name",
 };
 
 /* A whole book from any of those shapes. `entries` may be an array (cards,
@@ -210,6 +231,7 @@ export function toCharacterBook(book) {
         ...(e.imported?.extensions || {}),
         selectiveLogic: LORE_LOGIC.indexOf(logicOf(e.logic)),
         case_sensitive: !!e.caseSensitive,
+        position: PLACES.indexOf(lorePlace(e).where),
         ...Object.fromEntries(Object.entries(stFields(e)).map(([k, v]) => [cardExtNames[k] || k, v])),
       },
     })),
@@ -231,7 +253,7 @@ export function toWorldInfo(book) {
       selective: !!e.selective,
       selectiveLogic: LORE_LOGIC.indexOf(logicOf(e.logic)),
       order: e.order ?? 100,
-      position: 0,
+      position: PLACES.indexOf(lorePlace(e).where),
       disable: e.enabled === false,
       caseSensitive: !!e.caseSensitive,
       ...stFields(e),
@@ -242,18 +264,20 @@ export function toWorldInfo(book) {
 
 /* ---------- matching ---------- */
 
-/* "/pattern/flags" is a regular expression. Anything else matches as a
-   whole word when it is made of letters and digits ("Vale" does not fire on
-   "valley"), and as plain text otherwise ("St. Mary's"). An entry whose
-   matchWholeWords is false matches every key as plain text. */
+/* "/pattern/flags" is a regular expression. A single word of letters and
+   digits matches as a whole word ("Vale" does not fire on "valley"); a
+   phrase, a key with punctuation, or one in a script written without spaces
+   matches as plain text. An entry whose matchWholeWords is false matches
+   every key as plain text. */
 export function keyMatches(key, text, caseSensitive, plain = false) {
   return matcherOf(key, caseSensitive, plain)(scanOf(text));
 }
 
 /* The text being scanned, lowercased at most once however many keys are
    looked for in it. */
-const scanOf = (text) => ({
+const scanOf = (text, names) => ({
   text,
+  names,
   _lower: null,
   get lower() {
     if (this._lower === null) this._lower = text.toLowerCase();
@@ -278,6 +302,9 @@ function matcherOf(key, caseSensitive, plain) {
   return m;
 }
 
+/* Han, kana, hangul and Thai: no space, or an ending, marks where a word stops */
+export const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
+
 function compileKey(key, caseSensitive, plain) {
   const re = /^\/(.+)\/([a-z]*)$/i.exec(key);
   if (re) {
@@ -295,7 +322,7 @@ function compileKey(key, caseSensitive, plain) {
   }
   const k = caseSensitive ? key : key.toLowerCase();
   const textOf = caseSensitive ? (s) => s.text : (s) => s.lower;
-  if (plain || !/^[\p{L}\p{N}][\p{L}\p{N}\s'-]*$/u.test(k)) return (s) => textOf(s).includes(k);
+  if (plain || !/^[\p{L}\p{N}][\p{L}\p{N}'-]*$/u.test(k) || UNSPACED.test(k)) return (s) => textOf(s).includes(k);
   const esc = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const word = new RegExp(`(^|[^\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, "u");
   return (s) => word.test(textOf(s));
@@ -305,11 +332,15 @@ export function triggered(e, text) {
   return triggeredIn(e, scanOf(text));
 }
 
-const hitsOf = (e, keys, scan) => keys.map((k) => matcherOf(k, e.caseSensitive, e.matchWholeWords === false)(scan));
+/* {{char}} and {{user}} in a key are the names in this chat */
+const named = (k, names) =>
+  names && k.includes("{{") ? k.replace(/\{\{(char|user)\}\}/gi, (m, w) => names[w.toLowerCase()] || m) : k;
+const finds = (e, k, scan) => matcherOf(named(k, scan.names), e.caseSensitive, e.matchWholeWords === false)(scan);
+const hitsOf = (e, keys, scan) => keys.map((k) => finds(e, k, scan));
 
 function triggeredIn(e, scan) {
   if (!e.keys?.length) return false;
-  if (!e.keys.some((k) => matcherOf(k, e.caseSensitive, e.matchWholeWords === false)(scan))) return false;
+  if (!e.keys.some((k) => finds(e, k, scan))) return false;
   if (!e.selective || !e.secondaryKeys?.length) return true;
   const hit = hitsOf(e, e.secondaryKeys, scan);
   switch (logicOf(e.logic)) {
@@ -321,11 +352,15 @@ function triggeredIn(e, scan) {
 }
 
 /* The text the keywords are looked for in: the last `depth` messages, not
-   counting those hidden from the AI. */
-export function scanText(history, depth = DEFAULT_SCAN_DEPTH) {
+   counting those hidden from the AI, each as "Name: message" when `names`
+   ({ user, char }) are given, as SillyTavern scans them. */
+export function scanText(history, depth = DEFAULT_SCAN_DEPTH, names) {
   const out = [];
   for (let i = history.length - 1; i >= 0 && out.length < Math.max(1, depth); i--) {
-    if (!history[i].hidden) out.push(history[i].content || "");
+    const m = history[i];
+    if (m.hidden) continue;
+    const who = !names ? "" : m.role === "assistant" ? m.speaker || names.char : m.role === "user" ? names.user : "";
+    out.push(`${who ? `${who}: ` : ""}${m.content || ""}`);
   }
   return out.reverse().join("\n");
 }
@@ -333,9 +368,16 @@ export function scanText(history, depth = DEFAULT_SCAN_DEPTH) {
 /* Which entries go out this turn.
 
    Always-on entries come first and are not subject to the budget's
-   ordering games: they are part of the fixed block. Keyword entries are then
-   added by priority (higher order first) until the budget is spent, and
-   returned in a stable reading order.
+   ordering games: they are part of the fixed block, and the budget is for
+   keyword entries alone. Those are added by priority (higher order first)
+   until it is spent, and returned in a stable reading order.
+
+   `user`, `char` and `cast` (everyone in the chat) are the names, `trigger`
+   the kind of request (normal, continue, impersonate, swipe). Besides the
+   entries the result has
+     dropped   how many matched and did not fit the budget
+     active    what went out and why, for a screen to list:
+               [{ id, label, book, why: "always on" | "key" | "sticky", key }]
 
    The rest follows SillyTavern's checkWorldInfo:
      recursion   with `recursion` > 0, what went out is scanned too, for up
@@ -362,8 +404,9 @@ export function withLoreMemo(fn) {
   finally { loreMemo = outer; }
 }
 
-export function selectLore(books, history, { depth = DEFAULT_SCAN_DEPTH, budget = DEFAULT_LORE_BUDGET, recursion = 0, timed, rng = seededRoll } = {}) {
-  const opts = { depth, budget, recursion: Number(recursion) || 0, timed, rng };
+export function selectLore(books, history, { depth = DEFAULT_SCAN_DEPTH, budget = DEFAULT_LORE_BUDGET, recursion = 0, timed, user = "", char = "", cast = [], trigger = "normal", rng = seededRoll } = {}) {
+  /* the cast as text, so two calls with the same names compare equal */
+  const opts = { depth, budget, recursion: Number(recursion) || 0, timed, user, char, cast: cast.join("\n"), trigger, rng };
   if (!loreMemo) return selectFresh(books, history, opts);
   const same = (m) => m.books === books && m.history === history && Object.keys(opts).every((k) => m.opts[k] === opts[k]);
   const hit = loreMemo.find(same);
@@ -371,6 +414,22 @@ export function selectLore(books, history, { depth = DEFAULT_SCAN_DEPTH, budget 
   const out = selectFresh(books, history, opts);
   loreMemo.push({ books, history, opts, out });
   return out;
+}
+
+/* What selectLore needs to know about a chat, the same for the prompt, the
+   token count and any screen that lists the active entries. */
+export function loreOptions({ settings, character, universe, ensemble, user, mode, swipe, timed }) {
+  const people = [...(universe ? universe.characters || [] : [character]), ...(ensemble || [])];
+  return {
+    depth: settings?.loreDepth || DEFAULT_SCAN_DEPTH,
+    budget: settings?.loreBudget || DEFAULT_LORE_BUDGET,
+    recursion: settings?.loreRecursion,
+    timed,
+    user,
+    char: universe ? universe.name : character?.name,
+    cast: people.map((c) => c?.name).filter(Boolean),
+    trigger: mode === "impersonate" || mode === "continue" ? mode : swipe ? "swipe" : "normal",
+  };
 }
 
 /* A number in [0, 1) that is always the same for the same seed. */
@@ -387,7 +446,29 @@ const delayLevel = (e) => (e.delayUntilRecursion === true ? 1 : Number(e.delayUn
 const groupsOf = (e) => String(e.group || "").split(",").map((g) => g.trim()).filter(Boolean);
 /* An always-on entry that comes and goes rides with the keyword entries at
    the end, so the fixed block stays the same bytes turn after turn. */
-const steady = (e) => chanceOf(e) >= 100 && !(e.sticky > 0) && !(e.cooldown > 0) && !(e.delay > 0) && !groupsOf(e).length;
+const steady = (e) => !loreRules(e).triggers.length && chanceOf(e) >= 100 && !(e.sticky > 0) && !(e.cooldown > 0) && !(e.delay > 0) && !groupsOf(e).length;
+
+/* The @@ lines an entry's text may open with: whether they switch it on or
+   off, and the text without them. */
+function decorated(content) {
+  const lines = String(content || "").trimStart().split("\n");
+  const n = lines.findIndex((l) => !l.startsWith("@@"));
+  const marks = (n < 0 ? lines : lines.slice(0, n)).map((l) => l.trim());
+  if (!marks.length) return null;
+  return { on: marks.includes("@@activate"), off: marks.includes("@@dont_activate"), content: n < 0 ? "" : lines.slice(n).join("\n") };
+}
+
+/* Whether an entry is for this kind of request and these characters. A
+   swipe is SillyTavern's swipe or regenerate. Its tag filters are ids in the
+   app the file came from, so only names are read. */
+function meant(e, cast, trigger) {
+  const { triggers, characterFilter: f } = loreRules(e);
+  if (triggers.length && !triggers.includes(trigger) && !(trigger === "swipe" && triggers.includes("regenerate"))) return false;
+  if (!cast.length || !f?.names?.length) return true;
+  const plain = (n) => String(n).trim().toLowerCase();
+  const names = f.names.map(plain);
+  return cast.some((c) => names.includes(plain(c)) !== !!f.isExclude);
+}
 
 /* SillyTavern's timed effects, in message counts:
    { sticky: { key: { start, end, protected } }, cooldown: { … } }.
@@ -453,12 +534,17 @@ function inclusionGroups(now, kept, isSticky, score, roll) {
   return now.filter((x) => !out.has(x));
 }
 
-function selectFresh(books, history, { depth, budget, recursion, timed, rng }) {
+function selectFresh(books, history, { depth, budget, recursion, timed, user, char, cast, trigger, rng }) {
+  const names = user || char ? { user, char } : undefined;
+  const people = cast ? cast.split("\n") : [];
   const all = [];
   const byKey = new Map();
   (books || []).forEach((b, bi) =>
-    (b?.entries || []).forEach((e, ei) => {
-      if (!e || e.enabled === false || !String(e.content || "").trim()) return;
+    (b?.entries || []).forEach((entry, ei) => {
+      if (!entry || entry.enabled === false) return;
+      const marks = decorated(entry.content);
+      const e = marks ? { ...entry, content: marks.content, constant: marks.on || !!entry.constant } : entry;
+      if (!String(e.content || "").trim() || (marks?.off && !marks.on) || !meant(e, people, trigger)) return;
       const x = { e, bi, ei, key: `${b.id ?? bi}.${e.id ?? ei}` };
       all.push(x);
       byKey.set(x.key, e);
@@ -473,7 +559,9 @@ function selectFresh(books, history, { depth, budget, recursion, timed, rng }) {
 
   const constant = all.filter((x) => x.e.constant && steady(x.e)).sort(stable);
   const seen = new Set(constant);
-  let left = budget - constant.reduce((n, x) => n + estTokens(x.e.content), 0);
+  let left = budget;
+  let dropped = 0;
+  const why = new Map();
   const kept = [];
   /* what went out and may trigger more on the next pass */
   let fed = constant.filter((x) => !x.e.preventRecursion).map((x) => x.e.content);
@@ -485,7 +573,7 @@ function selectFresh(books, history, { depth, budget, recursion, timed, rng }) {
     const scans = new Map();
     const scanFor = (e) => {
       const d = num(e.scanDepth, depth);
-      if (!scans.has(d)) scans.set(d, scanOf(d > 0 ? scanText(history, d) + recursed : ""));
+      if (!scans.has(d)) scans.set(d, scanOf(d > 0 ? scanText(history, d, names) + recursed : "", names));
       return scans.get(d);
     };
     const now = all.filter((x) => {
@@ -502,10 +590,14 @@ function selectFresh(books, history, { depth, budget, recursion, timed, rng }) {
       seen.add(x);
       const chance = chanceOf(x.e);
       if (chance < 100 && !isSticky(x) && roll(x.key) * 100 >= chance) continue;
-      const cost = estTokens(x.e.content);
-      if (cost > left) continue;
-      left -= cost;
+      if (!loreRules(x.e).ignoreBudget) {
+        const cost = estTokens(x.e.content);
+        if (cost > left) { dropped++; continue; }
+        left -= cost;
+      }
       kept.push(x);
+      const key = x.e.constant ? undefined : x.e.keys?.find((k) => finds(x.e, k, scanFor(x.e)));
+      why.set(x, { why: x.e.constant ? "always on" : key === undefined ? "sticky" : "key", key: key ?? "" });
       if (!x.e.preventRecursion) fed.push(x.e.content);
     }
     if (pass >= recursion) break;
@@ -522,9 +614,14 @@ function selectFresh(books, history, { depth, budget, recursion, timed, rng }) {
       if (x.e[type] > 0 && !next[type][x.key]) next[type][x.key] = { start: len, end: len + Number(x.e[type]) };
     }
   }
+  kept.sort(stable);
   return {
     constant: constant.map((x) => x.e),
-    triggered: kept.sort(stable).map((x) => x.e),
+    triggered: kept.map((x) => x.e),
+    dropped,
+    active: [...constant, ...kept].map((x) => ({
+      id: x.e.id, label: entryLabel(x.e), book: books[x.bi].name || "", ...(why.get(x) || { why: "always on", key: "" }),
+    })),
     timed: Object.keys(next.sticky).length || Object.keys(next.cooldown).length ? next : undefined,
   };
 }

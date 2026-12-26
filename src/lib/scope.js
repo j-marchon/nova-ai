@@ -201,7 +201,8 @@ export function findSideCharacters(messages, exclude = [], { limit = 8, window =
   const recent = (messages || []).slice(-window);
   const re = /(^|[\s\S]{0,3})\b(\p{Lu}[\p{Ll}'’-]{2,})\b/gu;
   recent.forEach((m, idx) => {
-    const text = String(m.content || "").replace(/\*\*[^*\n]{1,40}?(?::\*\*|\*\*:)/g, " ");
+    /* a preset's tags hold class names and labels, not people */
+    const text = String(m.content || "").replace(/<[^>\n]*>/g, "\n").replace(/\*\*[^*\n]{1,40}?(?::\*\*|\*\*:)/g, " ");
     let x;
     re.lastIndex = 0;
     while ((x = re.exec(text))) {

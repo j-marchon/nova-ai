@@ -52,15 +52,15 @@ function ThreadRow({ ctx, k }) {
         type="button"
         onClick={() => ctx.open({ app: "messages", thread: k })}
         aria-label={`${name}${n ? `, ${n} unread` : ""}`}
-        className="w-full flex items-center gap-3 px-4 py-2.5 min-h-[56px] text-left hover:bg-[var(--nv-control)]"
+        className="nv-phone-row w-full flex items-center gap-3 px-4 py-2.5 min-h-[64px] text-left"
         data-thread={k}
       >
         <PhoneAvatar src={ctx.avatarOf(k)} name={name} size={44} />
         <div className="min-w-0 flex-1">
-          <p className={`text-sm truncate ${n ? "font-semibold text-zinc-100" : "font-medium text-zinc-200"}`}>{name}</p>
-          <p className={`text-xs truncate ${n ? "text-zinc-200" : "text-zinc-500"}`}>{last.from === YOU ? "You: " : ""}{last.text}</p>
+          <p className={`text-[15px] truncate ${n ? "font-semibold text-zinc-100" : "font-medium text-zinc-200"}`}>{name}</p>
+          <p className={`text-[13px] truncate ${n ? "text-zinc-200" : "text-zinc-500"}`}>{last.from === YOU ? "You: " : ""}{last.text}</p>
         </div>
-        {n > 0 && <span aria-hidden className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: "var(--nv-ink)" }} data-unread-dot="" />}
+        {n > 0 && <span aria-hidden className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: "var(--nv-key)" }} data-unread-dot="" />}
       </button>
     </div>
   );
@@ -74,7 +74,7 @@ function Inbox({ ctx }) {
   return (
     <div>
       <div className="px-4 pt-3 pb-1">
-        <Button type="button" icon={SquarePen} onClick={() => ctx.open({ app: "messages", pick: true })} className="w-full border border-[var(--nv-line)] text-zinc-200 [--nv-btn-icon:15px]">
+        <Button type="button" variant="secondary" icon={SquarePen} onClick={() => ctx.open({ app: "messages", pick: true })} className="w-full">
           New message
         </Button>
       </div>
@@ -90,7 +90,7 @@ function Inbox({ ctx }) {
             onClick={() => setShowRequests((x) => !x)}
             aria-expanded={showRequests}
             aria-controls="phone-requests"
-            className="w-full flex items-center gap-2 px-4 min-h-[48px] text-left text-sm text-zinc-200"
+            className="nv-phone-row w-full flex items-center gap-2 px-4 min-h-[48px] text-left text-[15px] text-zinc-200"
           >
             <span className="flex-1 min-w-0 truncate">Requests ({requests.length}){newRequests ? ` · ${newRequests} new` : ""}</span>
             <ChevronRight size={16} aria-hidden className="text-zinc-500 shrink-0 nv-chevron" data-angle="90" data-open={showRequests ? "1" : "0"} />
@@ -116,13 +116,13 @@ function PersonRow({ ctx, p }) {
       <button
         type="button"
         onClick={() => ctx.replace({ app: "messages", thread: p.key, focus: true })}
-        className="w-full flex items-center gap-3 px-4 py-2.5 min-h-[56px] text-left hover:bg-[var(--nv-control)]"
+        className="nv-phone-row w-full flex items-center gap-3 px-4 py-2.5 min-h-[56px] text-left"
         data-person={p.key}
       >
         <PhoneAvatar src={ctx.avatarOf(p.key)} name={p.name} size={40} />
         <div className="min-w-0 flex-1 leading-tight">
-          <p className="text-sm font-medium text-zinc-100 truncate">{p.name}</p>
-          <p className="text-xs text-zinc-500 truncate">@{p.handle}</p>
+          <p className="text-[15px] font-medium text-zinc-100 truncate">{p.name}</p>
+          <p className="text-[13px] text-zinc-500 truncate">@{p.handle}</p>
         </div>
       </button>
     </div>
@@ -134,7 +134,7 @@ function Pick({ ctx }) {
   if (!people.length) return <EmptyLine>No one to message yet.</EmptyLine>;
   const story = people.filter((p) => p.story);
   const rest = people.filter((p) => !p.story);
-  const head = (t) => <p className="px-4 pt-3 pb-1 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">{t}</p>;
+  const head = (t) => <p className="nv-label px-4 pt-3 pb-1">{t}</p>;
   return (
     <div className="py-1">
       {story.length > 0 && head("In the story")}
@@ -185,7 +185,7 @@ function Thread({ ctx, personKey, focus }) {
         className="flex items-center gap-2.5 px-4 py-2 min-h-[48px] border-b border-[var(--nv-line)] text-left"
       >
         <PhoneAvatar src={ctx.avatarOf(personKey)} name={name} size={32} />
-        <span className="min-w-0 flex-1 truncate text-xs text-zinc-400">@{accounts.handleOf(personKey)}</span>
+        <span className="min-w-0 flex-1 truncate text-[13px] text-zinc-400">@{accounts.handleOf(personKey)}</span>
         <ChevronRight size={15} aria-hidden className="text-zinc-500 shrink-0" />
       </button>
       <div ref={log} className="flex-1 flex flex-col">
@@ -195,8 +195,7 @@ function Thread({ ctx, personKey, focus }) {
             return (
               <div key={m.id} className={`nv-dm-line flex ${mine ? "justify-end" : "justify-start"}`} data-line={m.id}>
                 <p
-                  className={`nv-dm-bubble max-w-[78%] min-w-0 px-3.5 py-2 text-[15px] leading-snug whitespace-pre-wrap break-words ${mine ? "rounded-[18px] rounded-br-md" : "rounded-[18px] rounded-bl-md border border-[var(--nv-line)]"}`}
-                  style={mine ? { background: "var(--nv-ink)", color: "var(--nv-bg)" } : { background: "var(--nv-control)", color: "var(--nv-ink)" }}
+                  className={`nv-dm-bubble max-w-[78%] min-w-0 px-3.5 py-2 text-[15px] leading-snug whitespace-pre-wrap break-words text-zinc-100 ${mine ? "rounded-[18px] rounded-br-md bg-[var(--nv-me)]" : "rounded-[18px] rounded-bl-md bg-[var(--nv-s2)] border border-[var(--nv-line)]"}`}
                 >
                   {m.text}
                 </p>
@@ -208,14 +207,14 @@ function Thread({ ctx, personKey, focus }) {
           )}
           {typing && (
             <div key="typing" role="status" aria-label={`${name} is typing`} data-testid="phone-typing">
-              <span className="nv-wait inline-flex items-center gap-1 px-3.5 py-3 rounded-[18px] rounded-bl-md bg-[var(--nv-control)] border border-[var(--nv-line)]">
+              <span className="nv-wait inline-flex items-center gap-1 px-3.5 py-3 rounded-[18px] rounded-bl-md bg-[var(--nv-s2)] border border-[var(--nv-line)]">
                 {[0, 1, 2].map((i) => <span key={i} className="w-1.5 h-1.5 rounded-full" style={{ background: "var(--nv-muted)" }} />)}
               </span>
             </div>
           )}
         </MotionList>
       </div>
-      <div className="sticky bottom-0 px-4 py-3 border-t border-[var(--nv-line)]" style={{ background: "var(--nv-bg)" }}>
+      <div className="sticky bottom-0 px-4 py-3 border-t border-[var(--nv-line)] bg-[var(--nv-s1)]">
         <CountedInput placeholder="Message…" label="Message" max={TEXT_LIMITS.dm} autoFocus={focus} onSend={send} />
       </div>
     </div>

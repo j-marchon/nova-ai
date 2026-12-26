@@ -102,8 +102,8 @@ async function clickJob(label, wait = true) {
     expect(studioPanel()).not.toBeNull();
   }, { timeout: 4000 });
 }
-const studioPanel = () => document.querySelector('section[aria-label^="Card studio · "]');
-const collapse = async () => { await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("Card studio")).click()); await flush(); };
+const studioPanel = () => document.querySelector('section[aria-label^="Fill with AI · "]');
+const collapse = async () => { await act(async () => studioPanel().closest('[role="dialog"]').querySelector('[aria-label="Close"]').click()); await flush(); };
 const useHeld = async () => { await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Use it").click()); await flush(); };
 const closeTop = async () => { await act(async () => [...document.querySelectorAll('[aria-label="Close"]')].at(-1).click()); await flush(); };
 const inputs = () => [...document.querySelectorAll("input")];
@@ -115,7 +115,7 @@ const typeIn = async (el, value) => {
 
 it("a rewrite of an existing character reopens that character, not a new form", async () => {
   await tapJob("Rewrite Ada", { cardKind: "characters", itemId: "ada" }, { name: "Ada Prime", description: "Rewritten." });
-  expect(document.querySelector('[role="dialog"][aria-label="Edit character"]')).not.toBeNull();
+  expect(document.querySelector('[role="dialog"][aria-label="Ada"]')).not.toBeNull();
   expect(document.querySelector('[role="dialog"][aria-label="New character"]')).toBeNull();
   await useHeld();
   expect(inputs().some((i) => i.value === "Ada Prime")).toBe(true);
@@ -135,20 +135,22 @@ it("asks before replacing a form with unsaved edits, and only signals a form tha
   await tapJob("New persona job", { cardKind: "personas", itemId: null });
   await collapse();
   await typeIn(inputs().find((i) => i.placeholder === "What characters should call you"), "Unsaved name");
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const question = () => [...document.querySelectorAll('[role="dialog"]')].filter((d) => d.getAttribute("aria-label") === "Leave this form?");
+  const answer = async (label) => { await act(async () => { [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === label).click(); }); };
   // Keep it running: this checks navigation guards, not the completion linger timer.
   await tapJob("Universe job", { cardKind: "universes", itemId: null }, undefined, false);
-  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(question()).toHaveLength(1);
+  await answer("Keep editing");
   expect(document.body.textContent).toContain("New persona");
   expect(inputs().some((i) => i.value === "Unsaved name")).toBe(true);
   /* the persona job is the open form's own: no question, no lost text */
   await clickJob("New persona job");
-  expect(confirm).toHaveBeenCalledTimes(1);
-  expect(studioPanel()?.getAttribute("aria-label")).toBe("Card studio · persona");
+  expect(question()).toHaveLength(0);
+  expect(studioPanel()?.getAttribute("aria-label")).toBe("Fill with AI · persona");
   await collapse();
   expect(inputs().some((i) => i.value === "Unsaved name")).toBe(true);
-  confirm.mockReturnValue(true);
-  await clickJob("Universe job");
-  expect(confirm).toHaveBeenCalledTimes(2);
-  expect(studioPanel()?.getAttribute("aria-label")).toBe("Card studio · universe");
+  await clickJob("Universe job", false);
+  await answer("Leave");
+  await flush();
+  await vi.waitFor(async () => { await flush(); expect(studioPanel()?.getAttribute("aria-label")).toBe("Fill with AI · universe"); });
 });

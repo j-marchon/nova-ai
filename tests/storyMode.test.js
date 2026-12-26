@@ -50,7 +50,7 @@ describe("story text", () => {
   it("normalizeStory fills fields and clamps settings; the opening seeds the text", () => {
     const s = normalizeStory({ name: "X", opening: "Once.", settings: { length: 999, temperature: "hot", suggest: 1 } });
     expect(s.text).toBe("Once.");
-    expect(s.settings).toEqual({ length: 200, temperature: 0.9, autoContinue: 0, suggest: false, autoMemory: true, textSize: 16 });
+    expect(s.settings).toEqual({ length: 200, temperature: 0.9, autoContinue: 0, suggest: false, autoMemory: true, textSize: 17 });
     expect(normalizeStory({ settings: { textSize: 99 } }).settings.textSize).toBe(26);
     expect(s.id).toBeTruthy();
     expect(normalizeStory({ text: "", opening: "Once." }).text).toBe("");

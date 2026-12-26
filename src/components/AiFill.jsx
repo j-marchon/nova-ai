@@ -1,9 +1,9 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Cpu, PenLine, Upload, Wand2 } from "lucide-react";
+import { useDeferredValue, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { ChevronRight, PenLine, Upload, Wand2 } from "lucide-react";
 import { Disclosure } from "./motion/Disclosure.jsx";
 import { useLocalServers } from "./LocalServer.jsx";
 import { ModelPicker } from "./models.jsx";
-import { AccBtn, Button, Field, TextArea, ToggleRow, Segmented } from "./ui.jsx";
+import { AccBtn, Block, Button, Field, Modal, Row, Segmented, TextArea, ToggleRow } from "./ui.jsx";
 import { activity, activityModelLabel, cancelActivity, dismissActivity, runActivity, updateActivityResult, takeActivityOpen, takeActivityResult, useActivity, useActivityFocus } from "../lib/activity.js";
 import { completeJson, hasKey, writerModelOf, writerModelPatch } from "../lib/api.js";
 import { undoToast } from "../lib/toast.js";
@@ -22,20 +22,23 @@ const studioEventFor = (detail, kind, itemId) =>
 const asList = (v) => (Array.isArray(v) ? v : []);
 const crowded = (kind, values) => kind === "universes" && (asList(values?.characters).length > 10 || asList(values?.locations).length > 10);
 
+const CROWDED = "Every character and place is sent with every reply, so replies use more tokens, get slower and cost more. Scope only scans the first part of a very large universe.";
+
 const promptOptions = [
   { id: "default", label: "Default" },
   ...Object.keys(STUDIO_PROMPTS).filter((id) => id !== "default").map((id) => ({ id, label: id.replace(/[-_]/g, " ") })),
   { id: "custom", label: "Custom" },
 ];
 
-/* ---------- Card studio: a dropdown inside every create form ----------
+/* ---------- Fill with AI: the button in an editor's header and its pop-up ----------
 
    `current` is what the form already holds, in the card's own shape, or
    null for an empty form. The job runs in the activity store, so it keeps
-   going when the form closes; reopened, the panel shows the running job, or
-   offers a result that finished while the form was closed. */
+   going when the form closes; reopened, the pop-up shows the running job, or
+   offers a result that finished while the form was closed. `control` gets a
+   function that opens it on one part of the card (the icon in a field). */
 
-export function AiFill({ kind, itemId = null, settings, current, onFill, onSettings }) {
+export function AiFill({ kind, itemId = null, settings, current, onFill, onSettings, control }) {
   "use no memo"; // reads the local server cache while drawing (useLocalServers)
   useLocalServers();
   const schema = AI_SCHEMAS[kind];
@@ -56,7 +59,6 @@ export function AiFill({ kind, itemId = null, settings, current, onFill, onSetti
   const [showReasoning, setShowReasoning] = useState(false);
   const [showModel, setShowModel] = useState(false);
   const [warn, setWarn] = useState(false);
-  const row = useRef(null);
   /* jobs this mount watched run: their results go straight into the form */
   const watched = useRef(new Set());
   const running = job?.status === "running";
@@ -69,11 +71,12 @@ export function AiFill({ kind, itemId = null, settings, current, onFill, onSetti
       if (!studioEventFor(event.detail, kind, itemId)) return;
       takeActivityOpen((j) => cardJobOf(j, kind, itemId));
       setOpen(true);
-      row.current?.scrollIntoView?.({ block: "nearest" });
     };
     window.addEventListener("nova-card-studio", reopen);
     return () => window.removeEventListener("nova-card-studio", reopen);
   }, [kind, itemId]);
+
+  useImperativeHandle(control, () => (key) => { setPart(current ? key : null); setOpen(true); });
 
   /* the form only knows a part while it has content */
   useEffect(() => { if (!current && part) setPart(null); }, [current, part]);
@@ -178,27 +181,20 @@ export function AiFill({ kind, itemId = null, settings, current, onFill, onSetti
     : "";
 
   return (
-    <div ref={row} className="rounded-2xl nv-glass">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="w-full flex items-center gap-3 px-3.5 py-3.5 text-left"
-      >
-        <Wand2 size={18} strokeWidth={1.6} className="shrink-0" />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-zinc-100">Card studio</p>
-          {subtitle && <p className="text-[11px] text-zinc-500 truncate">{subtitle}</p>}
-        </div>
-        <ChevronRight size={16} className="text-zinc-600 shrink-0 nv-chevron" data-angle="90" data-open={open ? "1" : "0"} />
-      </button>
-      <Disclosure open={open}>
-        <div>
-          {open && (
-            <section aria-label={`Card studio · ${label}`} className="px-3.5 pb-3.5 space-y-3">
+    <>
+      <Button type="button" icon={Wand2} onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open}
+        className="nv-ed-fill" title={subtitle || undefined} data-note={subtitle ? "1" : undefined} data-busy={running ? "1" : undefined}>
+        <span className="nv-ed-fill-label">Fill with AI</span>
+      </Button>
+      {warn && crowded(kind, current) && (
+        <span role="status" className="sr-only">{CROWDED}</span>
+      )}
+      {open && (
+        <Modal title="Fill with AI" onClose={() => setOpen(false)}>
+            <section aria-label={`Fill with AI · ${label}`} className="space-y-4">
               {held && (
-                <div className="p-3 rounded-xl border border-[var(--nv-line)] bg-[var(--nv-control)] space-y-2.5" role="status">
-                  <p className="text-[12px] text-zinc-200">
+                <div className="nv-block nv-set-pad" role="status">
+                  <p className="text-sm">
                     {resultFill(kind, held.result).part ? `A rewritten ${fieldOf(schema, resultFill(kind, held.result).part)?.label.toLowerCase()} is ready.` : `A new ${label} finished while this form was closed.`}
                   </p>
                   <div className="flex gap-2">
@@ -224,22 +220,19 @@ export function AiFill({ kind, itemId = null, settings, current, onFill, onSetti
                   {!running && <Button type="button" onClick={() => takeActivityResult(questionJob.id)}>Discard interview</Button>}
                 </div>
               ) : <>
-                <label className="block">
-                  <span className="block mb-1.5 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">
-                    {current ? "What to change" : `Your ${label}, in your own words`}
-                  </span>
+                <Field label={current ? "What to change" : `Your ${label}, in your own words`}>
                   <TextArea
                     rows={current ? 3 : 5}
                     value={brief}
                     onChange={(e) => setBrief(e.target.value)}
                     placeholder={current ? (field ? `How should the ${field.label.toLowerCase()} change? (optional)` : "Darker, give her a brother, more openings… (optional)") : schema.placeholder}
                   />
-                </label>
+                </Field>
 
                 {checks.length > 0 && (
                   <div className="space-y-2">
                     <p className="nv-label">To check</p>
-                    <ul className="space-y-1 text-[12px] text-zinc-300 leading-relaxed">
+                    <ul className="space-y-1 text-[13px] text-[var(--nv-muted)] leading-relaxed list-disc pl-4">
                       {checks.map((c) => <li key={c.id}>{c.label}</li>)}
                     </ul>
                     <Button type="button" size="sm" onClick={() => {
@@ -251,7 +244,7 @@ export function AiFill({ kind, itemId = null, settings, current, onFill, onSetti
 
                 {current && (
                   <div className="space-y-1.5">
-                    <p className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">Part</p>
+                    <p className="nv-label">Part</p>
                     <div role="radiogroup" aria-label="Part to write" className="flex flex-wrap gap-1.5">
                       {[{ key: null, label: "Whole card" }, ...schema.fields].map((f) => {
                         const on = (part || null) === f.key;
@@ -274,16 +267,12 @@ export function AiFill({ kind, itemId = null, settings, current, onFill, onSetti
                   </div>
                 )}
 
-                <button type="button" onClick={() => setShowModel(true)} className="nv-hair w-full min-h-11 rounded-xl px-3 flex items-center gap-2.5 text-left">
-                  <Cpu size={16} className="text-zinc-500 shrink-0" />
-                  <span className="text-sm text-zinc-400">Written by</span>
-                  <span className="text-sm truncate flex-1">{activityModelLabel(settings, writer)}</span>
-                  <ChevronRight size={15} className="text-zinc-600 shrink-0" />
-                </button>
-                <ToggleRow title="Interview questions" sub="Let the writer ask for clarification before drafting."
-                  on={interview} onClick={() => { setInterview(!interview); store({ interview: !interview }); }} />
-                <div className="space-y-2">
-                  <p className="nv-label">Writing prompt</p>
+                <Block>
+                  <Row label="Written by" value={activityModelLabel(settings, writer)} onClick={() => setShowModel(true)} />
+                  <ToggleRow title="Interview questions" sub="It asks a few questions before it writes."
+                    on={interview} onClick={() => { setInterview(!interview); store({ interview: !interview }); }} />
+                  <div className="nv-set-pad">
+                  <p className="text-sm">Writing prompt</p>
                   <Segmented value={promptMode} options={promptOptions}
                     onChange={(id) => { setPromptMode(id); store({ promptMode: id }); }} />
                   {custom && <>
@@ -302,25 +291,26 @@ export function AiFill({ kind, itemId = null, settings, current, onFill, onSetti
                           else setFileError("This prompt file is empty.");
                         } catch { setFileError("Could not read the prompt file."); }
                       }} />
-                    {fileError && <p role="alert" className="text-xs text-zinc-400">{fileError}</p>}
+                    {fileError && <p role="alert" className="nv-form-error">{fileError}</p>}
                   </>}
-                </div>
+                  </div>
+                </Block>
               </>}
 
-              {noKey && <p className="text-[11px] text-zinc-100">Add a provider and key in Settings first.</p>}
+              {noKey && <p className="nv-form-error" role="status">Add a provider and key in Settings first.</p>}
 
               {running ? (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2" role="status">
-                    <PenLine size={13} style={{ color: "var(--acc)" }} className="nv-pulse shrink-0" />
-                    <p className="text-[12px] text-zinc-300 flex-1 min-w-0 truncate">{job.phase || "Writing…"}</p>
-                    {job.percent != null && <p className="text-[11px] text-zinc-500 tabular-nums">{job.percent}%</p>}
+                    <PenLine size={13} className="shrink-0 text-[var(--nv-key)]" />
+                    <p className="text-sm flex-1 min-w-0 truncate">{job.phase || "Writing…"}</p>
+                    {job.percent != null && <p className="nv-meta nv-num">{job.percent}%</p>}
                     <Button type="button" size="sm" onClick={stop} className="shrink-0">Stop</Button>
                   </div>
                   {reasoning && (
-                    <div className="rounded-xl border border-[var(--nv-line)] bg-[var(--nv-control)]">
-                      <button type="button" onClick={() => setShowReasoning((v) => !v)} aria-expanded={showReasoning} className="w-full flex items-center gap-2 px-3 py-1.5 text-left">
-                        <p className="text-[11px] text-zinc-500 flex-1">Thinking…</p>
+                    <div className="nv-block">
+                      <button type="button" onClick={() => setShowReasoning((v) => !v)} aria-expanded={showReasoning} className="w-full min-h-11 flex items-center gap-2 px-3.5 text-left">
+                        <p className="nv-meta flex-1">Thinking…</p>
                         <ChevronRight size={13} className="text-zinc-600 nv-chevron" data-angle="90" data-open={showReasoning ? "1" : "0"} />
                       </button>
                       <Disclosure open={showReasoning}>
@@ -343,13 +333,9 @@ export function AiFill({ kind, itemId = null, settings, current, onFill, onSetti
                 </AccBtn>
               )}
 
-              {error && <p role="alert" className="text-[11px] text-zinc-100 leading-relaxed">{error}</p>}
+              {error && <p role="alert" className="nv-form-error">{error}</p>}
             </section>
-          )}
-        </div>
-      </Disclosure>
-      {warn && crowded(kind, current) && (
-        <p role="status" className="px-3.5 pb-3 text-xs text-zinc-400">Every character and place is sent with every reply, so replies use more tokens, get slower and cost more. Scope only scans the first part of a very large universe.</p>
+        </Modal>
       )}
 
       {showModel && (
@@ -361,7 +347,7 @@ export function AiFill({ kind, itemId = null, settings, current, onFill, onSetti
           onClose={() => setShowModel(false)}
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -374,7 +360,7 @@ function Reasoning({ text }) {
   }, [text]);
   return (
     <div ref={ref} className="max-h-28 overflow-y-auto px-3 pb-2">
-      <p className="text-[11px] leading-relaxed text-zinc-500 whitespace-pre-wrap">{text}</p>
+      <p className="nv-meta leading-relaxed whitespace-pre-wrap">{text}</p>
     </div>
   );
 }

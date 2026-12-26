@@ -9,8 +9,15 @@
 
 /* Good enough to decide what to drop. 3.6 characters per token is a fair
    average for English prose; being exact here would mean shipping a tokeniser
-   for every model, and the budget has slack in it anyway. */
-export const estTokens = (s) => Math.ceil((s || "").length / 3.6);
+   for every model, and the budget has slack in it anyway. Chinese, Japanese
+   and Korean run far shorter: about 0.65 token a character. */
+export const WIDE = /[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff66-\uff9f]/g;
+export const WIDE_TOKENS = 0.65;
+export const estTokens = (s) => {
+  const all = String(s || "");
+  const rest = all.replace(WIDE, "").length;
+  return Math.ceil(rest / 3.6 + (all.length - rest) * WIDE_TOKENS);
+};
 
 /* per-message framing the server adds around each turn */
 export const MSG_OVERHEAD = 4;

@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Eye, Heart, MessageCircle, Plus, Quote, Send, X } from "lucide-react";
 import { enter, MOTION } from "../../motion/runtime.js";
-import { Button, TextArea, useBackLayer } from "../../ui.jsx";
+import { Button, TextArea } from "../../ui.jsx";
 import * as phoneLib from "../../../lib/phone.js";
 import { YOU, TEXT_LIMITS, compactCount, markSeen, repliesTo } from "../../../lib/phone.js";
 import { Media, PostCard } from "../PostCard.jsx";
-import { EmptyLine, PhoneAvatar, PhoneInput, openAccount } from "../parts.jsx";
+import { BackLayer, EmptyLine, PhoneAvatar, PhoneInput, beat, openAccount } from "../parts.jsx";
 import { Incoming, useLinger } from "../Incoming.jsx";
 import { readPhoto } from "../media.js";
 
@@ -44,7 +44,7 @@ export function storyGroups(v) {
 
 /* Instagram's ring: the gradient for something unviewed, grey once viewed */
 const RING = "linear-gradient(45deg, #f9ce34, #ee2a7b 55%, #6228d7)";
-const GREY = "color-mix(in srgb, var(--nv-ink) 28%, var(--nv-bg))";
+const GREY = "color-mix(in srgb, var(--nv-ink) 28%, var(--nv-s1))";
 
 function Circle({ label, ring = "none", children, onClick, testid, plus, views }) {
   const bg = ring === "new" ? RING : ring === "seen" ? GREY : "transparent";
@@ -52,16 +52,16 @@ function Circle({ label, ring = "none", children, onClick, testid, plus, views }
     <div role="listitem" className="shrink-0 w-[68px]" data-story={testid} data-ring={ring} {...(ring === "new" && views === undefined ? { "data-unseen": "" } : {})}>
       <button type="button" onClick={onClick} aria-label={label} className="w-full flex flex-col items-center gap-1">
         <span className="relative w-[64px] h-[64px] rounded-full p-[2.5px]" style={{ backgroundImage: ring === "new" ? bg : undefined, backgroundColor: ring === "new" ? undefined : bg }} data-ring-el="">
-          <span className="w-full h-full rounded-full p-[2px] flex items-center justify-center" style={{ background: "var(--nv-bg)" }}>
+          <span className="w-full h-full rounded-full p-[2px] flex items-center justify-center bg-[var(--nv-s1)]">
             {children}
           </span>
           {plus && (
-            <span aria-hidden className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full flex items-center justify-center ring-2 ring-[var(--nv-bg)]" style={{ background: "var(--nv-ink)", color: "var(--nv-bg)" }}>
+            <span aria-hidden className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full flex items-center justify-center ring-2 ring-[var(--nv-s1)] bg-[var(--nv-key)] text-[var(--nv-on-key)]">
               <Plus size={12} strokeWidth={3} />
             </span>
           )}
           {views !== undefined && (
-            <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 inline-flex items-center gap-0.5 h-4 px-1.5 rounded-full text-[10px] font-semibold tabular-nums ring-2 ring-[var(--nv-bg)]" style={{ background: views > 0 ? "#ee2a7b" : GREY, color: "#fff" }} data-views={views}>
+            <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 inline-flex items-center gap-0.5 h-[18px] px-1.5 rounded-full text-[11px] font-semibold tabular-nums ring-2 ring-[var(--nv-s1)]" style={{ background: views > 0 ? "#ee2a7b" : GREY, color: "#fff" }} data-views={views}>
               <Eye size={9} strokeWidth={3} aria-hidden />{compactCount(views)}
             </span>
           )}
@@ -139,7 +139,8 @@ export function StoryViewer({ ctx, owner: asked, comments: openComments = null }
   const turn = useRef(0);
   const story = list[Math.min(i, list.length - 1)];
 
-  useLayoutEffect(() => { enter(box.current, { y: 24, scale: 0.98 }); }, []);
+  /* focused, so arrows and Escape are the story's, also beside the chat */
+  useLayoutEffect(() => { enter(box.current, { y: 24, scale: 0.98 }); box.current?.focus({ preventScroll: true }); }, []);
   useLayoutEffect(() => {
     if (!turn.current) return;
     enter(box.current, { x: turn.current * 40, y: 0, duration: MOTION.feedback });
@@ -176,6 +177,8 @@ export function StoryViewer({ ctx, owner: asked, comments: openComments = null }
   useEffect(() => {
     const key = (e) => {
       if (e.target?.closest?.("input,textarea,[data-testid=\"story-comments\"]")) return;
+      /* beside the chat, arrows pressed outside the phone belong to the chat */
+      if (ctx.beside && !box.current?.closest(".nv-phone")?.contains(e.target)) return;
       if (e.key === "ArrowRight") next(); else if (e.key === "ArrowLeft") prev();
     };
     window.addEventListener("keydown", key);
@@ -194,8 +197,9 @@ export function StoryViewer({ ctx, owner: asked, comments: openComments = null }
       role="dialog"
       aria-label={`${name}'s story`}
       data-testid="story-viewer"
-      className="absolute inset-0 z-20 flex flex-col"
-      style={{ background: "var(--nv-bg)", paddingTop: "var(--sa-t)", paddingBottom: "var(--sa-b)" }}
+      tabIndex={-1}
+      className="absolute inset-0 z-20 flex flex-col bg-[var(--nv-s1)] outline-none"
+      style={{ paddingTop: "var(--sa-t)", paddingBottom: "var(--sa-b)" }}
     >
       <div className="shrink-0 flex gap-1 px-3 pt-3" aria-hidden>
         {list.map((s, k) => (
@@ -205,7 +209,7 @@ export function StoryViewer({ ctx, owner: asked, comments: openComments = null }
       <div className="shrink-0 flex items-center gap-2 px-3 py-2 min-w-0">
         <button type="button" onClick={() => openAccount(ctx, owner)} aria-label={`${name}'s profile`} data-profile={owner} className="flex-1 min-w-0 min-h-10 flex items-center gap-2 text-left">
           <PhoneAvatar src={ctx.avatarOf(owner)} name={name} size={32} />
-          <span className="flex-1 min-w-0 text-sm font-medium text-zinc-100 truncate">{name} <span className="text-zinc-500 font-normal">{ctx.ageLabel(story)}</span></span>
+          <span className="flex-1 min-w-0 text-[15px] font-medium text-zinc-100 truncate">{name} <span className="text-[13px] text-zinc-500 font-normal">{ctx.ageLabel(story)}</span></span>
         </button>
         <span className="text-xs text-zinc-500 tabular-nums" aria-live="polite">{i + 1}/{list.length}</span>
         <Button type="button" variant="icon" icon={X} onClick={() => ctx.back()} aria-label="Close story" className="text-zinc-300 [--nv-btn-icon:18px]" />
@@ -215,7 +219,7 @@ export function StoryViewer({ ctx, owner: asked, comments: openComments = null }
           {story.image ? (
             <img src={story.image} alt={story.photo || "Story"} className="mx-auto max-w-full max-h-[55vh] rounded-2xl object-contain" />
           ) : story.photo ? (
-            <p className="mx-auto px-4 py-4 rounded-2xl text-sm italic leading-relaxed text-zinc-300 border border-[var(--nv-line)] break-words" style={{ background: "color-mix(in srgb, var(--nv-ink) 7%, var(--nv-bg))" }} data-described-photo="">
+            <p className="mx-auto px-4 py-4 rounded-2xl text-[15px] italic leading-relaxed text-zinc-300 bg-[var(--nv-control)] break-words" data-described-photo="">
               <span className="sr-only">Photo: </span>{story.photo}
             </p>
           ) : story.media ? <div className="text-left"><Media post={story} /></div> : null}
@@ -246,20 +250,24 @@ function StoryReactions({ ctx, story, owner, name, sent, onDm, startOpen = false
   const comments = storyComments(ctx, story);
   const count = Math.max(Number(story.stats?.replies) || 0, comments.length);
   const likes = storyLikes(story);
-  const like = () => ctx.act((x) => (typeof phoneLib.toggleStoryLike === "function" ? phoneLib.toggleStoryLike(x, story.id) : x));
+  const heart = useRef(null);
+  const like = () => {
+    if (!story.liked) beat(heart.current);
+    ctx.act((x) => (typeof phoneLib.toggleStoryLike === "function" ? phoneLib.toggleStoryLike(x, story.id) : x));
+  };
   const comment = (text) => ctx.write.comment(story, text);
   const mine = owner === YOU;
   /* the same field, now for the other kind of answer, focused in this tap */
   const toggleDm = () => { setDm((x) => !x); field.current?.focus({ preventScroll: true }); };
-  const pill = "shrink-0 px-3.5 text-xs text-zinc-200 border border-[var(--nv-line)] [--nv-btn-icon:15px]";
+  const pill = "shrink-0 px-2.5 text-[13px] [--nv-btn-icon:15px]";
   return (
     <div className="shrink-0 border-t border-[var(--nv-line)]" data-testid="story-reactions">
-      <div className="flex items-center gap-2 px-4 pt-2.5 min-w-0 flex-nowrap overflow-x-auto" style={{ scrollbarWidth: "none" }}>
+      <div className="flex items-center gap-1.5 px-4 pt-2.5 min-w-0 flex-nowrap overflow-x-auto" style={{ scrollbarWidth: "none" }}>
         <Button type="button" icon={MessageCircle} onClick={() => setPanel({ focus: true })} aria-label={`Comments, ${count}`} className={pill} data-action="story-comments">
           <span className="tabular-nums" data-count="">{compactCount(count)}</span>
         </Button>
-        <Button type="button" onClick={like} aria-pressed={!!story.liked} aria-label={story.liked ? `Unlike story, ${likes} likes` : `Like story, ${likes} likes`} className={pill} style={story.liked ? { color: "#ee2a7b" } : undefined} data-action="story-like">
-          <Heart size={15} fill={story.liked ? "currentColor" : "none"} aria-hidden />
+        <Button type="button" onClick={like} aria-pressed={!!story.liked} aria-label={story.liked ? `Unlike story, ${likes} likes` : `Like story, ${likes} likes`} className={pill} style={story.liked ? { color: "var(--nv-like)" } : undefined} data-action="story-like">
+          <span ref={heart} className="inline-flex"><Heart size={15} fill={story.liked ? "currentColor" : "none"} aria-hidden /></span>
           <span className="tabular-nums" data-count="">{compactCount(likes)}</span>
         </Button>
         <Button type="button" icon={Quote} onClick={() => ctx.replace({ app: "murmur", quote: story.id, focus: true })} className={`${pill} [--nv-btn-icon:14px]`}>
@@ -271,8 +279,8 @@ function StoryReactions({ ctx, story, owner, name, sent, onDm, startOpen = false
             Add
           </Button>
         ) : (
-          <Button type="button" icon={Send} onClick={toggleDm} aria-pressed={dm} selected={dm} className={`${pill} [--nv-btn-icon:13px]`}>
-            Message
+          <Button type="button" icon={Send} onClick={toggleDm} aria-pressed={dm} selected={dm} className={`${pill} [--nv-btn-icon:13px]`} aria-label="Message">
+            <span className="nv-story-word">Message</span>
           </Button>
         )}
       </div>
@@ -299,7 +307,20 @@ function StoryReactions({ ctx, story, owner, name, sent, onDm, startOpen = false
 function StoryComments({ ctx, story, comments, count, focus, onSend, onClose }) {
   const box = useRef(null);
   const list = useRef(null);
-  useBackLayer(() => onClose(), () => box.current);
+  /* beside the chat a back layer would lock the chat: it takes Escape itself,
+     in capture, so the phone does not also leave the story */
+  const stacked = !ctx.beside || !!window.Capacitor?.isNativePlatform?.();
+  useEffect(() => {
+    if (stacked) return undefined;
+    const key = (e) => {
+      if (e.key !== "Escape" || (e.target !== document.body && !e.target.closest?.(".nv-phone"))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  });
   useLayoutEffect(() => { enter(box.current, { scale: .92, duration: MOTION.feedback }); }, []);
   const last = comments.at(-1);
   const fresh = !!last && last.by === YOU && (last.tick || 0) > (ctx.h.tick?.n || 0);
@@ -316,11 +337,11 @@ function StoryComments({ ctx, story, comments, count, focus, onSend, onClose }) 
       role="dialog"
       aria-label="Story comments"
       data-testid="story-comments"
-      className="w-full h-[65%] max-h-full flex flex-col rounded-3xl border border-[var(--nv-line)] shadow-lg overflow-hidden"
-      style={{ background: "var(--nv-bg)" }}
+      className="nv-phone-pane w-full h-[65%] max-h-full flex flex-col overflow-hidden"
     >
+      {stacked && <BackLayer onBack={onClose} el={() => box.current} />}
       <div className="shrink-0 flex items-center gap-2 pl-5 pr-2 h-12">
-        <p className="flex-1 min-w-0 text-sm font-semibold text-zinc-100 truncate">Comments <span className="font-normal text-zinc-500 tabular-nums">{compactCount(count)}</span></p>
+        <p className="flex-1 min-w-0 text-[15px] font-semibold text-zinc-100 truncate">Comments <span className="font-normal text-zinc-500 tabular-nums">{compactCount(count)}</span></p>
         <Button type="button" variant="icon" icon={X} onClick={onClose} aria-label="Close comments" className="text-zinc-300 [--nv-btn-icon:18px]" />
       </div>
       <div ref={list} className="flex-1 min-h-0 overflow-y-auto overscroll-contain border-t border-[var(--nv-line)]">
@@ -368,12 +389,12 @@ export function StoryComposer({ ctx }) {
       {image ? (
         <div className="relative rounded-2xl overflow-hidden border border-[var(--nv-line)]">
           <img src={image} alt="Attached" className="block w-full max-h-72 object-cover" />
-          <button type="button" onClick={() => setImage(null)} aria-label="Remove photo" className="absolute top-1.5 right-1.5 w-10 h-10 rounded-full flex items-center justify-center" style={{ background: "var(--nv-bg)", color: "var(--nv-ink)" }}>
+          <button type="button" onClick={() => setImage(null)} aria-label="Remove photo" className="absolute top-1.5 right-1.5 w-10 h-10 rounded-full flex items-center justify-center" style={{ background: "var(--nv-s1)", color: "var(--nv-ink)" }}>
             <X size={15} />
           </button>
         </div>
       ) : (
-        <button type="button" onClick={() => file.current?.click()} className="w-full h-20 rounded-2xl flex items-center justify-center gap-2 text-sm text-zinc-400 bg-[var(--nv-control)] border border-dashed border-[var(--nv-line-strong)]">
+        <button type="button" onClick={() => file.current?.click()} className="w-full h-20 rounded-2xl flex items-center justify-center gap-2 text-[15px] text-zinc-400 bg-[var(--nv-control)] border border-dashed border-[var(--nv-line-strong)]">
           <Plus size={16} /> Photo from device
         </button>
       )}

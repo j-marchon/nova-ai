@@ -1,5 +1,6 @@
 import { useMotionValue } from "./motion/hooks.js";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { peekThumb, thumbable, thumbFor } from "../lib/thumbs.js";
 import { acquireUrl, isVideo, peekUrl, releaseUrl } from "../lib/video.js";
 import { Button } from "./ui.jsx";
 
@@ -145,88 +146,38 @@ export function LoopVideo({ src, className = "", style, start, end, active = tru
   );
 }
 
-/* ---------- small copies for small circles ----------
-
-   Pictures are stored at up to 640px, and an avatar beside a name is drawn
-   at 16 to 56. Each one shown that way was decoded whole, about 1.6MB of
-   pixels for a dot, and a phone's renderer runs out of memory long before
-   a desktop's. A small copy, cut square from the middle the way the circle
-   shows it, is made once per picture and size and kept as an object URL.
-   Still JPEG and PNG only: a GIF or a video would stop moving. Until it is
-   ready, and wherever the browser cannot make one, the original is shown.
-   What is stored, exported and backed up is never touched. */
-const thumbs = new Map(); // src -> Map(px -> { url, wait })
-const THUMBS_MAX = 300;
-const thumbable = (src) =>
-  typeof src === "string" && src.length > 12000 && (src.startsWith("data:image/jpeg") || src.startsWith("data:image/png"));
-
-async function makeThumb(src, px) {
-  /* the load event rather than decode(), which waits for a frame to be
-     drawn and so never settles while the WebView is not drawing */
-  const img = new Image();
-  await new Promise((res, rej) => {
-    img.onload = res;
-    img.onerror = rej;
-    img.src = src;
-  });
-  const w = img.naturalWidth;
-  const h = img.naturalHeight;
-  const s = Math.min(w, h);
-  if (!s || s <= px * 1.25) return null; // already small: nothing to gain
-  const bmp = await createImageBitmap(img, (w - s) / 2, (h - s) / 2, s, s, { resizeWidth: px, resizeHeight: px, resizeQuality: "high" });
-  const canvas = document.createElement("canvas");
-  canvas.width = px;
-  canvas.height = px;
-  canvas.getContext("2d").drawImage(bmp, 0, 0);
-  bmp.close?.();
-  const blob = await new Promise((r) => canvas.toBlob(r, "image/webp", 0.86));
-  return blob ? URL.createObjectURL(blob) : null;
-}
-
-function thumbFor(src, px) {
-  let sizes = thumbs.get(src);
-  if (!sizes) {
-    if (thumbs.size >= THUMBS_MAX) {
-      const [oldest, old] = thumbs.entries().next().value;
-      for (const t of old.values()) if (t.url) URL.revokeObjectURL(t.url);
-      thumbs.delete(oldest);
-    }
-    sizes = new Map();
-    thumbs.set(src, sizes);
-  }
-  let t = sizes.get(px);
-  if (!t) {
-    t = { url: null, wait: null };
-    t.wait = makeThumb(src, px).then((url) => (t.url = url)).catch(() => null);
-    sizes.set(px, t);
-  }
-  return t;
-}
-
-const canThumb = () => typeof createImageBitmap === "function" && typeof document !== "undefined";
-
-export function useThumb(src, px) {
-  const on = !!px && thumbable(src) && canThumb();
-  const [url, setUrl] = useState(() => (on ? thumbs.get(src)?.get(px)?.url || null : null));
+/* The small copy of a still picture (lib/thumbs.js), and whether the copy
+   kept from last time is still being looked up. */
+function useSmall(src, px) {
+  const on = !!px && thumbable(src);
+  const read = () => { const t = on ? peekThumb(src, px) : null; return { src, url: t?.url || null, looking: on && (t ? t.looking : !!globalThis.indexedDB) }; };
+  const [state, setState] = useState(read);
   useEffect(() => {
-    if (!on) { setUrl(null); return; }
+    if (!on) { setState((was) => (was.url || was.looking ? read() : was)); return; }
     let alive = true;
     const t = thumbFor(src, px);
-    if (t.url) setUrl(t.url);
-    else { setUrl(null); t.wait.then((u) => { if (alive) setUrl(u || null); }); }
+    const sync = () => alive && setState((was) => (was.src === src && was.url === t.url && was.looking === t.looking ? was : { src, url: t.url, looking: t.looking }));
+    sync(); t.look.then(sync); t.wait.then(sync);
     return () => { alive = false; };
   }, [src, px, on]);
-  return url;
+  return state.src === src ? state : read();
 }
+
+// A small copy of `src`, `px` wide and high, as an object URL; null until it
+// is ready and wherever there is none (show the original then).
+export function useThumb(src, px) { return useSmall(src, px).url; }
+
+const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
 
 /* A stored picture of either kind: an <img> for images, LoopVideo for
    videos. Images decode off the main thread and wait until they are near
    the screen. `thumb`: the most pixels it is ever drawn at, for a small
-   copy (see above). */
+   copy. While a kept copy is looked up (a few ms) nothing is drawn, so the
+   full picture is not decoded only to be replaced. */
 export function Media({ src, alt = "", className = "", style, active, lazy = true, thumb }) {
-  const small = useThumb(thumb ? src : null, thumb);
+  const small = useSmall(thumb ? src : null, thumb);
   if (isVideo(src)) return <LoopVideo src={src} className={className} style={style} active={active} />;
-  return <img src={small || src} alt={alt} loading={lazy ? "lazy" : undefined} decoding="async" draggable={false} className={className} style={style} />;
+  return <img src={small.url || (small.looking ? BLANK : src)} alt={alt} loading={lazy ? "lazy" : undefined} decoding="async" draggable={false} className={className} style={style} />;
 }
 
 /* ============================================================

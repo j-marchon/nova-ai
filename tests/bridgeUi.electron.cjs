@@ -43,6 +43,9 @@ if (!process.versions.electron) {
    await wait('document.querySelector("#state").textContent === "Running" && !document.querySelector("#toggle").disabled');
    /* a phone asks: its code, approve, then block and unblock it */
    await wait('!document.querySelector("#pending-card").hidden && document.querySelector("#pending .code").textContent === "123456"');
+   /* a website that asks is named on its card, Nova's own app is not */
+   assert.deepEqual(await js('[...document.querySelectorAll("#pending small")].map(e=>/Asked by the website evil\\.example/.test(e.textContent))'),[false,true]);
+   await js('document.querySelector("[data-device=page][data-action=reject]").click()');
    await js('document.querySelector("[data-device][data-action=approve]").click()');
    await wait('document.querySelector("#pending-card").hidden && document.querySelector("#sessions [data-action=block]")');
    assert.equal(await js('document.querySelector("#n-dev").textContent'),'1');

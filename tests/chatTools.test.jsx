@@ -13,7 +13,10 @@ import { emptyData } from "../src/lib/data.js";
 import { ChatPage } from "../src/pages/ChatPage.jsx";
 import { StreamingBubble } from "../src/pages/chat/StreamingBubble.jsx";
 import { createStreamStore } from "../src/pages/chat/streamStore.js";
-import { HistoryPage } from "../src/pages/HistoryPage.jsx";
+import { CommandMenu } from "../src/components/shell/CommandMenu.jsx";
+import { describer, newestFirst } from "../src/components/shell/chats.js";
+import { toasts } from "../src/lib/toast.js";
+import { ChatsList } from "./chatsList.jsx";
 import { resetStorageForTests } from "../src/lib/storage.js";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -131,26 +134,31 @@ describe("History", () => {
   });
 
   it("searches chats by what was said in them, and shows a branch's title", async () => {
-    await mount(<Harness initial={seed()} render={(data, update) => <HistoryPage data={data} update={update} openChat={() => {}} />} />);
+    await mount(<Harness initial={seed()} render={(data, update) => <ChatsList data={data} update={update} />} />);
     expect(host.textContent).toContain("Mira (Branch: Vault)");
-    const box = host.querySelector("input[placeholder='Search chats']");
+    const opened = [];
+    await mount(<Harness key="search" initial={seed()} render={(data) => <CommandMenu data={data} chats={newestFirst(data.chats)} about={describer(data)} go={{ openChat: (id) => opened.push(id) }} onClose={() => {}} />} />);
+    const box = document.querySelector("input[role='combobox']");
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
     await act(async () => { setter.call(box, "stair"); box.dispatchEvent(new Event("input", { bubbles: true })); });
     await flush();
-    expect(host.textContent).toContain("The vault key is under the stair.");
-    expect(host.textContent).not.toContain("Line 1");
+    const found = document.querySelector("[role='listbox']");
+    expect(found.textContent).toContain("The vault key is under the stair.");
+    expect(found.textContent).not.toContain("Line 1");
+    await act(async () => box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(opened).toEqual(["k2"]);
   });
 
   it("shows a reply's words in the list, not its tags", async () => {
     const data = seed();
     data.chats[0].messages[0].content = '<style>.a{color:red}</style><side name="Liss">"Dex won."</side> *She has 2 < 3 left.*<!-- note -->';
-    await mount(<Harness initial={data} render={(d, update) => <HistoryPage data={d} update={update} openChat={() => {}} />} />);
+    await mount(<Harness initial={data} render={(d, update) => <ChatsList data={d} update={update} />} />);
     expect(host.textContent).toContain('"Dex won." She has 2 < 3 left.');
     expect(host.textContent).not.toMatch(/side name|color:red|note/);
   });
 
   it("imports a SillyTavern chat for a card you have", async () => {
-    await mount(<Harness initial={seed()} render={(data, update) => <HistoryPage data={data} update={update} openChat={() => {}} />} />);
+    await mount(<Harness initial={seed()} render={(data, update) => <ChatsList data={data} update={update} />} />);
     const jsonl = [
       { user_name: "Ana", character_name: "Mira", create_date: "2026-01-01T00:00:00Z", chat_metadata: {} },
       { name: "Mira", is_user: false, is_system: false, send_date: "2026-01-01T00:00:00Z", mes: "Imported hello." },
@@ -162,18 +170,18 @@ describe("History", () => {
     await flush();
     expect(Harness.data.chats).toHaveLength(5);
     expect(Harness.data.chats[4].messages.map((m) => m.content)).toEqual(["Imported hello.", "Imported reply."]);
-    expect(host.textContent).toContain("Imported 2 messages with Mira.");
+    expect(toasts.get().at(-1).text).toContain("Imported 2 messages with Mira.");
   });
 
   it("explains an import whose character is missing", async () => {
-    await mount(<Harness initial={seed()} render={(data, update) => <HistoryPage data={data} update={update} openChat={() => {}} />} />);
+    await mount(<Harness initial={seed()} render={(data, update) => <ChatsList data={data} update={update} />} />);
     const jsonl = [{ user_name: "Ana", character_name: "Nobody" }, { name: "Nobody", is_user: false, mes: "Hi." }].map((o) => JSON.stringify(o)).join("\n");
     const input = host.querySelector("[data-testid='chat-import-input']");
     Object.defineProperty(input, "files", { value: [new File([jsonl], "chat.jsonl")], configurable: true });
     await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
     await flush();
     expect(Harness.data.chats).toHaveLength(4);
-    expect(host.textContent).toContain("Import their card first");
+    expect(toasts.get().at(-1).text).toContain("Import their card first");
   });
 });
 
@@ -230,5 +238,24 @@ describe("the head over a reply being written", () => {
     expect(await heads("The rain picks up.", { voiced: true })).toEqual([]);
     expect(await heads("Hello.", { voiced: true, streamSpeaker: { name: "Mira" } })).toEqual(["Mira"]);
     expect(await heads("The rain picks up.\n\n**Mira:** Sit down.", { voiced: true })).toEqual(["Mira"]);
+  });
+});
+
+describe("dates and damage in a SillyTavern chat file", () => {
+  const line = (send_date, mes = "Hi") => JSON.stringify({ name: "Mira", is_user: false, mes, send_date });
+  const at = (...dates) => readChatJsonl(dates.map((d) => line(d)).join("\n")).messages.map((m) => m.at);
+  it("reads every way SillyTavern has written them", () => {
+    expect(at(1690000000000, "1690000000001", "2024-07-12T01:31:37.123Z", "June 19, 2023 2:20pm", "2024-07-12@01h31m37s123ms", "2024-7-12@01h31m37s", "2024-6-5 @14h 56m 50s 682ms")).toEqual([
+      1690000000000, 1690000000001, Date.UTC(2024, 6, 12, 1, 31, 37, 123), new Date(2023, 5, 19, 14, 20).getTime(),
+      Date.UTC(2024, 6, 12, 1, 31, 37, 123), Date.UTC(2024, 6, 12, 1, 31, 37), Date.UTC(2024, 5, 5, 14, 56, 50, 682),
+    ]);
+  });
+  it("gives an unreadable date the time of the message before", () => {
+    expect(at(1690000000000, "soon")).toEqual([1690000000000, 1690000000000]);
+  });
+  it("skips a damaged line and says how many", () => {
+    const r = readChatJsonl([line(1, "One"), '{"mes": "cut of', line(2, "Two")].join("\n"));
+    expect(r.messages.map((m) => m.content)).toEqual(["One", "Two"]);
+    expect(r.skipped).toBe(1);
   });
 });

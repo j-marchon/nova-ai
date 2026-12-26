@@ -178,7 +178,7 @@ describe("the versions sheet", () => {
 
     /* the hidden message is marked; the kept thinking opens */
     expect(host.querySelector("[data-hidden-mark]")).not.toBeNull();
-    const thought = button((b) => b.textContent === "Thought for 3s");
+    const thought = button((b) => b.textContent === "Thought for 3 s");
     expect(host.textContent).not.toContain("Think it over.");
     await act(async () => thought.click());
     expect(host.textContent).toContain("Think it over.");

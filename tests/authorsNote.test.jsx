@@ -205,7 +205,7 @@ describe("Author's Note ChatPage UI", () => {
     updatedAt: Date.now(),
   };
 
-  it("opens the note from the chat's Quick tweaks tab and edits it", async () => {
+  it("opens the note from the chat's Notes page and edits it", async () => {
     let currentData = {
       ...emptyData,
       characters: [mira],
@@ -234,15 +234,15 @@ describe("Author's Note ChatPage UI", () => {
     await mount(<TestHost />);
     await flush();
 
-    // the ⋮ menu in the header, then its Notes tab
-    await act(async () => host.querySelector("button[aria-label='Chat settings']").click());
+    // the message box's plus menu, then Notes
+    await act(async () => host.querySelector("button[aria-label='More options']").click());
     await flush();
-    const row = [...host.querySelectorAll("button")].find((b) => b.textContent === "Quick tweaks");
+    const row = [...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Notes"));
     expect(row).toBeDefined();
     await act(async () => row.click());
     await flush();
 
-    const modalBody = document.querySelector(".nv-sheet-body");
+    const modalBody = document.querySelector('[role="dialog"][aria-label="Notes"]');
     expect(modalBody).not.toBeNull();
     expect(modalBody.textContent).not.toContain("Placed");
     expect(modalBody.textContent).not.toContain("Sent as");
@@ -304,12 +304,12 @@ describe("Author's Note ChatPage UI", () => {
     });
     await flush();
 
-    const modalBody = document.querySelector(".nv-sheet-body");
+    const modalBody = document.querySelector('[role="dialog"][aria-label="Notes"]');
     expect(modalBody).not.toBeNull();
     expect(modalBody.querySelector("textarea").value).toBe("Be descriptive and slow-paced.");
   });
 
-  it("allows switching between Look, Memory, and Note tabs in Chat settings", async () => {
+  it("has Memory in the chat's settings, and no Notes there", async () => {
     let currentData = {
       ...emptyData,
       characters: [mira],
@@ -338,7 +338,6 @@ describe("Author's Note ChatPage UI", () => {
     await mount(<TestHost />);
     await flush();
 
-    // Open chat settings via cog
     const cogBtn = host.querySelector("button[aria-label='Chat settings']");
     expect(cogBtn).not.toBeNull();
 
@@ -347,21 +346,9 @@ describe("Author's Note ChatPage UI", () => {
     });
     await flush();
 
-    expect(host.textContent).toContain("Chat settings");
-
-    // the Notes tab holds the author's note
-    const noteTab = [...host.querySelectorAll("button[aria-pressed]")].find((r) => r.textContent === "Quick tweaks");
-    expect(noteTab).toBeDefined();
-
-    await act(async () => {
-      noteTab.click();
-    });
-    await flush();
-
-    expect(host.textContent).toContain("Save preset");
-
-    // Click Memory tab in Segmented
-    const memoryTab = [...host.querySelectorAll("button[aria-pressed]")].find((r) => r.textContent.includes("Memory"));
+    const panelRow = (name) => [...document.querySelectorAll(".nv-chat-panel button")].find((r) => r.textContent.startsWith(name));
+    expect(panelRow("Notes")).toBeUndefined();
+    const memoryTab = panelRow("Memory");
     expect(memoryTab).toBeDefined();
 
     await act(async () => {
@@ -369,6 +356,6 @@ describe("Author's Note ChatPage UI", () => {
     });
     await flush();
 
-    expect(host.textContent).toContain("Story so far");
+    expect(document.body.textContent).toContain("Story so far");
   });
 });

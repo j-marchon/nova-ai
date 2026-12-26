@@ -39,19 +39,18 @@ export function UniverseMenu({
       ))}
     </ScrollTabs>
   );
-  return (
-    <Modal title={title} onClose={onClose} fixed head={head}>
-      <div data-testid="universe-hub" data-tab={at}>
-        {at === "stats" && (
-          <Stats key={who} people={people} who={who} onWho={onWho} state={state} userName={userName} onSave={onSaveStats} onAddStat={onAddStat} />
-        )}
-        {at === "world" && (
-          <WorldPanel universe={universe} chat={chat} lead={lead} busy={worldBusy} news={news} onLead={onLead} onNarrate={onNarrate} onGo={onGo} />
-        )}
-        {at === "cast" && cast}
-      </div>
-    </Modal>
+  const body = (
+    <div data-testid="universe-hub" data-tab={at}>
+      {at === "stats" && (
+        <Stats key={who} people={people} who={who} onWho={onWho} state={state} userName={userName} onSave={onSaveStats} onAddStat={onAddStat} />
+      )}
+      {at === "world" && (
+        <WorldPanel universe={universe} chat={chat} lead={lead} busy={worldBusy} news={news} onLead={onLead} onNarrate={onNarrate} onGo={onGo} />
+      )}
+      {at === "cast" && cast}
+    </div>
   );
+  return <Modal title={title} onClose={onClose} fixed head={head}>{body}</Modal>;
 }
 
 /* the numbers as tiles: money first, other money, then stats */

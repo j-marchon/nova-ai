@@ -1,8 +1,9 @@
 import { enter, respond } from "../../components/motion/runtime.js";
 import { memo, useMemo, useRef, useLayoutEffect, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, EyeOff, FastForward, Gamepad2, Languages, MoreHorizontal, Pencil, Play, RefreshCw, RotateCcw, Smartphone, Trash2, Wand2, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Copy, EyeOff, Gamepad2, Languages, MoreHorizontal, Pencil, RefreshCw, RotateCcw, Smartphone, X } from "lucide-react";
+import { ErrorBoundary } from "../../components/ErrorBoundary.jsx";
 import { RP } from "../../components/RP.jsx";
-import { Button, Skeleton } from "../../components/ui.jsx";
+import { Skeleton } from "../../components/ui.jsx";
 import { short } from "../../lib/api.js";
 import { swipeIndex, swipeList } from "../../lib/swipes.js";
 import { joinContinuation } from "../../lib/text.js";
@@ -10,7 +11,7 @@ import { manyVoices, voiceSegments } from "../../lib/storyVoice.js";
 import { StoryText, TurnStats } from "./StoryText.jsx";
 import { KitGame, cardStyle, resultOf } from "./Game.jsx";
 import { isMoveCard } from "../../lib/play.js";
-import { EditableBubble, MessageImages, VoiceHead } from "./bubbles.jsx";
+import { EditableBubble, MessageImages, Voice } from "./bubbles.jsx";
 import { useStream } from "./streamStore.js";
 
 /* ---------- one message ----------
@@ -64,7 +65,7 @@ function Thought({ m, display, depth }) {
         className="inline-flex gap-1.5 items-center py-1"
         style={{ opacity: .6 }}
       >
-        <span className="text-[11px]">{secs ? `Thought for ${secs}s` : "Thinking"}</span>
+        <span className="text-xs">{secs ? `Thought for ${secs} s` : "Thinking"}</span>
         <ChevronDown size={12} className="nv-chevron" data-open={open ? "1" : "0"} />
       </button>
       {open && (
@@ -79,12 +80,13 @@ function Thought({ m, display, depth }) {
 }
 
 export const MessageRow = memo(function MessageRow(props) {
-  return props.continuing ? <LiveRow {...props} /> : <RowBody {...props} />;
+  /* one message that cannot be drawn leaves the rest of the chat alone */
+  return <ErrorBoundary inline resetKey={props.m}>{props.continuing ? <LiveRow {...props} /> : <RowBody {...props} />}</ErrorBoundary>;
 });
 
 function RowBody({
   m, depth, look, avSrc, avName, label, voiced, editing, anyEditing, isLast, busy,
-  swipeable, highlight, translation, speaking, greetIdx, greetCount, greetLabel, actions, phone, phoneBusy, playLive, turn,
+  swipeable, highlight, translation, speaking, greetIdx, greetCount, greetLabel, actions, phone, phoneBusy, playLive, turn, run = false,
 }) {
   const rowRef = useRef(null);
   /* touch: a tap on the bubble flips the button row (the newest message starts shown, the rest hidden) */
@@ -115,26 +117,22 @@ function RowBody({
     tabIndex: 0,
     role: "group",
     "aria-label": `${label} message`,
-    onContextMenu: (event) => { event.preventDefault(); if (!anyEditing) actions.openMenu(m); },
+    onContextMenu: (event) => { event.preventDefault(); if (!anyEditing) actions.openMenu(m, { x: event.clientX, y: event.clientY }); },
     onKeyDown: (event) => {
       if (event.target !== event.currentTarget || anyEditing) return;
       if (event.key === "Enter" || event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-        event.preventDefault(); actions.openMenu(m);
+        event.preventDefault(); actions.openMenu(m, event.currentTarget);
       }
     },
   };
   const isSystemMsg = m.role === "system";
-  const bubbleCls = `nv-msg px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap ${
-    m.role === "user" ? "rounded-tr-sm" : isSystemMsg ? "rounded-tl-sm italic" : "rounded-tl-sm"
-  }`;
+  const mine = m.role === "user";
+  const bubbleCls = `nv-msg whitespace-pre-wrap ${isSystemMsg ? "italic" : ""}`;
   const bubbleStyle = {
     background: m.role === "user" ? look.userBubbleBg : look.aiBubbleBg,
     color: m.role === "user" ? look.userBubbleFg : look.aiBubbleFg,
-    border: `1px ${isSystemMsg ? "dashed" : "solid"} ${look.bubbleBorder}`,
-    outline: undefined,
-    outlineOffset: speaking ? "3px" : undefined,
+    border: isSystemMsg ? "1px dashed var(--nv-line-strong)" : undefined,
   };
-  const dropShadow = look.hasBg ? { filter: "none" } : {};
   /* not the newest row: a finished reply replacing the stream must land at
      its real height, or the 120px estimate clamps the scroll to its top */
   const contained = !speaking && !highlight && !editing && !isLast;
@@ -162,13 +160,13 @@ function RowBody({
       {speaking && <span aria-label="Reading aloud" className="nv-breathe w-1.5 h-1.5 rounded-full bg-[var(--nv-ink)]" />}
       {m.hidden && (
         <span role="img" aria-label="Hidden from AI" title="Hidden from AI" className="text-[var(--nv-faint)]" data-hidden-mark="">
-          <EyeOff size={11} />
+          <EyeOff size={13} />
         </span>
       )}
       {m.via && (
         <span
           title={`Written by ${m.via}, not the selected model`}
-          className="text-[10px] px-1.5 py-px rounded bg-zinc-900 text-zinc-100"
+          className="nv-meta"
         >
           via {short(m.via)}
         </span>
@@ -177,23 +175,36 @@ function RowBody({
   );
   /* text nobody speaks (no voice, no narrator) shows only its bubble, not the universe's name */
   const unvoiced = voiced && m.role === "assistant" && !m.speaker && !segs?.some((x) => x.name);
-  const bareMarks = speaking || m.hidden || m.via ? <div className="nv-msg-head flex items-center gap-2 mb-1.5 px-0.5 w-full">{marks}</div> : null;
+  const marked = speaking || m.hidden || m.via ? marks : null;
   const firstVoice = split ? segs.findIndex((x) => !x.card) : -1;
+  const voiceBefore = (i) => segs.slice(0, i).reverse().find((x) => !x.card)?.name;
 
-  /* the button row: every message has it (hover on a pointer, tap on touch); regenerate and continue only on the newest */
-  const quick = [];
-  if (!busy && !anyEditing) {
-    if (isLast && m.role === "assistant") {
-      quick.push({ icon: RefreshCw, label: "Regenerate", run: () => actions.regenerate(m) });
-      quick.push({ icon: Wand2, label: "Regenerate with a note", run: () => actions.regenNote(m) });
-      quick.push({ icon: Play, label: "Continue this reply", run: () => actions.continueMsg(m) });
-    }
-    quick.push({ icon: Pencil, label: "Edit", run: () => actions.edit(m) });
-    if (isLast) quick.push({ icon: FastForward, label: "Continue the story", run: () => actions.continueStory() });
-    else quick.push({ icon: MoreHorizontal, label: "More", run: () => actions.openMenu(m) });
-    quick.push({ icon: Trash2, label: "Delete", danger: true, run: () => actions.askDelete(m) });
-  }
+  /* the tools: always under the newest message, on hover, focus or a tap under the others */
+  const tools = busy || anyEditing ? [] : [
+    ...(isLast && m.role === "assistant" ? [{ icon: RefreshCw, label: "Regenerate", run: () => actions.regenerate(m) }] : []),
+    { icon: Pencil, label: "Edit", run: () => actions.edit(m) },
+    { icon: Copy, label: "Copy", run: () => actions.copy(m) },
+    { icon: MoreHorizontal, label: "More", run: (e) => actions.openMenu(m, e.currentTarget) },
+  ];
   const versions = swipeList(m).length;
+
+  const content = outcome ? (
+    <Outcome m={m} press={bubbleProps} actions={actions} />
+  ) : bare ? null : editing ? (
+    <EditableBubble
+      key={`edit-${m.id}`}
+      text={m.content}
+      at={editing.at}
+      className="nv-msg-edit"
+      onSave={actions.saveEdit}
+      onCancel={actions.cancelEdit}
+    />
+  ) : (
+    <div {...bubbleProps} className={bubbleCls} style={bubbleStyle}>
+      {extras}
+      {m.content ? body(m.content) : null}
+    </div>
+  );
 
   return (
     <div
@@ -202,94 +213,73 @@ function RowBody({
       data-msg-id={m.id}
       data-chat-message="1"
       data-role={m.role}
+      data-run={run && !split ? "1" : undefined}
       data-highlight={highlight ? "1" : undefined}
-      className={`nv-bubble group flex flex-col ${m.role === "user" ? "items-end" : "items-start"} ${
-        highlight ? "rounded-2xl" : ""
-      }`}
-      style={{
-        ...(contained ? { contentVisibility: "auto", containIntrinsicSize: "auto 120px" } : null),
-        ...(highlight ? { outline: "2px solid var(--nv-ink)", outlineOffset: "3px" } : null),
-      }}
+      className="nv-bubble"
+      style={contained ? { contentVisibility: "auto", containIntrinsicSize: "auto 120px" } : undefined}
     >
-      {/* name row above the bubble, so the text gets the full width */}
-      {!split && !bare && !outcome && (unvoiced ? bareMarks : (
-        <VoiceHead src={avSrc} name={avName} label={label} mine={m.role === "user"} onOpen={m.role === "user" ? actions.openStats("") : null}>{marks}</VoiceHead>
-      ))}
-      <div className={`w-full max-w-full min-w-0 flex flex-col ${m.role === "user" ? "items-end" : "items-start"}`}>
-        <div className={`nv-bubble-box relative max-w-full min-w-0 ${editing || split ? "w-full" : ""}`} style={m.hidden && !editing ? { opacity: .5 } : undefined}>
-          {outcome ? (
-            <Outcome m={m} press={bubbleProps} actions={actions} />
-          ) : bare ? null : editing ? (
-            /* The same bubble, made editable in place: same padding, radius,
-               type and width, so every word stays exactly where it was. */
-            <EditableBubble
-              key={`edit-${m.id}`}
-              text={m.content}
-              at={editing.at}
-              className="nv-msg-edit"
-              onSave={actions.saveEdit}
-              onCancel={actions.cancelEdit}
-            />
-          ) : split ? (
-            <div className="nv-voices w-full space-y-3">
-              {segs.map((seg, i) => seg.card ? (
-                <div key={i} className="nv-voice-card w-full min-w-0">{body(seg.text)}</div>
-              ) : (
-                <div key={i} className="nv-voice w-full flex flex-col items-start min-w-0" data-voice={seg.name || ""}>
-                  {!seg.name && voiced ? (i === firstVoice ? bareMarks : null) : <VoiceHead
-                    src={seg.name ? actions.picOf(seg.name) : avSrc}
+        <div className="nv-bubble-box" data-dim={m.hidden && !editing ? "1" : undefined}>
+          {split ? (
+            <div className="nv-voices">
+              {segs.map((seg, i) => {
+                if (seg.card) return <div key={i} className="nv-voice" data-wide="1"><div className="nv-voice-pic" /><div className="nv-voice-body nv-voice-card">{body(seg.text)}</div></div>;
+                const silent = !seg.name && voiced;
+                return (
+                  <Voice
+                    key={i}
+                    src={silent ? null : seg.name ? actions.picOf(seg.name) : avSrc}
                     name={seg.name || avName}
                     label={seg.name || label}
+                    head={!silent && (i === firstVoice || voiceBefore(i) !== seg.name)}
                     onPick={seg.name ? actions.castPic(seg.name) : null}
                     onOpen={seg.name ? actions.openStats(seg.name) : null}
+                    marks={i === firstVoice ? marked : null}
+                    data-voice={seg.name || ""}
                   >
-                    {i === firstVoice ? marks : null}
-                  </VoiceHead>}
-                  <div {...bubbleProps} className={`${bubbleCls} max-w-full`} style={bubbleStyle}>
-                    {i === firstVoice ? extras : null}
-                    {body(seg.text, seg.name)}
-                  </div>
-                </div>
-              ))}
+                    <div {...bubbleProps} className={bubbleCls} style={bubbleStyle}>
+                      {i === firstVoice ? extras : null}
+                      {body(seg.text, seg.name)}
+                    </div>
+                  </Voice>
+                );
+              })}
             </div>
-          ) : (
-            <div {...bubbleProps} className={bubbleCls} style={bubbleStyle}>
-              {extras}
-              {m.content ? body(m.content) : null}
-            </div>
+          ) : content && (
+            <Voice src={avSrc} name={avName} label={label} mine={mine} wide={!!editing} head={!run && !unvoiced && !outcome} onOpen={mine ? actions.openStats("") : null} marks={outcome ? null : marked}>
+              {content}
+            </Voice>
           )}
+        </div>
+        <div className="nv-under">
           {/* what this message put on the phone; tap to open it */}
           {(phone || phoneBusy) && !editing && (
             <button
               type="button"
               onClick={() => actions.openPhone?.()}
-              className="nv-phone-chip -my-1.5 inline-flex items-center gap-1.5 min-h-[44px] px-1 text-[11px] text-[var(--nv-muted)] hover:text-[var(--nv-ink)]"
+              className="nv-phone-chip inline-flex items-center gap-1.5 min-h-[44px] px-1 text-[13px] text-[var(--nv-muted)] hover:text-[var(--nv-ink)]"
               data-testid="phone-chip"
             >
-              <Smartphone size={12} aria-hidden className={phoneBusy ? "nv-breathe" : ""} />
+              <Smartphone size={14} aria-hidden className={phoneBusy ? "nv-breathe" : ""} />
               <span className="truncate">{phoneBusy ? "Phone updating…" : phone}</span>
             </button>
           )}
           {/* translation display */}
           {translation && (
             <div
-              data-motion-state={translation.loading ? "loading" : translation.error ? "error" : "ready"} className="nv-fade mt-1.5 px-3 py-2 rounded-2xl text-xs border border-[var(--nv-edge-ink)]"
-              style={{
-                background: "var(--nv-control)",
-              }}
+              data-motion-state={translation.loading ? "loading" : translation.error ? "error" : "ready"} className="nv-translation nv-fade"
             >
-              <div className="flex items-center justify-between text-[11px] text-zinc-400 font-medium mb-1">
-                <span className="flex items-center gap-1 text-[var(--acc)] font-mono text-[11px]">
-                  <Languages size={12} className="shrink-0" />
+              <div className="flex items-center justify-between nv-meta mb-1">
+                <span className="flex items-center gap-1.5">
+                  <Languages size={14} className="shrink-0" />
                   [Translated: {translation.sourceLang || "auto"} &rarr; {translation.targetLang || "en"}]
                 </span>
                 <button
                   onClick={() => actions.toggleTranslate(m)}
-                  className="text-zinc-500 hover:text-zinc-300 p-0.5 rounded "
+                  className="nv-tool -mr-1.5"
                   title="Hide translation"
                   aria-label="Hide translation"
                 >
-                  <X size={12} />
+                  <X size={14} />
                 </button>
               </div>
               {translation.loading ? (
@@ -300,100 +290,47 @@ function RowBody({
               ) : translation.error ? (
                 <p className="text-zinc-100">{translation.error}</p>
               ) : (
-                <div className="leading-relaxed whitespace-pre-wrap text-zinc-200">
+                <div className="whitespace-pre-wrap">
                   {translation.translatedText}
                 </div>
               )}
             </div>
           )}
 
-        </div>
-
         {/* what this turn moved, person by person (play.js playState turns) */}
-        {turn?.length > 0 && !editing && <TurnStats turn={turn} actions={actions} fresh={live} end={m.role === "user"} />}
+        {turn?.length > 0 && !editing && <TurnStats turn={turn} actions={actions} fresh={live} end={mine} />}
 
         {/* opening scenarios — only under an untouched opening */}
         {greetCount > 0 && (
-          <div className="nv-fade flex items-center gap-1 mt-2">
-            <button
-              onClick={() => actions.pickGreeting((greetIdx - 1 + greetCount) % greetCount)}
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-[var(--nv-control)] "
-              style={dropShadow}
-              aria-label="Previous opening"
-            >
-              <ChevronLeft size={14} />
+          <div className="nv-openings nv-fade">
+            <button type="button" className="nv-tool" onClick={() => actions.pickGreeting((greetIdx - 1 + greetCount) % greetCount)} aria-label="Previous opening"><ChevronLeft size={16} /></button>
+            <button type="button" className="nv-tool nv-tool--text" onClick={() => actions.showGreetings()}>
+              <span className="truncate">{greetLabel}</span>
+              <span className="nv-num">{greetIdx + 1}/{greetCount}</span>
             </button>
-            <button
-              onClick={() => actions.showGreetings()}
-              className="px-2.5 py-1 rounded-full border border-[var(--nv-edge-ink)] bg-[var(--nv-control)] hover:bg-[var(--nv-control)] text-[11px] text-zinc-300  max-w-48 truncate"
-              style={look.blurChips ? { } : {}}
-            >
-              {greetLabel}
-              <span className="text-zinc-500 ml-1.5">{greetIdx + 1}/{greetCount}</span>
-            </button>
-            <button
-              onClick={() => actions.pickGreeting((greetIdx + 1) % greetCount)}
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-[var(--nv-control)] "
-              style={dropShadow}
-              aria-label="Next opening"
-            >
-              <ChevronRight size={14} />
-            </button>
+            <button type="button" className="nv-tool" onClick={() => actions.pickGreeting((greetIdx + 1) % greetCount)} aria-label="Next opening"><ChevronRight size={16} /></button>
           </div>
         )}
 
-        {quick.length > 0 && (
-          <div data-open={isLast !== flip ? "1" : "0"} className={`nv-message-actions nv-fade flex items-center gap-0.5 mt-1.5 ${m.role === "user" ? "flex-row-reverse" : ""}`}>
+        {tools.length > 0 && (
+          <div data-open={isLast !== flip ? "1" : "0"} className="nv-message-actions">
             {swipeable && (
-              <div className="flex items-center mr-1.5" style={dropShadow}>
-                <Button
-                  variant="icon"
-                  size="sm"
-                  icon={ChevronLeft}
-                  onClick={() => actions.swipeBack(m)}
-                  disabled={swipeIndex(m) === 0}
-                  className="text-zinc-400"
-                  aria-label="Previous version"
-                />
+              <div className="nv-versions">
+                <button type="button" className="nv-tool" onClick={() => actions.swipeBack(m)} disabled={swipeIndex(m) === 0} aria-label="Previous version" data-tip="Previous version" data-key="←"><ChevronLeft size={17} /></button>
                 {versions > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => actions.showVersions(m)}
-                    className="text-[11px] text-zinc-400 hover:text-zinc-100 tabular-nums nv-version-count min-w-8 h-8 px-1 text-center rounded-lg"
-                    aria-label={`Version ${swipeIndex(m) + 1} of ${versions}. All versions`}
-                    title="All versions"
-                  >
-                    {swipeIndex(m) + 1}/{versions}
+                  <button type="button" onClick={() => actions.showVersions(m)} className="nv-tool nv-tool--text nv-version-count" aria-label={`Version ${swipeIndex(m) + 1} of ${versions}. All versions`} data-tip="All versions">
+                    <span className="nv-num">{swipeIndex(m) + 1}/{versions}</span>
                   </button>
                 )}
-                <Button
-                  variant="icon"
-                  size="sm"
-                  icon={ChevronRight}
-                  onClick={() => actions.swipeForward(m)}
-                  className="text-zinc-400"
-                  aria-label={swipeIndex(m) < versions - 1 ? "Next version" : "New version"}
-                  title={swipeIndex(m) < versions - 1 ? "Next version" : "Write a new version"}
-                />
+                <button type="button" className="nv-tool" onClick={() => actions.swipeForward(m)} aria-label={swipeIndex(m) < versions - 1 ? "Next version" : "New version"} data-tip={swipeIndex(m) < versions - 1 ? "Next version" : "Write a new version"} data-key="→"><ChevronRight size={17} /></button>
               </div>
             )}
-            {quick.map((a) => (
-              <Button
-                key={a.label}
-                variant="icon"
-                size="sm"
-                icon={a.icon}
-                onClick={a.run}
-                title={a.label}
-                aria-label={a.label}
-                className={a.danger ? "text-zinc-500 hover:bg-zinc-900" : "text-zinc-500"}
-                style={dropShadow}
-                {...(a.icon === Play ? { "data-glyph": "play" } : {})}
-              />
+            {tools.map((a) => (
+              <button key={a.label} type="button" className="nv-tool" onClick={a.run} aria-label={a.label} data-tip={a.label}><a.icon size={16} /></button>
             ))}
           </div>
         )}
-      </div>
+        </div>
     </div>
   );
 }
@@ -415,7 +352,7 @@ function Outcome({ m, press, actions }) {
           <Icon size={17} strokeWidth={3} aria-label={label} />
         </span>
         <div className="min-w-0 text-sm leading-snug">
-          <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-[var(--nv-muted)]"><Gamepad2 size={12} aria-hidden />{title || "Game"}</div>
+          <div className="flex items-center gap-1.5 text-xs text-[var(--nv-muted)]"><Gamepad2 size={13} aria-hidden />{title || "Game"}</div>
           <div className="font-medium">{ending || label}</div>
           {said && <div className="text-xs text-[var(--nv-muted)]">{said}</div>}
           {notes.length > 0 && (

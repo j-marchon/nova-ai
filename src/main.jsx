@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App.jsx";
 import { ErrorBoundary } from "./components/ErrorBoundary.jsx";
 import "./index.css";
+import "./styles/motion.css";
 import { loadSkin, storedSkin, wearSkin } from "./skins/skins.js";
 import { reconcileSkins } from "./skins/store.js";
 

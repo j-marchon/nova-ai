@@ -1,6 +1,14 @@
-import { Keyboard, Terminal, Zap } from "lucide-react";
-import { GUIDE_STEPS, GuideList } from "./StartGuide.jsx";
+import { useState } from "react";
+import { version } from "../../package.json";
+import { openCommand } from "../lib/command.js";
+import { isIOS } from "../lib/platform.js";
+import { shortVersion } from "../lib/updates.js";
 import { SUPPORT_URL } from "../skins/skins.js";
+import { DiagnosticsRow } from "./Diagnostics.jsx";
+import { Fold } from "./SettingRows.jsx";
+import { Shortcuts } from "./shell/Shortcuts.jsx";
+import { Block, NovaMark, Row } from "./ui.jsx";
+import { ChangelogList, UpdatePanel } from "./UpdatePanel.jsx";
 
 /* Ko-fi's mark: a white mug with a red heart */
 function KofiCup({ size = 22 }) {
@@ -13,6 +21,21 @@ function KofiCup({ size = 22 }) {
   );
 }
 
+/* the first steps, for someone who skipped them: [heading, lines] */
+const START = [
+  ["Connect a model", ["Add a key or sign in through Nova Bridge in Connection, then pick the chat model."]],
+  ["Get a character", ["Write one, import a card file or Chub, or let Fill with AI write it, all in Library."]],
+  ["Start a chat", [
+    "Open a character. Swipe a reply for another version, double-tap to edit.",
+    "People, in the + menu by the message box, adds side characters or ones from your library.",
+    "Your persona's phone follows the story. Open it from the chat.",
+  ]],
+  ["Stories and universes", [
+    "A story is one document the model keeps writing from where you stop.",
+    "A universe is a world with its own characters and places. Both are in Library.",
+  ]],
+];
+
 /* Nova Bridge, start to finish: [heading, lines] */
 const BRIDGE = [
   ["What it is", [
@@ -20,7 +43,7 @@ const BRIDGE = [
     "The computer and the Bridge must be running.",
   ]],
   ["Start it", [
-    "Desktop app: Settings → Nova Bridge → Start Bridge.",
+    "Desktop app: Settings → Connection → Start Bridge.",
     "Otherwise run bridgeStart.cmd (Windows) or bridgeStart.sh.",
   ]],
   ["Other devices", [
@@ -28,13 +51,13 @@ const BRIDGE = [
     "Away from home: Tailscale on both, signed in to the same account.",
   ]],
   ["Services", [
-    "Settings → Nova Bridge lists each one with Connect.",
+    "Settings → Connection lists each one with Connect.",
     "Claude, Antigravity, Hoplite, OpenCode and Kilo need their own tool installed and signed in on the computer.",
     "ChatGPT: turn on device code sign-in in its security settings first.",
     "Gemini: paste your gemini.google.com cookies (chat only).",
   ]],
   ["Use it", [
-    "Pick Nova Bridge and a model in Settings → Model.",
+    "Pick Nova Bridge and a model in Settings → Connection.",
   ]],
 ];
 
@@ -69,65 +92,50 @@ const SHORTCUTS = [
 
 /* a key or command beside what it does */
 const Pairs = ({ rows }) => (
-  <ul className="grid grid-cols-[max-content_1fr] items-baseline gap-x-3 gap-y-2 text-sm text-zinc-300 leading-snug">
-    {rows.map(([k, t]) => (
-      <li key={k} className="contents">
-        <kbd className="px-1.5 py-0.5 rounded-md nv-hair text-[11px] text-zinc-100 font-sans">{k}</kbd>
-        <span>{t}</span>
-      </li>
-    ))}
-  </ul>
+  <dl className="nv-pairs">
+    {rows.map(([k, t]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{t}</dd></div>)}
+  </dl>
 );
 
-const Head = ({ icon: Icon, children }) => <h2 className="flex items-center gap-2 text-sm font-medium text-zinc-100"><Icon size={15} strokeWidth={1.6} aria-hidden />{children}</h2>;
+const Lines = ({ parts }) => (
+  <div className="nv-help">
+    {parts.map(([h, lines]) => (
+      <div key={h}>
+        <p className="nv-set-strong">{h}</p>
+        <ul>{lines.map((t) => <li key={t}>{t}</li>)}</ul>
+      </div>
+    ))}
+  </div>
+);
 
-/* Settings → Info: the guide, Nova Bridge and shortcuts, under the Ko-fi button. */
-export function AboutPanel({ settings, onSettings, onGo }) {
-  const done = (settings?.guideDone || []).filter((id) => GUIDE_STEPS.some((s) => s.id === id));
+/* Settings → About */
+export function AboutPanel({ data, update }) {
+  const [keys, setKeys] = useState(false);
   return (
-    <div className="space-y-3">
-      <div className="nv-rise nv-block p-4 sm:p-5 flex flex-wrap items-center gap-4">
-        <p className="min-w-0 flex-1 basis-40 text-lg text-zinc-100 font-medium">Nova</p>
-        <a
-          href={SUPPORT_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="nv-kofi inline-flex basis-full sm:basis-auto justify-center items-center gap-2 min-h-12 py-2 px-5 rounded-full text-[15px] font-semibold leading-tight text-center"
-          /* inline: the light theme remaps text-white */
-          style={{ color: "#fff" }}
-        >
-          <KofiCup />
-          Support Nova on Ko-fi
-        </a>
-      </div>
-      <div className="nv-about-flow space-y-2 sm:space-y-0">
-        <section className="nv-rise nv-block p-4 sm:p-5 space-y-3 sm:mb-3" aria-label="Starting guide">
-          <div className="flex items-baseline justify-between gap-2">
-            <h2 className="text-sm font-medium text-zinc-100">Starting guide</h2>
-            <span className="text-[11px] text-zinc-500">{done.length} of {GUIDE_STEPS.length} done</span>
-          </div>
-          <GuideList done={done} onDone={(guideDone) => onSettings({ guideDone })} onGo={onGo} />
-        </section>
-        <section className="nv-rise nv-block p-4 sm:p-5 space-y-4 sm:mb-3" style={{ "--i": 1 }} aria-label="Nova Bridge">
-          <Head icon={Zap}>Nova Bridge</Head>
-          {BRIDGE.map(([h, lines]) => (
-            <div key={h} className="space-y-1.5">
-              <p className="text-sm text-zinc-100">{h}</p>
-              <ul className="space-y-1.5 text-sm text-zinc-300 leading-snug">
-                {lines.map((t) => <li key={t} className="flex gap-2"><span aria-hidden className="text-zinc-500">·</span><span>{t}</span></li>)}
-              </ul>
-            </div>
-          ))}
-        </section>
-        <section className="nv-rise nv-block p-4 sm:p-5 space-y-3 sm:mb-3" style={{ "--i": 2 }} aria-label="Slash commands">
-          <Head icon={Terminal}>Slash commands</Head>
-          <Pairs rows={COMMANDS} />
-        </section>
-        <section className="nv-rise nv-block p-4 sm:p-5 space-y-3 sm:mb-3" style={{ "--i": 3 }} aria-label="Shortcuts">
-          <Head icon={Keyboard}>Shortcuts</Head>
-          <Pairs rows={SHORTCUTS} />
-        </section>
-      </div>
-    </div>
+    <>
+      <Block>
+        <div className="nv-set-pad nv-about-top">
+          <NovaMark size={36} />
+          <p className="nv-set-strong">Nova {shortVersion(version)}</p>
+          {/* inline: the light theme remaps white text */}
+          <a href={SUPPORT_URL} target="_blank" rel="noopener noreferrer" className="nv-kofi" style={{ color: "#fff" }}>
+            <KofiCup />
+            Support Nova on Ko-fi
+          </a>
+        </div>
+        {!isIOS() && <UpdatePanel data={data} update={update} />}
+      </Block>
+      <Block title="Help">
+        <Fold label="Getting started"><Lines parts={START} /></Fold>
+        <Fold label="Nova Bridge help"><Lines parts={BRIDGE} /></Fold>
+        <Fold label="Slash commands"><Pairs rows={COMMANDS} /></Fold>
+        <Fold label="Mouse and typing"><Pairs rows={SHORTCUTS} /></Fold>
+        <Row label="Keyboard shortcuts" onClick={() => setKeys(true)} />
+        <Row label="Search everything" sub="Chats, characters, settings and actions" onClick={() => openCommand()} />
+        <DiagnosticsRow />
+      </Block>
+      <ChangelogList />
+      {keys && <Shortcuts onClose={() => setKeys(false)} />}
+    </>
   );
 }

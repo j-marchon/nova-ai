@@ -1,11 +1,13 @@
-import { layoutViewport, toLayout } from "../lib/uiScale.js";
+import { layoutRect, layoutViewport, toLayout } from "../lib/uiScale.js";
 import { Children, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { blurSwap, enter, MOTION, motionMode, set, stop, tween } from "./motion/runtime.js";
+import { blurSwap, MOTION, motionMode, set, stop, tween } from "./motion/runtime.js";
+import { popFrom } from "./motion/effects.js";
 import { useMotionValue } from "./motion/hooks.js";
 import { useSelectionMarker, useWheelScroll } from "./motion/navigation.js";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { Check, ChevronLeft, ChevronRight, Pencil, Trash2, X } from "lucide-react";
 import { Media } from "./media.jsx";
+import { ErrorBoundary } from "./ErrorBoundary.jsx";
 import { SEEN_KEY, modelsSeen } from "../lib/api.js";
 
 /* ============================================================
@@ -27,71 +29,166 @@ export function Avatar({ src, name, size = "w-12 h-12" }) {
    ones sitting next to a name, where even an empty circle is just clutter. */
 export const Pic = (p) => (p.src ? <Avatar {...p} /> : null);
 
-/* A picture shown big over a dimmed page, like a contact photo: the name under it,
-   a close button on top, a tap anywhere else (or Escape, or back) closes it. */
-export function PhotoPopup({ src, name, onClose }) {
-  const root = useRef(null);
-  useBackLayer(onClose, () => root.current);
+/* The photo's way between its small picture (0) and its place (1): one
+   transform that bends back up to 6 degrees halfway, while the small one's
+   crop and corners open up. Null when the small one is not on screen. */
+const BEND = [0, .17, .33, .5, .67, .83, 1];
+function bendFrames(frame, from) {
+  if (!from?.isConnected) return null;
+  const t = layoutRect(from.getBoundingClientRect()), f = layoutRect(frame.getBoundingClientRect()), view = layoutViewport();
+  if (!t.width || !f.width || !f.height || t.top + t.height < 0 || t.top > view.height || t.left + t.width < 0 || t.left > view.width) return null;
+  const s = Math.max(t.width / f.width, t.height / f.height);
+  const dx = t.left + t.width / 2 - f.left - f.width / 2, dy = t.top + t.height / 2 - f.top - f.height / 2;
+  const cutX = (f.width - t.width / s) / 2, cutY = (f.height - t.height / s) / 2;
+  const r = getComputedStyle(from).borderTopLeftRadius;
+  const round = Math.min((parseFloat(r) || 0) * (r.endsWith("%") ? t.width / 100 : 1), t.width / 2) / s;
+  return BEND.map((p) => {
+    const q = 1 - p;
+    return {
+      offset: p,
+      transform: `perspective(900px) translate(${dx * q}px, ${dy * q}px) rotateX(${(dy > 0 ? 6 : -6) * Math.sin(Math.PI * p)}deg) scale(${p + s * q})`,
+      clipPath: `inset(${cutY * q}px ${cutX * q}px round ${24 * p + round * q}px)`,
+    };
+  });
+}
+
+/* the picture can be drawn, or has had long enough to try */
+const pictureReady = (frame) => {
+  const img = frame.querySelector("img"), video = frame.querySelector("video");
+  const ready = img ? img.decode?.() : video && video.readyState < 2 ? new Promise((ok) => video.addEventListener("loadeddata", ok, { once: true })) : null;
+  return Promise.race([Promise.resolve(ready).catch(() => {}), new Promise((ok) => setTimeout(ok, 400))]);
+};
+
+/* Where a leaving surface goes. In Calm it only fades: tween() would put it
+   there at once, a jump just before the fade. */
+const away = (to) => (motionMode() === "full" ? to : {});
+
+/* A picture shown big over a dimmed page, like a contact photo, its name under
+   it. Close, a tap beside it, Escape or back closes it.
+   { src, name, onClose, from }: `from` is the small picture's element; the
+   photo bends out of it and back into it. Without it, it simply appears. */
+export function PhotoPopup({ src, name, onClose, from }) {
+  const root = useRef(null), frame = useRef(null), scrim = useRef(null), closeBtn = useRef(null);
+  const flight = useRef(null);
+  const closing = useRef(false);
+  const around = () => [scrim.current, ...root.current.querySelectorAll("[data-photo-side]")];
+  const close = ({ instant } = {}) => {
+    if (closing.current) return;
+    closing.current = true;
+    const el = frame.current;
+    if (instant || !el || motionMode() === "off" || document.visibilityState === "hidden" || !el.animate) { onClose(); return; }
+    for (const side of around()) tween(side, { opacity: 0, duration: MOTION.exit });
+    const going = flight.current?.playState === "running" ? flight.current : null;
+    const frames = going || motionMode() !== "full" ? null : bendFrames(el, from);
+    if (going) going.updatePlaybackRate(-1.45); // caught on its way in: back from where it is
+    else if (frames) flight.current = el.animate(frames, { duration: 220, direction: "reverse", easing: "cubic-bezier(.77, 0, .175, 1)", fill: "forwards" });
+    else { tween(el, { opacity: 0, ...away({ scale: .96 }), duration: MOTION.exit, onComplete: onClose }); return; }
+    flight.current.onfinish = () => onClose();
+  };
+  useBackLayer(close, () => root.current);
+  useLayoutEffect(() => {
+    const el = frame.current;
+    if (motionMode() === "off" || !el.animate) return;
+    let gone = false;
+    const seen = from?.style.visibility;
+    el.style.visibility = "hidden";
+    for (const side of around()) side.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMode() === "full" ? 220 : 100, easing: "ease-out" });
+    pictureReady(el).then(() => {
+      if (gone || closing.current) return;
+      el.style.visibility = "";
+      const frames = motionMode() === "full" ? bendFrames(el, from) : null;
+      if (!frames) { popFrom(el); return; }
+      from.style.visibility = "hidden"; // it is the one that flew out
+      const fly = flight.current = el.animate(frames, { duration: 320, easing: "cubic-bezier(.77, 0, .175, 1)", fill: "both" });
+      fly.onfinish = () => fly.cancel(); // it is in its place: nothing left running
+    });
+    return () => { gone = true; if (from) from.style.visibility = seen; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /* after useBackLayer, so the page is no longer inert when focus goes back */
+  useReturnFocus(() => closeBtn.current);
   return createPortal(
-    <div ref={root} className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-[10px] p-6 nv-fade" onClick={onClose} role="dialog" aria-label={name || "Picture"} data-testid="photo-popup">
-      <div className="nv-pop flex flex-col items-center gap-3 max-w-[min(92vw,30rem)]" onClick={(e) => e.stopPropagation()}>
-        <div className="w-full flex justify-end">
-          <Button type="button" variant="icon" icon={X} onClick={onClose} aria-label="Close" title="Close" className="rounded-full" />
+    <div className="fixed inset-0 z-[60]" data-motion-hold="" onClick={(e) => e.stopPropagation()}>
+      <div ref={scrim} className="nv-photo-scrim absolute inset-0" />
+      <div ref={root} role="dialog" aria-modal="true" aria-label={name || "Picture"} tabIndex={-1} data-testid="photo-popup" onClick={() => close()} className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 outline-none">
+        <div ref={frame} className="nv-photo" onClick={(e) => e.stopPropagation()}>
+          <Media src={src} alt={name || ""} lazy={false} className="block max-w-[min(92vw,34rem)] max-h-[min(72dvh,34rem)] object-contain" />
         </div>
-        <Media src={src} alt={name || ""} className="max-w-full max-h-[min(70dvh,30rem)] rounded-3xl object-contain" />
-        {name && <p className="text-base font-medium text-[var(--nv-ink)] text-center">{name}</p>}
+        {name && <p data-photo-side="" className="nv-photo-name nv-wide text-[17px] text-center">{name}</p>}
+        <div data-photo-side="" className="absolute right-3" style={{ top: "calc(var(--sa-t) + 12px)" }}>
+          <Button ref={closeBtn} type="button" icon={X} onClick={() => close()} aria-label="Close" className="w-9 px-0" style={{ background: "var(--nv-s2)" }} />
+        </div>
       </div>
     </div>,
     document.querySelector(".nv-root") || document.body,
   );
 }
 
+/* Focus moves to what `target` gives while this is up, and back where it was afterwards. */
+function useReturnFocus(target) {
+  useEffect(() => {
+    const before = document.activeElement;
+    target()?.focus({ preventScroll: true });
+    return () => {
+      const now = document.activeElement;
+      if ((!now || now === document.body || !now.isConnected) && before?.isConnected) before.focus?.({ preventScroll: true });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
+
 /* An avatar that opens its picture big when tapped (nothing without a picture) */
 export function ZoomAvatar({ src, name, size, className = "" }) {
-  const [open, setOpen] = useState(false);
+  const [from, setFrom] = useState(null);
   if (!src) return null;
   return (
     <>
-      <button type="button" onClick={(e) => { e.stopPropagation(); setOpen(true); }} aria-label={`${name || "Picture"}, enlarge`} className={`relative shrink-0 rounded-full after:absolute after:-inset-1.5 after:content-[''] ${className}`}>
+      <button type="button" onClick={(e) => { e.stopPropagation(); setFrom(e.currentTarget.firstElementChild); }} aria-label={`${name || "Picture"}, enlarge`} className={`relative shrink-0 rounded-full after:absolute after:-inset-1.5 after:content-[''] ${className}`}>
         <Avatar src={src} name={name} size={size} />
       </button>
-      {open && <PhotoPopup src={src} name={name} onClose={() => setOpen(false)} />}
+      {from && <PhotoPopup src={src} name={name} from={from} onClose={() => setFrom(null)} />}
     </>
   );
 }
 
-export function Field({ label, children }) {
+/* A labelled field: { label, hint, children }. `hint` is one short line under it. */
+export function Field({ label, hint, children }) {
   return (
     <label className="block">
-      <span className="nv-label block mb-2">{label}</span>
+      <span className="nv-label block mb-1.5">{label}</span>
       {children}
+      {hint && <span className="nv-meta block mt-1.5">{hint}</span>}
     </label>
   );
 }
 
-export const inputCls =
-  "w-full bg-[var(--nv-control)] border border-[var(--nv-line-strong)] rounded-xl px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-600 outline-none  focus:border-[var(--nv-edge-ink)] ";
+/* the look of a text field (base.css paints its fill, edge and focus ring) */
+export const inputCls = "nv-field ";
 
 export function TextInput(props) {
-  return <span className="relative block min-w-0 flex-1"><input {...props} className={inputCls + " " + (props.className || "")} /><span data-focus-indicator="" aria-hidden className="absolute inset-0 pointer-events-none rounded-xl border border-[var(--nv-edge-ink)]" style={{ opacity: 0 }} /></span>;
+  return <span className="relative block min-w-0 flex-1"><input {...props} className={inputCls + (props.className || "")} /></span>;
 }
 
 export function TextArea(props) {
-  return <span className="relative block min-w-0"><textarea {...props} className={inputCls + " resize-y " + (props.className || "")} /><span data-focus-indicator="" aria-hidden className="absolute inset-0 pointer-events-none rounded-xl border border-[var(--nv-edge-ink)]" style={{ opacity: 0 }} /></span>;
+  return <span className="relative block min-w-0"><textarea {...props} className={inputCls + "resize-y " + (props.className || "")} /></span>;
 }
 
 /* ---------- buttons ----------
 
    One button for the whole app, so heights, padding, radius, gaps and the
    icon/label centre line match everywhere. Looks come from the .nv-btn
-   classes and --nv-btn-* tokens in index.css; themes swap the --nv-* colours.
+   classes (styles/parts.css) and the --nv-btn-* tokens.
 
-   variant: primary (ink fill) | secondary (control fill) | ghost (no fill) |
-            icon (square, icon only) | danger
-   size:    sm | md | lg  (32 / 40 / 48px tall)
+   variant: primary (the key colour, one per screen) | secondary (a raised
+            fill) | ghost (no fill) | icon (square, icon only) |
+            danger (red letters, no red block)
+   size:    sm | md | lg  (32 / 36 / 44px tall; on touch 44px can be pressed)
    icon, iconRight: lucide components drawn before / after the label
    selected: the app's inverted state (selStyle + data-inverted="1")
    nudge:   optical x offset in px for the icon (lopsided glyphs)
+   title, data-key: the tooltip's words and its key (components/Tooltips.jsx).
+            An icon-only button takes its words from title or aria-label by
+            itself, and its name from title when it has no aria-label.
    Everything else goes to the <button>; className can still add layout
    (w-full, flex-1, px-*). */
 const BTN_VARIANTS = { primary: "nv-btn--primary nv-primary", secondary: "nv-btn--secondary", ghost: "nv-btn--ghost", icon: "nv-btn--icon", danger: "nv-btn--danger" };
@@ -114,15 +211,18 @@ export function btnCls(variant = "secondary", size = "md", className = "") {
   return ["nv-btn", BTN_VARIANTS[variant] || BTN_VARIANTS.secondary, BTN_SIZES[size] || "", className].filter(Boolean).join(" ");
 }
 
-export function Button({ variant = "secondary", size = "md", icon: Icon, iconRight: IconRight, selected = false, nudge, className = "", style, children, ...props }) {
+export function Button({ variant = "secondary", size = "md", icon: Icon, iconRight: IconRight, selected = false, nudge, title, className = "", style, children, ...props }) {
   const empty = children == null || children === false || children === "";
-  if (import.meta.env?.DEV && empty && !props["aria-label"] && !props["aria-labelledby"] && !props.title) {
+  const iconOnly = empty || variant === "icon";
+  if (import.meta.env?.DEV && empty && !props["aria-label"] && !props["aria-labelledby"] && !title) {
     console.warn("Button: an icon-only button needs an aria-label.");
   }
   const s = selected || nudge ? { ...style, ...(nudge ? { "--nv-btn-nudge": `${nudge}px` } : null), ...selStyle(selected) } : style;
   return (
     <button
       {...props}
+      aria-label={props["aria-label"] || (iconOnly && !props["aria-labelledby"] ? title : undefined)}
+      data-tip={props["data-tip"] ?? (title || (iconOnly ? props["aria-label"] : undefined))}
       data-inverted={selected ? "1" : props["data-inverted"]}
       data-nudge={nudge ? "" : undefined}
       style={s}
@@ -198,6 +298,19 @@ function modalChanged() {
    Opening or closing one fires "nova-modals" on window. */
 export const topModal = () => openModals[openModals.length - 1] || null;
 
+/* Something else is about to take a form's place: the one holding edits asks first. */
+export const leaveForms = (go) => {
+  const m = openModals.findLast((x) => x.dirty?.());
+  if (m) m.leave(go);
+  else go();
+};
+
+/* Whether a form's state has changed since it opened (Modal `dirty`). */
+export function useEdited(f) {
+  const first = useRef(f);
+  return f !== first.current;
+}
+
 /* A screen with its own navigation joins the same stack: while
    it is on top, hardware back, the back gesture and Escape all go to
    `onBack`, which pops its own page or closes it. `el` is what the
@@ -225,6 +338,10 @@ export function useBackLayer(onBack, el) {
   }, []);
 }
 
+/* A dialog in the middle of the window, on a phone too: 480 wide, `wide` 720.
+   Escape, a tap beside it, the close button and back leave it; focus stays in it.
+   { title, onClose, children, wide, screen, fill, fixed, action, scrimCloses, footer, head, dirty }
+   (`popup` is an old name for the normal width; `menu` is ActionMenu's own) */
 /* screen: a full-screen page with a top bar instead of a sheet, for the
    bigger editors. action: an optional button on the right of that bar. */
 /* `fixed`: one size whatever is in it, for a sheet with tabs, so switching
@@ -233,7 +350,9 @@ export function useBackLayer(onBack, el) {
    itself out in columns from lg up); otherwise it keeps a reading measure. */
 /* `scrimCloses` false: a tap beside the sheet does nothing (the update
    dialog, which a stray tap used to dismiss before it was even read) */
-export function Modal({ title, onClose, children, wide = false, screen = false, fill = false, fixed = false, action, scrimCloses = true, popup = false, footer, head }) {
+/* `dirty`: it holds something typed and not saved. Every way out but its own
+   buttons (arrow, X, scrim, Escape, back, edge swipe) then asks first. */
+export function Modal({ title, onClose, children, wide = false, screen = false, fill = false, fixed = false, action, scrimCloses = true, popup = false, menu = false, footer, head, dirty = false }) {
   const self = useRef({});
   const previousFocus = useRef(null);
   const parent = useContext(ModalParent);
@@ -252,9 +371,14 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
     const target = screen ? screenRef.current : sheetRef.current;
     setClosing(true);
     const scrim = target?.parentElement?.querySelector(".nv-scrim");
-    if (scrim) tween(scrim, { opacity: 0, duration: .2 });
-    tween(target, { opacity: 0, x: screen ? 40 : 0, scale: screen ? .98 : .92, duration: MOTION.exit, ease: MOTION.leave, onComplete: done });
+    if (scrim) tween(scrim, { opacity: 0, duration: MOTION.exit });
+    tween(target, { opacity: 0, ...away(screen ? { x: 40, scale: .98 } : { scale: .96 }), duration: MOTION.exit, onComplete: done });
   };
+
+  const edits = useRef(dirty);
+  edits.current = dirty;
+  const [asking, setAsking] = useState(null); // { go }: what happens if the edits are given up
+  const leave = (go) => { if (edits.current) setAsking({ go }); else go(); };
 
   useEffect(() => {
     const me = self.current;
@@ -264,19 +388,22 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
        slide-out */
     me.screen = screen;
     me.el = () => (screen ? screenRef.current : sheetRef.current);
-    me.dismiss = () => dismiss.current();
-    me.close = () => close.current?.();
+    me.dismiss = () => leave(() => dismiss.current());
+    me.close = () => leave(() => close.current?.());
+    me.dirty = () => edits.current;
+    me.leave = leave;
     me.parent = parent;
-    const under = parent?.el?.();
-    if (under) tween(under, { opacity: .6, scale: .96, duration: MOTION.transition });
+    /* a full page under a dialog stays solid (the scrim dims it): faded, the page below it would show through */
+    const under = parent?.screen ? null : parent?.el?.();
+    if (under) tween(under, { opacity: .6, ...away({ scale: .96 }), duration: MOTION.transition });
     const childIndex = openModals.findIndex(entry => entry.parent === me);
     openModals.splice(childIndex < 0 ? openModals.length : childIndex, 0, me);
     modalChanged();
-    const onKey = (e) => e.key === "Escape" && openModals[openModals.length - 1] === me && dismiss.current();
+    const onKey = (e) => e.key === "Escape" && openModals[openModals.length - 1] === me && me.dismiss();
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("keydown", onKey);
-      if (under?.isConnected) tween(under, { opacity: 1, scale: 1, duration: MOTION.transition, ease: "expo.out", clearProps: "opacity,transform" });
+      if (under?.isConnected) tween(under, { opacity: 1, scale: 1, duration: MOTION.transition, clearProps: "opacity,transform" });
       const i = openModals.indexOf(me);
       if (i >= 0) openModals.splice(i, 1);
       modalChanged();
@@ -284,7 +411,7 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const shut = () => dismiss.current();
+  const shut = () => self.current.dismiss();
   const c = closing ? "1" : undefined;
 
   const sheetRef = useRef(null);
@@ -309,7 +436,6 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
         if (dx < 10) return;
         s.on = true;
         stop(el);
-
       }
       if (e.cancelable) e.preventDefault();
       s.v = (dx - s.dx) / Math.max(1, e.timeStamp - s.t);
@@ -319,7 +445,9 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
     };
     const end = () => {
       if (!s?.on) { s = null; return; }
-      const go = s.dx > layoutViewport().width / 3 || s.v > 0.6;
+      const far = s.dx > layoutViewport().width / 3 || s.v > 0.6;
+      const go = far && !edits.current;
+      if (far && !go) self.current.dismiss();
       tween(el, { x: go ? layoutViewport().width : 0, duration: .22, onComplete: () => {
         if (go) close.current?.();
         else set(el, { clearProps: "transform" });
@@ -341,11 +469,13 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
   useEffect(() => {
     const previous = previousFocus.current;
     const target = screen ? screenRef.current : sheetRef.current;
-    const focusables = () => [...(target?.querySelectorAll('button,input,textarea,select,a[href],[tabindex],[contenteditable="true"]') || [])].filter(el => {
+    const fields = () => [...(target?.querySelectorAll('button,input,textarea,select,a[href],[tabindex],[contenteditable="true"]') || [])];
+    const canFocus = (el) => {
       const style = getComputedStyle(el);
       return el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest('[hidden],[inert],[aria-hidden="true"]') && style.display !== "none" && style.visibility !== "hidden";
-    });
-    const focus = () => (focusables()[0] || target)?.focus({ preventScroll: true });
+    };
+    const focusables = () => fields().filter(canFocus);
+    const focus = () => (fields().find(canFocus) || target)?.focus({ preventScroll: true });
     if (topModal() === self.current) focus();
     const contain = (e) => {
       if (topModal() === self.current && !target?.contains(e.target)) focus();
@@ -370,207 +500,337 @@ export function Modal({ title, onClose, children, wide = false, screen = false, 
 
   const body = screen ? (
     <div ref={screenRef} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} className="nv-screen nv-safe-x fixed inset-0 z-50 flex flex-col isolate" data-closing={c} style={{ background: "var(--nv-bg)" }}>
-
       <div className="shrink-0 z-10" style={{ paddingTop: "var(--sa-t)" }}>
         <div className="nv-hair-b">
           <div className={`${fill ? "max-w-3xl lg:max-w-[1360px] lg:px-8" : "max-w-3xl"} mx-auto flex items-center gap-2 px-3 sm:px-5 h-14`}>
-            <Button variant="icon" onClick={shut} className="text-zinc-300 -ml-1" aria-label="Close">
+            <Button variant="icon" onClick={shut} className="-ml-1" aria-label="Close">
               <ChevronLeft size={22} />
             </Button>
-            <h3 className="flex-1 min-w-0 text-[17px] font-semibold tracking-tight text-zinc-100 truncate">{title}</h3>
+            <h3 className="flex-1 min-w-0 nv-wide text-[17px] truncate">{title}</h3>
             {action}
           </div>
         </div>
       </div>
       <div className="flex-1 overflow-y-auto">
-        <div className={`${fill ? "max-w-3xl lg:max-w-[1360px] lg:px-8" : "max-w-3xl"} mx-auto px-4 sm:px-6 pt-5`} style={{ paddingBottom: "calc(2rem + var(--sa-b))" }}>{children}</div>
+        <div className={`${fill ? "max-w-3xl lg:max-w-[1360px] lg:px-8" : "max-w-3xl"} mx-auto px-4 sm:px-6 pt-5`} style={{ paddingBottom: "calc(2rem + var(--sa-b))" }}><ErrorBoundary inline>{children}</ErrorBoundary></div>
       </div>
     </div>
   ) : (
     /* Every sheet is a centred pop-up, on a phone too: no bottom sheet, no
        drag handle. Its body is the only scroller; `footer` stays in view. */
     <div className="nv-kb nv-safe-x fixed inset-0 z-50 flex items-center justify-center p-4" style={{ paddingTop: "max(1rem, var(--sa-t))", paddingBottom: "max(1rem, var(--sa-b), calc(var(--kb, 0px) / var(--nv-ui-scale)))" }}>
-      <div className="nv-scrim nv-fade absolute inset-0" data-closing={c} style={{ background: "var(--nv-scrim)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)" }} onClick={scrimCloses ? shut : undefined} />
+      <div className="nv-scrim nv-fade absolute inset-0" data-closing={c} style={{ background: "var(--nv-scrim)" }} onClick={scrimCloses ? shut : undefined} />
       <div
         ref={sheetRef}
         role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}
-        className={`nv-panel nv-frost nv-sheet relative w-[calc(100%-2rem)] ${popup ? "max-w-md" : wide ? "max-w-2xl" : "max-w-lg"} flex flex-col overflow-hidden`}
+        className={`nv-panel nv-frost nv-sheet relative w-[calc(100%-2rem)] ${menu ? "max-w-[480px] lg:max-w-[260px]" : wide ? "max-w-[720px]" : "max-w-[480px]"} flex flex-col overflow-hidden`}
         data-closing={c}
         data-fixed={fixed ? "1" : undefined}
       >
-        <div className="shrink-0 select-none pt-2">
-          <div className="flex items-center gap-3 pl-5 pr-14 pt-1.5 pb-3 min-h-[44px]">
-            <h3 className="text-[17px] font-semibold tracking-tight text-zinc-100 truncate">{title}</h3>
+        <div className="shrink-0 select-none">
+          <div className="flex items-center pl-5 pr-14 h-14">
+            <h3 className="nv-wide text-[17px] truncate">{title}</h3>
           </div>
           {/* `head`: a row that stays put above the scrolling body (a tab bar) */}
           {head && <div className="px-5 pb-3">{head}</div>}
         </div>
-        {/* hovering close, top right */}
-        <Button
-          icon={X}
-          onClick={shut}
-          className="absolute right-3 top-3 z-20 w-10 px-0 text-zinc-300 hover:text-zinc-100"
-          aria-label="Close"
-        />
+        <Button variant="icon" icon={X} onClick={shut} className="absolute right-2.5 top-2.5 z-20" aria-label="Close" />
         <div className="nv-sheet-body flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain">
-          <div className="px-5 pt-1 pb-5">{children}</div>
+          <div className={`px-5 pb-5 ${head ? "pt-1" : ""}`}><ErrorBoundary inline>{children}</ErrorBoundary></div>
         </div>
         {footer && <div className="shrink-0 px-5 pt-3 pb-5 nv-hair-t max-h-[40%] overflow-y-auto">{footer}</div>}
       </div>
     </div>
   );
 
-  const out = <ModalParent.Provider value={self.current}><Dismiss.Provider value={(after) => dismiss.current(after)}>{body}</Dismiss.Provider></ModalParent.Provider>;
+  const out = <ModalParent.Provider value={self.current}><Dismiss.Provider value={(after) => dismiss.current(after)}>
+    {body}
+    {asking && (
+      <Modal title="Leave this form?" popup onClose={() => setAsking(null)}>
+        <p className="text-sm text-zinc-300 leading-relaxed">Its unsaved changes will be lost.</p>
+        <div className="flex items-center gap-2 mt-5">
+          <AccBtn onClick={() => setAsking(null)} className="flex-1">Keep editing</AccBtn>
+          {/* the question is gone before the form moves: closing it puts the form back to full size */}
+          <Button onClick={() => { flushSync(() => setAsking(null)); asking.go(); }} className="flex-1">Leave</Button>
+        </div>
+      </Modal>
+    )}
+  </Dismiss.Provider></ModalParent.Provider>;
   if (nested && typeof document !== "undefined") {
     return createPortal(out, document.querySelector(".nv-root") || document.body);
   }
   return out;
 }
 
-/* ---------- context menus ----------
+/* ---------- menus and other small surfaces ---------- */
 
-   Built for a thumb. Common actions are big tiles at the top; the rest sit
-   in tall rows below, destructive ones last and set apart. The sheet slides
-   away before the action runs.
+/* The place a surface opens at, or null where it has to be a centred pop-up:
+   on a phone, or when the anchor is gone or hidden. `anchor` is an element or
+   a pointer's place { x, y } (clientX, clientY). */
+function placeOf(anchor) {
+  if (!anchor || !window.matchMedia?.("(min-width: 1024px) and (hover: hover)").matches) return null;
+  if (!anchor.getBoundingClientRect) return { left: anchor.x, top: anchor.y, width: 0, height: 0 };
+  const { left, top, width, height } = anchor.getBoundingClientRect();
+  return width && height ? { left, top, width, height } : null;
+}
 
-   actions: [{ icon, label, sub?, run, danger?, primary? }] */
-export function ActionMenu({ title, preview, actions, onClose }) {
+/* { anchor, onClose, children, width, title }: `anchor` is an element or
+   { x, y }. In a wide window with a mouse it opens there without a scrim (under
+   it, or above when there is no room); otherwise it is a centred pop-up.
+   A press beside it, Escape and back close it. `title` names it (and heads the
+   pop-up); `width` is the anchored one's, 260 by default. */
+export function Popover({ anchor, onClose, children, width = 260, title }) {
+  const [place] = useState(() => placeOf(anchor));
+  return place
+    ? <Anchored place={place} onClose={onClose} width={width} title={title}><div className="p-3.5">{children}</div></Anchored>
+    : <Modal title={title} onClose={onClose}>{children}</Modal>;
+}
+
+function Anchored({ place, onClose, children, width, title, menu = false }) {
+  const catcher = useRef(null), box = useRef(null);
+  /* opened by a key: nothing animates, and the first item has the focus */
+  const [byKey] = useState(() => !!document.activeElement?.matches?.(":focus-visible:not(input, textarea, select, [contenteditable])"));
+  const gone = useRef(false);
+  const close = (after, instant) => {
+    if (gone.current) return;
+    gone.current = true;
+    const done = () => { onClose?.(); after?.(); };
+    if (instant) done();
+    else tween(box.current, { opacity: 0, ...away({ scale: .96 }), duration: .11, onComplete: done });
+  };
+  useBackLayer(({ instant } = {}) => close(null, instant), () => box.current);
+  useLayoutEffect(() => {
+    const el = box.current, a = layoutRect(place), gap = a.width ? 6 : 2;
+    const put = () => {
+      const view = layoutViewport(), w = el.offsetWidth, h = el.offsetHeight;
+      const x = a.left + w > view.width - 8 ? a.left + a.width - w : a.left;
+      const under = a.top + a.height + gap, over = a.top - gap - h;
+      const y = under + h > view.height - 8 && over >= 8 ? over : under;
+      el.style.left = `${Math.max(8, Math.min(x, view.width - w - 8))}px`;
+      el.style.top = `${Math.max(8, Math.min(y, view.height - h - 8))}px`;
+    };
+    put();
+    if (!byKey) popFrom(el, place);
+    /* the page stays where it is while this floats over it */
+    const wheel = (e) => { if (!el.contains(e.target)) e.preventDefault(); };
+    const resized = () => close(null, true);
+    const grown = typeof ResizeObserver === "function" ? new ResizeObserver(put) : null;
+    grown?.observe(el);
+    const outer = catcher.current;
+    outer.addEventListener("wheel", wheel, { passive: false });
+    window.addEventListener("resize", resized);
+    return () => { grown?.disconnect(); outer.removeEventListener("wheel", wheel); window.removeEventListener("resize", resized); stop(el); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /* after useBackLayer, so the page is no longer inert when focus goes back */
+  useReturnFocus(() => (byKey && box.current.querySelector('[role="menuitem"],button,a[href],input,select,textarea')) || box.current);
+  const keys = (e) => {
+    if (!menu) return;
+    if (e.key === "Tab") { e.preventDefault(); close(); return; }
+    const items = [...box.current.querySelectorAll('[role="menuitem"]')], at = items.indexOf(document.activeElement);
+    const next = { ArrowDown: at + 1, ArrowUp: at < 0 ? -1 : at - 1, Home: 0, End: -1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    items.at(next % items.length)?.focus();
+  };
+  return createPortal(
+    <Dismiss.Provider value={(after) => close(after)}>
+      <div
+        ref={catcher} className="fixed inset-0 z-50" data-motion-hold=""
+        onPointerDown={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) close(); }}
+        onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if (e.target === e.currentTarget) close(); }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          ref={box} role={menu ? "menu" : "dialog"} aria-label={title} tabIndex={-1} onKeyDown={keys}
+          className={`nv-popup ${menu ? "nv-menu" : ""} absolute max-w-[calc(100%-16px)] max-h-[calc(100%-16px)] overflow-y-auto overscroll-contain outline-none`}
+          style={{ width }}
+        >{children}</div>
+      </div>
+    </Dismiss.Provider>,
+    document.querySelector(".nv-root") || document.body,
+  );
+}
+
+/* What can be done with a message, a card, a chat.
+   { title, preview, actions, onClose, anchor }: with an `anchor` (an element or
+   { x, y }) a wide window with a mouse shows a menu there, without scrim or
+   preview. Otherwise it is a centred pop-up built for a thumb: the quick
+   actions as tiles, the rest as rows. Deleting is always last, in red.
+   actions: [{ icon, label, sub?, run, danger?, primary?, compact?, lead? }];
+   `lead` marks the main ones of the menu, in the key light. */
+export function ActionMenu({ title, preview, actions, onClose, anchor }) {
+  const [place] = useState(() => placeOf(anchor));
+  if (place) return <Anchored menu place={place} onClose={onClose} title={title} width={240}><MenuList actions={actions} back={anchor} /></Anchored>;
   return (
-    <Modal title={title} onClose={onClose} popup footer={actions.some((a) => a.danger) ? <MenuDanger actions={actions} /> : undefined}>
+    <Modal title={title} onClose={onClose} menu footer={actions.some((a) => a.danger) ? <MenuDanger actions={actions} /> : undefined}>
       <MenuBody preview={preview} actions={actions} />
     </Modal>
   );
 }
 
+/* the menu at a button or the pointer: one quiet list */
+function MenuList({ actions, back }) {
+  const dismiss = useContext(Dismiss);
+  /* focus first goes back to the button: what `run` opens returns it there */
+  const go = (a) => { back?.focus?.({ preventScroll: true }); a.run?.(); dismiss(); };
+  const danger = actions.filter((a) => a.danger), rest = actions.filter((a) => !a.danger);
+  const item = (a) => (
+    <button key={a.label} type="button" role="menuitem" tabIndex={-1} onClick={() => go(a)} data-danger={a.danger ? "1" : undefined} data-lead={a.lead ? "1" : undefined} className="nv-menu-item">
+      <a.icon aria-hidden="true" />
+      <span className="min-w-0"><span className="block">{a.label}</span>{a.sub && <span className="nv-menu-sub">{a.sub}</span>}</span>
+    </button>
+  );
+  return <>{rest.map(item)}{danger.length > 0 && rest.length > 0 && <div role="separator" className="nv-menu-line" />}{danger.map(item)}</>;
+}
+
 function MenuBody({ preview, actions }) {
   const dismiss = useContext(Dismiss);
-  const small = actions.filter((a) => a.compact && !a.danger);
-  const tiles = actions.filter((a) => a.primary && !a.compact && !a.danger);
-  const rows = actions.filter((a) => !a.primary && !a.compact && !a.danger);
+  /* tiles are for a thumb: in a wide window it is one narrow list */
+  const [flat] = useState(() => !!window.matchMedia?.("(min-width: 1024px)").matches);
+  const safe = actions.filter((a) => !a.danger);
+  const small = flat ? [] : safe.filter((a) => a.compact);
+  const tiles = flat ? [] : safe.filter((a) => a.primary && !a.compact);
+  const rows = flat ? safe : safe.filter((a) => !a.primary && !a.compact);
   const go = (a) => { a.run?.(); dismiss(); };
   const cols = tiles.length === 1 ? "grid-cols-1" : tiles.length === 4 ? "grid-cols-2 min-[380px]:grid-cols-4" : tiles.length % 3 === 0 ? "grid-cols-3" : "grid-cols-2";
   let i = 0;
   return (
-    <>
-      {preview && <div className="nv-rise mb-4" style={{ "--i": 0 }}>{preview}</div>}
+    <div className="grid gap-2">
+      {preview && <div className="nv-rise mb-2" style={{ "--i": 0 }}>{preview}</div>}
 
       {/* the quick ones, small: the same actions sit under the newest message */}
       {small.length > 0 && (
-        <div className="grid gap-1.5 mb-2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(84px, 1fr))" }}>
+        <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(76px, 1fr))" }}>
           {small.map((a) => (
-            <button
-              key={a.label}
-              onClick={() => go(a)}
-              className="nv-tile flex flex-col items-center justify-center gap-1.5 min-h-[58px] px-1 py-2 rounded-xl nv-glass nv-glass-hover text-zinc-100"
-              style={{ "--i": ++i }}
-            >
-              <a.icon size={16} strokeWidth={1.6} />
-              <span className="text-[11px] font-medium leading-tight text-center text-balance">{a.label}</span>
+            <button key={a.label} type="button" onClick={() => go(a)} className="nv-tile nv-menu-tile" style={{ "--i": ++i }}>
+              <a.icon size={18} strokeWidth={1.7} aria-hidden="true" />
+              <span>{a.label}</span>
             </button>
           ))}
         </div>
       )}
 
       {tiles.length > 0 && (
-        <div className={`grid ${cols} gap-2 mb-2`}>
+        <div className={`grid ${cols} gap-2`}>
           {tiles.map((a) => (
-            <button
-              key={a.label}
-              onClick={() => go(a)}
-              className="nv-tile nv-ticks relative flex flex-col items-center justify-center gap-2.5 min-h-[88px] px-1.5 py-3 rounded-xl nv-glass nv-glass-hover text-zinc-100"
-              style={{ "--i": ++i }}
-            >
-              <a.icon size={20} strokeWidth={1.5} />
-              <span className="text-[13px] font-medium leading-tight text-center text-balance">{a.label}</span>
+            <button key={a.label} type="button" onClick={() => go(a)} className="nv-tile nv-menu-tile nv-menu-tile--big" style={{ "--i": ++i }}>
+              <a.icon size={20} strokeWidth={1.6} aria-hidden="true" />
+              <span>{a.label}</span>
             </button>
           ))}
         </div>
       )}
 
-      {rows.length > 0 && (
-        <div className="mb-2 nv-hair rounded-xl overflow-hidden">
-          {rows.map((a) => <MenuRow key={a.label} a={a} i={++i} onClick={() => go(a)} />)}
-        </div>
-      )}
-
-    </>
+      {rows.length > 0 && <Block>{rows.map((a) => <Row key={a.label} icon={a.icon} label={a.label} sub={a.sub} chevron={false} data-lead={a.lead ? "1" : undefined} onClick={() => go(a)} />)}</Block>}
+    </div>
   );
 }
 
-/* deleting: big and red, pinned under the scrolling list so it is always in
-   view, each saying exactly what goes. `soft` is the lighter of two (only
-   this one), outlined rather than filled. */
+/* deleting: red letters, pinned under the scrolling list so it is always in
+   view, each saying exactly what goes */
 function MenuDanger({ actions }) {
   const dismiss = useContext(Dismiss);
-  const danger = actions.filter((a) => a.danger);
   const go = (a) => { a.run?.(); dismiss(); };
-  let i = 0;
-  return (
-    <>
-      {danger.length > 0 && (
-        <div className="grid gap-2">
-          {danger.map((a) => (
-            <button
-              key={a.label}
-              onClick={() => go(a)}
-              className={`nv-tile nv-danger-btn ${a.soft ? "nv-danger-btn--soft" : ""} w-full flex items-center gap-3.5 min-h-[58px] px-4 py-3 rounded-xl text-left`}
-              style={{ "--i": ++i }}
-            >
-              <a.icon size={19} strokeWidth={1.8} className="shrink-0" />
-              <span className="min-w-0 flex-1">
-                <span className="block text-[15px] font-semibold leading-tight">{a.label}</span>
-                {a.sub && <span className="block text-xs mt-1 leading-snug opacity-85">{a.sub}</span>}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-    </>
-  );
+  return actions.filter((a) => a.danger).map((a) => (
+    <Row key={a.label} danger icon={a.icon} label={a.label} sub={a.sub} onClick={() => go(a)} />
+  ));
 }
 
-function MenuRow({ a, i, onClick }) {
-  return (
-    <button
-      onClick={onClick}
-      className="nv-tile nv-row-btn w-full flex items-center gap-3.5 min-h-[56px] px-4 py-2.5 rounded-none text-left hover:bg-[var(--nv-control)]"
-      style={{ "--i": i }}
-    >
-      <a.icon size={18} strokeWidth={1.6} className="shrink-0" />
-      <div className="min-w-0 flex-1">
-        <p className={`text-[15px] font-medium ${a.danger ? "text-zinc-100" : "text-zinc-100"}`}>{a.label}</p>
-        {a.sub && <p className="text-xs text-zinc-500 mt-0.5 leading-snug">{a.sub}</p>}
-      </div>
-      <ChevronRight size={15} className="text-zinc-600 shrink-0" />
-    </button>
-  );
-}
-
-/* a small round glass button over a picture or at the end of a row */
+/* the "..." button of a card or a row; onClick gets the event, whose
+   currentTarget is the `anchor` for ActionMenu */
 export function MoreBtn({ onClick, label = "More options", className = "", children }) {
   return (
-    <Button variant="icon" onClick={(e) => { e.stopPropagation(); onClick(); }} aria-label={label} className={className}>
+    <Button variant="icon" onClick={(e) => { e.stopPropagation(); onClick(e); }} aria-label={label} className={className}>
       {children}
     </Button>
   );
 }
 
+/* ---------- rows, frames and heads ---------- */
+
+/* One line of a list or a settings frame.
+   { icon, pic, label, sub, value, onClick, trailing, danger, chevron }
+   icon: a lucide component; pic: a picture's address, "" for an empty place, or
+   a node; sub: a second line; value: the current setting, faint, at the right;
+   trailing: a control of its own (Button, Slider bare, a time);
+   chevron: shown by itself when the row opens something (false hides it).
+   data-on="1" or aria-current marks the chosen one; other props go to the
+   button (or the box, when nothing opens). A switch is a ToggleRow. */
+export function Row({ icon: Icon, pic, label, sub, value, onClick, trailing, danger = false, chevron, className = "", ...props }) {
+  const Main = onClick ? "button" : "div";
+  const press = onClick ? { type: "button", onClick } : null;
+  const inner = (
+    <>
+      {Icon && <Icon className="nv-row-icon" strokeWidth={1.7} aria-hidden="true" />}
+      {pic != null && <span className="nv-row-pic">{typeof pic === "string" ? pic && <Media src={pic} alt="" thumb={160} /> : pic}</span>}
+      <span className="nv-row-text">
+        <span className="nv-row-label">{label}</span>
+        {sub && <span className="nv-row-sub">{sub}</span>}
+      </span>
+      {value != null && value !== "" && <span className="nv-row-value">{value}</span>}
+      {(chevron ?? (!!onClick && !trailing && !danger)) && <ChevronRight className="nv-row-chevron" aria-hidden="true" />}
+    </>
+  );
+  const cls = `nv-row nv-row--ui ${danger ? "nv-row--danger" : ""} ${className}`;
+  if (!trailing) return <Main {...press} {...props} className={cls}>{inner}</Main>;
+  /* the row and its control are two buttons side by side, never one in the other */
+  const { "data-on": on, ...rest } = props;
+  return (
+    <div className={cls} data-on={on}>
+      <Main {...press} {...rest} className="nv-row-main">{inner}</Main>
+      <span className="nv-row-end">{trailing}</span>
+    </div>
+  );
+}
+
+/* A frame of rows split by lines, with an optional small heading above it.
+   { title, children }: Row, ToggleRow or any block of its own per child. */
+export function Block({ title, children, className = "" }) {
+  return (
+    <section className={className} aria-label={typeof title === "string" ? title : undefined}>
+      {title && <h3 className="nv-label nv-block-title">{title}</h3>}
+      <div className="nv-block nv-rows">{children}</div>
+    </section>
+  );
+}
+
+/* The head of a page.
+   { title, actions, children }: actions sit at the right of the title;
+   children are the row under it (tabs, a search field). `mark` puts the Nova
+   mark before the title on a phone. It scrolls away with the page. */
+export function PageHead({ title, actions, children, mark = false }) {
+  return (
+    <header className="nv-topbar">
+      <div className="nv-topbar-row">
+        {mark && <span className="nv-mark-mobile"><NovaMark size={26} /></span>}
+        <h1 className="flex-1 min-w-0 nv-title truncate">{title}</h1>
+        {actions}
+      </div>
+      {children && <div className="mt-4">{children}</div>}
+    </header>
+  );
+}
+
+/* the head of a tab, with the mark (older callers' names for PageHead) */
+export function TopBar({ title, right, below }) {
+  return <PageHead mark title={title} actions={right}>{below}</PageHead>;
+}
+
+/* Nothing here yet: { icon, title, subtitle, action }. One line and what to do about it. */
 export function EmptyState({ icon: Icon, title, subtitle, action }) {
   return (
-    <div className="nv-rise flex flex-col items-center justify-center py-16 text-center">
-      <div className="nv-ticks nv-hair w-20 h-20 mb-5 rounded-none flex items-center justify-center relative">
-        <span aria-hidden className="absolute left-1/2 top-0 bottom-0 w-px" style={{ background: "var(--nv-line)" }} />
-        <span aria-hidden className="absolute top-1/2 left-0 right-0 h-px" style={{ background: "var(--nv-line)" }} />
-        <span className="relative flex items-center justify-center w-9 h-9" style={{ background: "var(--nv-bg)" }}><Icon size={18} strokeWidth={1.5} /></span>
-      </div>
-      <p className="text-[15px] font-medium text-zinc-200">{title}</p>
-      {subtitle && <p className="text-xs text-zinc-500 mt-1.5 max-w-xs leading-relaxed">{subtitle}</p>}
+    <div className="nv-rise flex flex-col items-center py-12 px-4 text-center">
+      {Icon && <Icon size={20} strokeWidth={1.6} className="mb-3" style={{ color: "var(--nv-faint)" }} aria-hidden="true" />}
+      <p className="text-[15px] font-medium">{title}</p>
+      {subtitle && <p className="nv-sub mt-1 max-w-xs">{subtitle}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   );
 }
 
-/* Tap once to arm, tap again to delete. Pass `inverted` on a selected (inverted) row so the icon takes the row's
+/* Tap once to arm (red), tap again to delete: { label, onConfirm, inverted }.
+   Pass `inverted` on a selected (inverted) row so the icon takes the row's
    background colour instead of vanishing into it. */
 export function ConfirmDelete({ label, onConfirm, inverted = false }) {
   const [arm, setArm] = useState(false);
@@ -585,8 +845,8 @@ export function ConfirmDelete({ label, onConfirm, inverted = false }) {
     style = arm ? { background: "var(--nv-bg)", color: "var(--nv-ink)" } : { color: "var(--nv-bg)" };
     cls = arm ? "" : INVERTED_ACTION;
   } else {
-    style = arm ? selStyle(true) : undefined;
-    cls = arm ? "" : "text-zinc-500 hover:text-zinc-200 hover:bg-[var(--nv-control)]";
+    style = arm ? { background: "var(--nv-control)", color: "var(--nv-danger)" } : undefined;
+    cls = "";
   }
   return (
     <Button
@@ -635,7 +895,7 @@ export function PickRow({ on = false, glow = false, onPick, title, sub, leading,
         {leading}
         <span className="flex-1 min-w-0 block">
           <span className={`flex items-center gap-2 ${compact ? "text-[13px]" : "text-sm"}`} style={{ color: inv ? "var(--nv-bg)" : "var(--nv-ink)" }}>{title}</span>
-          {sub && <span className="text-[11px] leading-snug mt-0.5 line-clamp-2" style={{ color: inv ? "var(--nv-bg)" : "var(--nv-muted)", opacity: inv ? 0.8 : 1 }}>{sub}</span>}
+          {sub && <span className="text-xs leading-snug mt-0.5 line-clamp-2" style={{ color: inv ? "var(--nv-bg)" : "var(--nv-muted)", opacity: inv ? 0.8 : 1 }}>{sub}</span>}
           {children}
         </span>
         {inv && <Check size={15} className="shrink-0" aria-hidden="true" />}
@@ -649,7 +909,7 @@ export function PickRow({ on = false, glow = false, onPick, title, sub, leading,
           aria-label={`Edit ${editLabel}`}
           title={`Edit ${editLabel}`}
           style={inv ? { color: "var(--nv-bg)" } : undefined}
-          className={inv ? INVERTED_ACTION : "text-zinc-500 hover:text-zinc-200"}
+          className={inv ? INVERTED_ACTION : ""}
         />
       )}
       {onRemove && <ConfirmDelete label={removeLabel} onConfirm={onRemove} inverted={inv} />}
@@ -657,98 +917,124 @@ export function PickRow({ on = false, glow = false, onPick, title, sub, leading,
   );
 }
 
-export function Slider({ label, value, min, max, step, onChange, fmt = (v) => v }) {
+
+/* A value along a line.
+   { label, value, min, max, step, onChange, fmt }: any value in a range.
+   { label, value, stops, onChange }: with stops ([{ value, label }]) the knob
+   goes to the nearest dot, wherever the track is pressed; arrow keys step, and
+   the stop's word stands at the right. `bare` leaves out the line of words,
+   for a Row's `trailing` (260 wide there; show the word as the row's `sub`). */
+export function Slider({ label, value, min, max, step, onChange, fmt = (v) => v, stops, bare = false }) {
+  const at = stops ? nearestStop(stops, value) : 0;
   const p = max > min ? ((value - min) / (max - min)) * 100 : 0;
   return (
-    <div>
-      <div className="flex items-baseline justify-between mb-0.5">
-        <span className="nv-label">{label}</span>
-        <span className="text-xs nv-num font-medium text-zinc-100">{fmt(value)}</span>
-      </div>
-      <input
-        type="range" min={min} max={max} step={step} value={value} aria-label={label}
-        onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="nv-range" style={{ "--p": `${p}%`, accentColor: "var(--acc)" }}
-      />
+    <div className={stops ? "nv-stops-field" : undefined}>
+      {!bare && (
+        <div className={`flex items-baseline justify-between gap-3 ${stops ? "mb-2" : "mb-0.5"}`}>
+          <span className="nv-label">{label}</span>
+          <span className="text-xs nv-num font-medium">{stops ? stops[at].label : fmt(value)}</span>
+        </div>
+      )}
+      {stops ? (
+        <div className="nv-stops" style={{ "--p": stops.length > 1 ? at / (stops.length - 1) : 0 }}>
+          <span aria-hidden className="nv-stops-fill" />
+          {stops.map((s, i) => <span key={i} aria-hidden className="nv-stops-dot" data-on={i < at ? "1" : undefined} style={{ "--at": stops.length > 1 ? i / (stops.length - 1) : 0 }} />)}
+          <span aria-hidden className="nv-stops-knob" />
+          <input
+            type="range" min={0} max={stops.length - 1} step={1} value={at} aria-label={label} aria-valuetext={String(stops[at].label)}
+            onChange={(e) => { const next = stops[Number(e.target.value)]; if (next && next !== stops[at]) onChange(next.value); }}
+          />
+        </div>
+      ) : (
+        <input
+          type="range" min={min} max={max} step={step} value={value} aria-label={label}
+          onChange={(e) => onChange(parseFloat(e.target.value))}
+          className="nv-range" style={{ "--p": `${p}%`, accentColor: "var(--nv-key)" }}
+        />
+      )}
     </div>
   );
+}
+/* the stop a saved value belongs to: itself, else the closest number, else the first */
+function nearestStop(stops, value) {
+  const same = stops.findIndex((s) => s.value === value);
+  if (same >= 0) return same;
+  const far = stops.map((s) => Math.abs(s.value - value));
+  return Math.max(0, far.indexOf(Math.min(...far)));
 }
 
 /* ---------- switches and segmented controls ---------- */
 
+/* The drawing of a switch, { on }: ToggleRow, or a button with role="switch"
+   of your own, is the control around it. */
 export function Toggle({ on }) {
   const thumb = useRef(null);
   const fill = useRef(null);
   const thumbInk = useRef(null);
   const was = useRef(on);
-  useMotionValue(thumb, { x: on ? 20 : 0, duration: .5, ease: "expo.out" }, [on]);
-  useMotionValue(fill, { opacity: on ? 1 : 0, duration: .26, ease: MOTION.ease }, [on]);
-  useMotionValue(thumbInk, { opacity: on ? 1 : 0, duration: .26, ease: MOTION.ease }, [on]);
-  /* the thumb stretches toward where it is going, then snaps round */
+  useMotionValue(thumb, { x: on ? 20 : 0, duration: .2 }, [on]);
+  useMotionValue(fill, { opacity: on ? 1 : 0 }, [on]);
+  useMotionValue(thumbInk, { opacity: on ? 1 : 0 }, [on]);
+  /* the knob is a little longer on its way */
   useLayoutEffect(() => {
     if (was.current === on) return;
     was.current = on;
     if (motionMode() !== "full" || !thumb.current) return;
-    set(thumb.current, { scaleX: 1.4, scaleY: .85, transformOrigin: on ? "0% 50%" : "100% 50%" });
-    tween(thumb.current, { scaleX: 1, scaleY: 1, duration: .55, ease: MOTION.bounce, overwrite: false });
+    set(thumb.current, { scaleX: 1.12, transformOrigin: on ? "0% 50%" : "100% 50%" });
+    tween(thumb.current, { scaleX: 1, duration: .24, overwrite: false });
   }, [on]);
-  return <span aria-hidden className="nv-toggle nv-hair relative inline-block w-11 h-6 shrink-0 rounded-full overflow-hidden" style={{ boxSizing: "border-box" }}>
-    <span ref={fill} className="nv-toggle-fill absolute inset-0 rounded-full" style={{ background: "var(--nv-ink)" }} />
-    <span ref={thumb} className="nv-toggle-thumb absolute top-[3px] left-[3px] w-4 h-4 rounded-full overflow-hidden" style={{ background: "var(--nv-muted)" }}>
-      <span ref={thumbInk} className="absolute inset-0 rounded-full" style={{ background: "var(--nv-bg)" }} />
-    </span>
+  return <span aria-hidden className="nv-toggle">
+    <span ref={fill} className="nv-toggle-fill" />
+    <span ref={thumb} className="nv-toggle-thumb"><span ref={thumbInk} /></span>
   </span>;
 }
 
-/* An on/off row. `sub` is for a short state, not an explanation. */
+/* An on/off row: { on, onClick, title, sub, icon }. `sub` is a short state, not
+   an explanation. In a Block it is one of its rows; alone it has its own edge. */
 export function ToggleRow({ on, onClick, title, sub, icon: Icon }) {
   return (
-    <button
-      onClick={onClick}
-      role="switch"
-      aria-checked={on}
-      className="nv-hair w-full flex items-center gap-3 px-3.5 py-3 min-h-[56px] rounded-xl hover:bg-[var(--nv-control)] text-left"
-    >
-      {Icon && <Icon size={17} strokeWidth={1.6} className="shrink-0" style={{ color: on ? "var(--nv-ink)" : "var(--nv-muted)" }} />}
-      <div className="min-w-0 flex-1">
-        <p className="text-sm text-zinc-100">{title}</p>
-        {sub && <p className="text-[11px] text-zinc-500 leading-snug mt-0.5">{sub}</p>}
-      </div>
+    <button type="button" onClick={onClick} role="switch" aria-checked={on} className="nv-row nv-row--ui nv-toggle-row">
+      {Icon && <Icon className="nv-row-icon" strokeWidth={1.7} aria-hidden="true" />}
+      <span className="nv-row-text">
+        <span className="nv-row-label">{title}</span>
+        {sub && <span className="nv-row-sub">{sub}</span>}
+      </span>
       <Toggle on={on} />
     </button>
   );
 }
 
-/* Scrolling tab row: every tab is as wide as its label; the row scrolls and snaps when it overflows. */
-export function ScrollTabs({ children, className = "", value, ...props }) {
+/* A row of tabs that scrolls sideways when it does not fit.
+   { children, value, look, className }: children are buttons with
+   aria-pressed (or role="tab" and aria-selected), value is the chosen id.
+   look "line": a line in the key colour under the chosen one; "pill": a raised
+   fill behind it. Without a look, bring your own [data-selection-marker]. */
+export function ScrollTabs({ children, className = "", value, look, ...props }) {
   const row = useRef(null);
   useWheelScroll(row);
   /* a [data-selection-marker] child slides to the pressed tab */
   useSelectionMarker(row, value);
-  return <nav ref={row} className={`nv-settings-tabs relative ${className}`} data-noswipe {...props}>{children}</nav>;
+  const kind = { line: "nv-tabs", pill: "nv-pill-tabs" }[look] || "";
+  return (
+    <nav ref={row} className={`nv-settings-tabs relative ${kind} ${className}`} data-noswipe {...props}>
+      {kind && <span aria-hidden data-selection-marker="" className={look === "line" ? "nv-tabs-marker" : "nv-seg-marker"} />}
+      {children}
+    </nav>
+  );
 }
 
 /* Mutually exclusive options with a marker that slides to the chosen one.
-   options: [{ id, label, icon? }] */
-/* `disabled`: shown but not changeable (the chosen option stays readable,
-   the others fade) */
+   { options: [{ id, label, icon?, aria? }], value, onChange, size, disabled, describedBy }
+   size "lg" puts the icon over the word. `disabled`: shown but not changeable
+   (the chosen option stays readable, the others fade). */
 export function Segmented({ options, value, onChange, size = "md", disabled = false, describedBy }) {
   const idx = Math.max(0, options.findIndex((o) => o.id === value));
   const tall = size === "lg";
-  const marker = useRef(null);
-  const was = useRef(idx);
-  useMotionValue(marker, { xPercent: idx * 100, duration: .5, ease: "expo.out" }, [idx]);
-  /* the marker stretches in its direction of travel and wobbles to rest */
-  useLayoutEffect(() => {
-    if (was.current === idx) return;
-    const right = idx > was.current;
-    was.current = idx;
-    if (motionMode() !== "full" || !marker.current) return;
-    set(marker.current, { scaleX: 1.18, transformOrigin: right ? "0% 50%" : "100% 50%" });
-    tween(marker.current, { scaleX: 1, duration: .6, ease: MOTION.bounce, overwrite: false });
-  }, [idx]);
+  const group = useRef(null);
+  useSelectionMarker(group, value);
   return (
     <div
+      ref={group}
       className="nv-group relative grid"
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
       role="radiogroup"
@@ -765,19 +1051,7 @@ export function Segmented({ options, value, onChange, size = "md", disabled = fa
         event.currentTarget.querySelectorAll('[role="radio"]')[next]?.focus();
       }}
     >
-      <span
-        aria-hidden
-        ref={marker}
-        className="nv-seg-marker absolute"
-        style={{
-          top: "var(--nv-group-pad)", bottom: "var(--nv-group-pad)", left: "var(--nv-group-pad)",
-          borderRadius: "var(--nv-group-r)",
-          width: `calc((100% - 2 * var(--nv-group-pad)) / ${options.length})`,
-
-          background: "var(--nv-ink)",
-          boxShadow: "none",
-        }}
-      />
+      <span aria-hidden data-selection-marker="" className="nv-seg-marker" />
       {options.map((o) => {
         const on = o.id === value;
         return (
@@ -794,8 +1068,8 @@ export function Segmented({ options, value, onChange, size = "md", disabled = fa
             disabled={disabled && !on}
             aria-disabled={disabled && on ? true : undefined}
             onClick={() => { if (!disabled) onChange(o.id); }}
-            className={`relative z-[1] flex ${tall ? "flex-col gap-1.5 py-3" : "gap-1.5 py-2.5"} items-center justify-center text-xs font-medium min-w-0`}
-            style={{ color: on ? "var(--on-acc)" : "var(--color-zinc-400)", ...(disabled && on ? { opacity: 1, cursor: "default" } : {}) }}
+            className={`relative z-[1] flex ${tall ? "flex-col gap-1.5 py-3" : "gap-1.5 min-h-8 px-2"} items-center justify-center text-[13px] font-medium min-w-0`}
+            style={{ color: on ? "var(--nv-seg-ink)" : "var(--nv-muted)", ...(disabled && on ? { opacity: 1, cursor: "default" } : {}) }}
           >
             {o.icon && <o.icon size={tall ? 19 : 14} />}
             {o.label && <span className="truncate">{o.label}</span>}
@@ -806,50 +1080,13 @@ export function Segmented({ options, value, onChange, size = "md", disabled = fa
   );
 }
 
-/* ---------- top bars ----------
-
-   The one bar at the top of each tab: its name, anything that belongs on
-   the right, and optionally a row below it (the Settings tabs). No tint of
-   its own: it shows the page background, with only the line underneath,
-   and scrolls away with the page. */
-/* The Nova mark and the title on one line, centred on each other. On a
-   wide screen the mark is in the rail instead, and the title sits level
-   with it there (see .nv-topbar). */
-export function TopBar({ title, right, below }) {
-  return (
-    <header className="nv-topbar">
-      <div className="nv-topbar-row">
-        <span className="nv-mark-mobile"><NovaMark size={26} /></span>
-        <h1 className="flex-1 min-w-0 nv-title text-zinc-100 overflow-hidden pb-1 -mb-1"><span className="nv-reveal inline-block">{title}</span></h1>
-        {right}
-      </div>
-      {below && <div className="mt-5">{below}</div>}
-    </header>
-  );
+/* The Nova mark, in the ink of the theme (a skin may paint it): { size, light }.
+   `light`: a light turns behind it, for a wait such as a model thinking. */
+export function NovaMark({ size = 26, light = false }) {
+  return <span aria-label="Nova" role="img" className="nv-mark" data-light={light ? "1" : undefined} style={{ width: size, height: size }}>{light && <i />}</span>;
 }
 
-/* The Nova mark, drawn in the accent: the white logo is used as a mask over
-   the same accent gradient as the buttons, so it follows the theme. */
-export function NovaMark({ size = 26 }) {
-  const url = `url(${import.meta.env?.BASE_URL || "/"}logo.png)`;
-  return (
-    <span
-      aria-label="Nova"
-      role="img"
-      className="nv-mark shrink-0 inline-block"
-      style={{
-        width: size,
-        height: size,
-        background: "var(--nv-ink)",
-        WebkitMaskImage: url, maskImage: url,
-        WebkitMaskSize: "contain", maskSize: "contain",
-        WebkitMaskRepeat: "no-repeat", maskRepeat: "no-repeat",
-        WebkitMaskPosition: "center", maskPosition: "center",
-      }}
-    />
-  );
-}
-
+/* A small heading in a page: { title, icon, aside }. Only for a real group. */
 export function SectionHead({ title, icon: Icon, aside, index }) {
   return (
     <div className="flex items-center gap-2.5 mb-3 px-0.5">
@@ -871,13 +1108,19 @@ export function Skeleton({ className = "", style }) {
   return <div aria-hidden className={`nv-skel ${className}`} style={style}><span className="nv-skel-bar" /></div>;
 }
 
-/* A page that has not loaded yet: a title and a few cards. */
+/* A page that has not loaded yet: its title and rows with a picture. */
 export function PageSkeleton() {
   return (
-    <div className="max-w-2xl mx-auto px-4" style={{ paddingTop: "calc(1.25rem + var(--sa-t))" }} aria-busy="true">
-      <Skeleton className="h-7 w-32 rounded-xl mb-6" />
-      {[0, 1, 2, 3].map((i) => (
-        <Skeleton key={i} className="h-20 w-full rounded-2xl mb-3" />
+    <div className="max-w-[960px] mx-auto px-4" style={{ paddingTop: "calc(1rem + var(--sa-t))" }} aria-busy="true">
+      <Skeleton className="h-6 w-28 rounded-lg mb-7" />
+      {[44, 58, 36, 50, 40].map((w, i) => (
+        <div key={i} className="flex items-center gap-3 min-h-[68px]">
+          <Skeleton className="w-[52px] h-[52px] shrink-0 rounded-[15px]" />
+          <div className="flex-1">
+            <Skeleton className="h-3.5 rounded-md mb-2.5" style={{ width: `${w - 14}%` }} />
+            <Skeleton className="h-3 rounded-md" style={{ width: `${w + 24}%` }} />
+          </div>
+        </div>
       ))}
     </div>
   );
@@ -886,31 +1129,34 @@ export function PageSkeleton() {
 /* A chat that has not loaded yet: its header, a few bubbles, the box. */
 export function ChatSkeleton() {
   return (
-    <div className="nv-safe-x fixed inset-0 z-40 flex flex-col bg-zinc-950" aria-busy="true">
-      <div className="flex items-center gap-3 px-4 pb-3" style={{ paddingTop: "calc(0.75rem + var(--sa-t))" }}>
-        <Skeleton className="w-9 h-9 rounded-full" />
+    <div className="nv-safe-x fixed inset-0 z-40 flex flex-col bg-[var(--nv-bg)]" aria-busy="true">
+      <div className="flex items-center gap-3 px-4 pb-2" style={{ paddingTop: "calc(0.5rem + var(--sa-t))" }}>
+        <Skeleton className="w-11 h-11 rounded-xl" />
         <Skeleton className="h-4 w-28 rounded-lg" />
       </div>
       <div className="flex-1 max-w-3xl w-full mx-auto px-4 py-6 space-y-5 overflow-hidden">
         {[70, 45, 82, 38, 64].map((w, i) => (
-          <Skeleton key={i} className={`h-14 rounded-2xl ${i % 2 ? "ml-auto" : ""}`} style={{ width: `${w}%` }} />
+          <Skeleton key={i} className={`h-14 rounded-[20px] ${i % 2 ? "ml-auto" : ""}`} style={{ width: `${w}%` }} />
         ))}
       </div>
       <div className="px-4 pt-2" style={{ paddingBottom: "calc(0.75rem + var(--sa-b))" }}>
-        <Skeleton className="max-w-2xl mx-auto h-[92px] rounded-3xl" />
+        <Skeleton className="max-w-3xl mx-auto h-[52px] rounded-[22px]" />
       </div>
     </div>
   );
 }
 
-/* A full-screen editor that has not loaded yet. */
+/* A full-screen editor that has not loaded yet: its bar and fields. */
 export function ScreenSkeleton() {
   return (
-    <div className="fixed inset-0 z-50 bg-[var(--nv-control)]" aria-busy="true">
-      <div className="max-w-2xl mx-auto px-4" style={{ paddingTop: "calc(1rem + var(--sa-t))" }}>
-        <Skeleton className="h-6 w-40 rounded-lg mb-6" />
-        {[0, 1, 2, 3, 4].map((i) => (
-          <Skeleton key={i} className="h-12 w-full rounded-xl mb-3" />
+    <div className="fixed inset-0 z-50 bg-[var(--nv-bg)]" style={{ paddingTop: "var(--sa-t)" }} aria-busy="true">
+      <div className="nv-hair-b h-14 flex items-center px-4"><Skeleton className="h-5 w-36 rounded-lg" /></div>
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-5">
+        {[24, 16, 28, 20].map((w, i) => (
+          <div key={i} className="mb-5">
+            <Skeleton className="h-3 rounded-md mb-2" style={{ width: `${w}%` }} />
+            <Skeleton className="h-9 w-full rounded-[10px]" />
+          </div>
         ))}
       </div>
     </div>

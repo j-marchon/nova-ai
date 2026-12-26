@@ -48,10 +48,19 @@ export const INSTRUCT_TEMPLATES = [
   },
   {
     name: "Mistral V7",
-    system_sequence: "[SYSTEM_PROMPT] ", system_suffix: "[/SYSTEM_PROMPT]",
-    input_sequence: "[INST] ", input_suffix: "[/INST]",
+    system_sequence: "[SYSTEM_PROMPT]", system_suffix: "[/SYSTEM_PROMPT]",
+    input_sequence: "[INST]", input_suffix: "[/INST]",
     output_sequence: "", output_suffix: "</s>",
     stop_sequence: "</s>",
+  },
+  {
+    /* GLM-4.5 and later: the next turn's marker is what ends a turn */
+    name: "GLM-4",
+    system_sequence: "<|system|>\n", system_suffix: "",
+    input_sequence: "<|user|>\n", input_suffix: "",
+    output_sequence: "<|assistant|>\n", output_suffix: "",
+    stop_sequence: "<|user|>", story_prefix: "[gMASK]<sop>",
+    reasoning_on: "<think>", reasoning_off: "<think></think>\n",
   },
   {
     name: "Gemma 4",

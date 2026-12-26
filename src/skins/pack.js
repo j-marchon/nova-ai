@@ -48,7 +48,7 @@ const ext = (path) => (/\.([a-z0-9]+)$/i.exec(path)?.[1] || "").toLowerCase();
 
 /* A skin id ends up in html[data-skin="…"] and in storage keys. */
 export const SKIN_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
-/* "nova" and "minimal" are the app's own looks, so no pack can take their place */
+/* the app's own look, and one it used to have: no pack can take their place */
 export const isPackId = (id) => typeof id === "string" && SKIN_ID.test(id) && id !== "nova" && id !== "minimal";
 
 /* "1", "1.2" or "1.2.3"; compared part by part */

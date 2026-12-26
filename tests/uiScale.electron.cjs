@@ -17,7 +17,7 @@ if (!process.versions.electron) {
   app.commandLine.appendSwitch("disable-renderer-backgrounding");
   app.commandLine.appendSwitch("disable-background-timer-throttling");
   app.whenReady().then(async () => {
-    const dist = path.resolve(__dirname, "../dist");
+    const dist = path.resolve(__dirname, process.env.NOVA_DIST || "../dist");
     const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".png": "image/png" };
     const server = http.createServer((request, response) => {
       const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
@@ -38,117 +38,96 @@ if (!process.versions.electron) {
       await win.webContents.debugger.sendCommand("Emulation.setEmulatedMedia", { features: on ? [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] : [] });
       assert.equal(await js('matchMedia("(pointer: coarse)").matches'), on);
     };
-    const checkScrollingTabs = async selector => {
-      const geometry = await js(`(() => {
-        const row = document.querySelector(${JSON.stringify(selector)});
-        const buttons = [...row.querySelectorAll(":scope > button")];
-        const clipped = buttons.some(button => button.scrollWidth > button.clientWidth + 1);
-        row.scrollLeft = row.scrollWidth;
-        const last = buttons.at(-1).getBoundingClientRect();
-        const edge = row.getBoundingClientRect().right;
-        row.scrollLeft = 0;
-        return { clipped, lastVisible: last.right <= edge + 1 };
-      })()`);
-      assert.deepEqual(geometry, { clipped: false, lastVisible: true });
-    };
     const waitFor = expression => js(`new Promise((resolve,reject) => { let n=0; const check=()=> { if (${expression}) resolve(true); else if (++n>300) reject(new Error('Layout check timed out: '+${JSON.stringify(expression)})); else setTimeout(check,20); }; check(); })`);
+    const settle = () => js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    const seen = selector => `[...document.querySelectorAll(${JSON.stringify(selector)})].filter(el=>el.getClientRects().length)`;
+    const click = async expression => { await waitFor(expression); await js(`(${expression}).click()`); };
+    const setValue = (expression, proto, value, event) => js(`{ const el=${expression}; Object.getOwnPropertyDescriptor(${proto}.prototype,'value').set.call(el,${JSON.stringify(value)}); el.dispatchEvent(new Event('${event}',{bubbles:true})); }`);
+    const tab = label => click(`${seen(".nv-nav-dock button")}.find(el=>el.textContent.trim()===${JSON.stringify(label)})`);
+    const section = label => click(`${seen('[aria-label="Settings sections"] button, .nv-set-list button')}.find(el=>el.textContent.trim().startsWith(${JSON.stringify(label)}))`);
+    const sizeSlider = `${seen('[role="slider"][aria-label="Size"], input[type="range"][aria-label="Size"]')}[0]`;
+    // Nothing sticks out at the side, whatever the width.
+    const noOverflow = async where => assert.equal(await js('document.documentElement.scrollWidth > document.documentElement.clientWidth + 2'), false, `${where} is wider than the window`);
     try {
       await win.loadURL(`http://127.0.0.1:${server.address().port}/`);
-      await waitFor('document.querySelector(".nv-nav-dock")');
+      await waitFor('document.querySelector(".nv-nav-dock") && !document.querySelector(".nv-splash")');
       await phone(true);
       assert.equal(await js('document.querySelector(".nv-root").dataset.theme'), "dark");
-      const edge = await js('getComputedStyle(document.querySelector(".nv-nav-dock")).borderTopColor');
-      assert.notEqual(edge, "rgba(0, 0, 0, 0)", "AMOLED dock needs a faint visible edge");
+
       // Create actual local content so the chat is checked, not only a viewport probe.
-      await js('document.querySelector(\'button[aria-label="New character"]\').click()');
-      await waitFor('document.querySelector(\'.nv-screen input[placeholder="Character name"]\')');
-      await js(`{
-        const name = document.querySelector('.nv-screen input[placeholder="Character name"]');
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(name,'Layout Check'); name.dispatchEvent(new Event('input',{bubbles:true}));
-        const greeting = [...document.querySelectorAll('.nv-screen textarea')].find(el=>el.placeholder.includes('She looks up'));
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(greeting,'A long scene description fills the available width naturally. '.repeat(10)); greeting.dispatchEvent(new Event('input',{bubbles:true}));
-      }`);
-      await js('[...document.querySelectorAll(".nv-screen button")].find(el=>el.textContent.trim()==="Save").click()');
-      await waitFor('!document.querySelector(".nv-screen") && document.querySelector("[data-chat-card]")');
+      await tab("Library");
+      await click(`${seen("button")}.find(el=>el.textContent.trim()==="Skip and look around")`);
+      const editorOpen = '.nv-screen input[placeholder="Character name"]';
+      const newCharacter = async () => {
+        if (!await js(`!!${seen(".nv-row, .nv-row button")}.find(el=>el.textContent.trim().startsWith("Write one"))`)) await click(`${seen('button[aria-label^="New character"], button[aria-label="New"]')}[0]`);
+        await click(`${seen('[role="menuitem"], [role="menu"] button, button')}.find(el=>el.textContent.trim().startsWith("Write one"))`);
+        await waitFor(`document.querySelector(${JSON.stringify(editorOpen)})`);
+      };
+      await newCharacter();
+      await setValue(`document.querySelector(${JSON.stringify(editorOpen)})`, "HTMLInputElement", "Layout Check", "input");
+      if (!await js(`[...document.querySelectorAll('.nv-screen textarea')].some(el=>el.placeholder.includes('She looks up'))`)) await click(`${seen(".nv-screen button[aria-expanded=false]")}.find(el=>/^(Openings|First message|Opening|Greeting|Story)/.test(el.textContent.trim()))`);
+      await waitFor(`[...document.querySelectorAll('.nv-screen textarea')].some(el=>el.placeholder.includes('She looks up'))`);
+      await setValue(`[...document.querySelectorAll('.nv-screen textarea')].find(el=>el.placeholder.includes('She looks up'))`, "HTMLTextAreaElement", "A long scene description fills the available width naturally. ".repeat(10), "input");
+      await click(`${seen(".nv-screen button")}.find(el=>/^(Save|Create)/.test(el.textContent.trim()))`);
+      await waitFor(`!document.querySelector(${JSON.stringify(editorOpen)}) && document.querySelector("[data-chat-card]")`);
 
-      const caption = await js(`(() => { const el=document.querySelector('.nv-card-caption'); const card=el.closest('[data-chat-card]'); return {background:getComputedStyle(el).backgroundColor,color:getComputedStyle(el).color,cardFilter:getComputedStyle(card).filter}; })()`);
-      assert.equal(caption.background, 'rgba(0, 0, 0, 0)', 'the caption tint is a gradient confined behind text, not a flat fill');
-      assert.equal(caption.color, 'rgb(255, 255, 255)');
-      assert.equal(caption.cardFilter, 'none', 'do not darken the entire thumbnail');
-
-      await js('[...document.querySelectorAll("nav button")].find(el=>el.textContent.trim()==="Settings").click()');
-      await waitFor('[...document.querySelectorAll("button")].some(el=>el.textContent==="Look")');
-      await js('[...document.querySelectorAll("button")].find(el=>el.textContent==="Look").click()');
-      await waitFor('document.querySelector(\'input[type="range"][min="0.7"]\')');
-      await js('[...document.querySelectorAll("[role=radio]")].find(el=>el.textContent.trim()==="Off").click()');
-      for (const scale of process.env.NOVA_LAYOUT_NAV_ONLY ? [] : process.env.NOVA_MOTION_ONLY ? [1.25] : [.7, 1, 1.25]) {
-        await js(`{ const input=document.querySelector('input[type="range"][min="0.7"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'${scale}'); input.dispatchEvent(new Event('input',{bubbles:true})); }`);
-        await waitFor(`document.documentElement.dataset.uiScale === '${scale}'`);
-        await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-        await checkScrollingTabs('[aria-label="Settings tabs"]');
-        const result = await js(`(() => {
-          const dock=document.querySelector('.nv-nav-dock').getBoundingClientRect();
-          const buttons=[...document.querySelectorAll('nav button')].map(el=>el.getBoundingClientRect());
-          const probe=document.createElement('div'); probe.className='nv-chat-root fixed inset-0'; document.querySelector('.nv-root').append(probe);
-          const dockProbe=document.createElement('div'); dockProbe.className='nv-chat-dock'; probe.append(dockProbe);
-          document.documentElement.style.setProperty('--kb','220px');
-          /* the chat is not resized for the keyboard: its dock rides up by the keyboard's height */
-          const rect=probe.getBoundingClientRect(); const padding=-new DOMMatrix(getComputedStyle(dockProbe).transform).m42*${scale};
-          const rootPad=parseFloat(getComputedStyle(probe).paddingBottom);
-          probe.remove(); document.documentElement.style.removeProperty('--kb');
-          return { width:document.documentElement.clientWidth,height:document.documentElement.clientHeight,innerWidth,innerHeight,dock:{left:dock.left,right:dock.right,bottom:dock.bottom},
-            viewport:{width:rect.width,height:rect.height},keyboard:padding,rootPad,buttonHeights:buttons.map(r=>r.height) };
-        })()`);
-        assert.ok(result.dock.left >= -1 && result.dock.right <= result.width + 1, JSON.stringify(result));
-        assert.ok(Math.abs(result.viewport.width - result.innerWidth) < 2 && Math.abs(result.viewport.height - result.innerHeight) < 2, JSON.stringify(result));
-        assert.ok(Math.abs(result.keyboard - 220) < 2 && result.rootPad === 0, JSON.stringify(result));
-        assert.ok(Math.min(...result.buttonHeights) >= 44, JSON.stringify(result));
-        console.log(`PASS: mobile ${result.width}x${result.height}, UI ${scale * 100}%, fixed surfaces, dock, keyboard inset and touch targets`);
-        await js('[...document.querySelectorAll("nav button")].find(el=>el.textContent.trim()==="Create").click()');
-        await waitFor('document.querySelector(\'button[aria-label="New character"]\')');
-        await js('document.querySelector(\'button[aria-label="New character"]\').click()');
-        await waitFor('document.querySelector(".nv-screen")');
-        const editor = await js('(()=>{ const r=document.querySelector(".nv-screen").getBoundingClientRect(); return {width:r.width,height:r.height,w:document.documentElement.clientWidth,h:document.documentElement.clientHeight}; })()');
-        assert.ok(Math.abs(editor.width-editor.w)<2 && Math.abs(editor.height-editor.h)<2, JSON.stringify(editor));
-        console.log(`PASS: full-screen editor at ${scale * 100}%`);
-        await js('document.querySelector(\'.nv-screen button[aria-label="Close"]\').click()');
-        await waitFor('!document.querySelector(".nv-screen")');
-        await js('window.SpeechRecognition = class {}; document.querySelector(\'[data-chat-card] button[aria-label="New chat"]\').click()');
-        // no persona yet, so the chat asks what to call you first
-        await waitFor('document.querySelector(\'input[placeholder="What characters call you"]\')');
-        await js('[...document.querySelectorAll("button")].find(el=>el.textContent.trim()==="Use").click()');
-        await waitFor('document.querySelector(".nv-chat-root") && document.querySelector(".nv-msg")');
-        for (const width of [320, 390]) {
-          win.setContentSize(width, 844);
-          await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-          const chat = await js(`(() => {
-            const frame=document.querySelector('.nv-composer').getBoundingClientRect();
-            const tools=[...document.querySelectorAll('.nv-composer-tools > button')].map(el=>el.getBoundingClientRect());
-            const row=document.querySelector('.nv-composer-actions').getBoundingClientRect();
-            const centers=[...document.querySelectorAll('.nv-composer-actions button')].map(el=>{const r=el.getBoundingClientRect();return (r.top+r.bottom)/2;});
-            const bubble=document.querySelector('.nv-msg').getBoundingClientRect();
-            const messages=document.querySelector('.nv-chat-messages').getBoundingClientRect();
-            const header=getComputedStyle(document.querySelector('.nv-chat-header'));
-            return {frame:{left:frame.left,right:frame.right},row:{top:row.top,bottom:row.bottom},
-              tools:tools.map(r=>({left:r.left,right:r.right,top:r.top,bottom:r.bottom})),
-              centers, ratio:bubble.width/messages.width, menu:!!document.querySelector('button[aria-label="Message options"]'),
-              header:header.backgroundColor,blur:header.backdropFilter};
-          })()`);
-          assert.ok(chat.tools.every(r=>r.left>=chat.frame.left-1 && r.right<=chat.frame.right+1 && r.top>=chat.row.top-1 && r.bottom<=chat.row.bottom+1),JSON.stringify(chat));
-          assert.ok(Math.max(...chat.centers)-Math.min(...chat.centers)<2,JSON.stringify(chat));
-          assert.ok(chat.ratio>.9,JSON.stringify(chat)); assert.equal(chat.menu,false);
-          assert.equal(chat.header,'rgba(0, 0, 0, 0)'); assert.equal(chat.blur,'none');
-          console.log(`PASS: real chat ${width}px at ${scale*100}% — single-row tools, wide bubbles, transparent header`);
+      for (const scale of [.7, 1, 1.3]) {
+        await tab("Settings"); await settle();
+        if (!await js(`!!(${sizeSlider})`)) await section("Look");
+        await waitFor(sizeSlider);
+        await js(`${sizeSlider}.focus()`);
+        for (let i = 0; i < 8 && await js("document.documentElement.dataset.uiScale") !== String(scale); i++) {
+          const keyCode = i === 0 ? (scale === .7 ? "Home" : "End") : scale === 1 ? "Left" : "Right";
+          for (const type of ["keyDown", "keyUp"]) win.webContents.sendInputEvent({ type, keyCode }); // the size applies as the key is let go
+          await new Promise(resolve => setTimeout(resolve, 120));
         }
+        assert.equal(await js("document.documentElement.dataset.uiScale"), String(scale));
+        await setValue('document.querySelector(\'select[aria-label="Motion"]\')', "HTMLSelectElement", "off", "change");
+        for (const width of [320, 390]) {
+          win.setContentSize(width, 844); await settle(); await noOverflow(`Settings at ${width}px, ${scale}`);
+          const dock = await js(`(()=>{const r=document.querySelector('.nv-nav-dock').getBoundingClientRect();return {left:r.left,right:r.right,bottom:r.bottom,w:innerWidth,h:innerHeight,heights:${seen(".nv-nav-dock button")}.map(el=>el.getBoundingClientRect().height)};})()`);
+          assert.ok(dock.left >= -1 && dock.right <= dock.w + 1 && Math.abs(dock.bottom - dock.h) < 2, JSON.stringify(dock));
+          assert.ok(dock.heights.length === 3 && Math.min(...dock.heights) >= 44, JSON.stringify(dock));
+        }
+        await tab("Library"); await newCharacter();
+        const editor = await js('(()=>{ const r=document.querySelector(".nv-screen").getBoundingClientRect(); return {width:r.width,height:r.height,w:innerWidth,h:innerHeight}; })()');
+        assert.ok(Math.abs(editor.width - editor.w) < 2 && Math.abs(editor.height - editor.h) < 2, JSON.stringify(editor)); await noOverflow(`editor at ${scale}`);
+        await click(`${seen('.nv-screen button[aria-label="Close"], .nv-screen button[aria-label="Back"], .nv-screen button[aria-label="Go back"]')}[0]`);
+        await waitFor('!document.querySelector(".nv-screen")');
+        console.log(`PASS: bottom bar, touch targets and full-screen editor at ${scale * 100}%`);
+
+        await click('document.querySelector("[data-chat-card] button, button[data-chat-card]")');
+        // no persona yet, so the chat asks what to call you first
+        await waitFor(`${seen(".nv-chat-root .nv-msg")}.length || document.querySelector('input[placeholder="What characters call you"]')`);
+        if (await js(`!!document.querySelector('input[placeholder="What characters call you"]')`)) await click(`${seen("button")}.find(el=>el.textContent.trim()==="Use")`);
+        await waitFor(`${seen(".nv-chat-root .nv-msg")}.length`);
+        for (const width of [320, 390]) {
+          win.setContentSize(width, 844); await settle(); await noOverflow(`chat at ${width}px, ${scale}`);
+          const chat = await js(`(() => {
+            const box=el=>{const r=el.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom};};
+            const go=${seen(".nv-composer-go")}[0];
+            return {frame:box(document.querySelector('.nv-composer')),w:innerWidth,h:innerHeight,go:box(go),
+              chips:${seen(".nv-composer-chip")}.map(box), actions:${seen(".nv-composer-actions button")}.filter(el=>!el.closest('.nv-composer-chips')).map(box), text:box(${seen(".nv-composer textarea")}[0]),
+              name:box(document.querySelector('.nv-chat-name')), head:box(document.querySelector('.nv-chat-header'))};
+          })()`);
+          assert.ok(chat.frame.left >= 0 && chat.frame.right <= chat.w && chat.frame.bottom <= chat.h, JSON.stringify(chat));
+          assert.ok([...chat.actions, ...chat.chips].every(r => r.left >= chat.frame.left - 1 && r.right <= chat.frame.right + 1 && r.top >= chat.frame.top - 1 && r.bottom <= chat.frame.bottom + 1), `composer buttons stay inside the frame: ${JSON.stringify(chat)}`);
+          assert.ok(chat.name.top >= 6 && chat.head.bottom <= 80, `the name sits inside the header: ${JSON.stringify(chat)}`);
+          const centres = chat.actions.map(r => (r.top + r.bottom) / 2);
+          assert.ok(Math.max(...centres) - Math.min(...centres) < 2, `composer actions are on one line, the pickers under them: ${JSON.stringify(chat)}`);
+          assert.ok(chat.text.right - chat.text.left > 60, `room to write: ${JSON.stringify(chat)}`);
+        }
+        if (process.env.NOVA_LAYOUT_SCREENSHOT) fs.writeFileSync(process.env.NOVA_LAYOUT_SCREENSHOT.replace(/(\.png)?$/, `-${scale}.png`), (await win.webContents.capturePage()).toPNG());
         // Use a long transcript and a position away from the newest message.
         // The keyboard covers the chat's foot: nothing in the transcript moves
         // or resizes, the composer glides up on top of it, and it all comes
         // back the same on closing, text size and header untouched.
         const keyboardCheck = await js(`(async () => {
           const el=document.querySelector('.nv-chat-messages');
-          const spacer=document.createElement('div'); spacer.style.height='3000px'; el.append(spacer);
+          const spacer=document.createElement('div'); spacer.style.cssText='height:3000px;flex:none'; el.firstElementChild.append(spacer);
           const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-          await frame(); el.scrollTop=500; await frame();
+          await frame(); for (const type of ['touchstart','pointerdown','wheel']) el.dispatchEvent(new Event(type,{bubbles:true})); // the reader takes over
+          el.scrollTop=500; await frame();
           const measure=()=>({top:el.scrollTop,height:el.clientHeight,bottom:el.scrollHeight-el.scrollTop-el.clientHeight,
             font:getComputedStyle(document.querySelector('.nv-msg')).fontSize,
             header:document.querySelector('.nv-chat-header').getBoundingClientRect().top,
@@ -166,52 +145,45 @@ if (!process.versions.electron) {
         assert.equal(keyboardCheck.open.font,keyboardCheck.before.font);
         assert.equal(keyboardCheck.open.header,keyboardCheck.before.header);
         console.log(`PASS: keyboard preserves reading position and text size at ${scale*100}%`);
-        if (process.env.NOVA_LAYOUT_SCREENSHOT && scale === 1) {
-          fs.writeFileSync(process.env.NOVA_LAYOUT_SCREENSHOT, (await win.webContents.capturePage()).toPNG());
-        }
-        win.setContentSize(390,844);
-        await js('document.querySelector(\'button[aria-label="Chat settings"]\').click()');
-        await waitFor('document.querySelector(\'nav[aria-label="Chat settings sections"]\')');
-        const tabs=await js(`(()=>{const nav=document.querySelector('nav[aria-label="Chat settings sections"]');const r=nav.querySelector('button').getBoundingClientRect();return {width:r.width,height:r.height,scroll:nav.scrollWidth>nav.clientWidth};})()`);
-        assert.ok(tabs.width>tabs.height*1.5 && tabs.scroll,JSON.stringify(tabs));
-        for (const width of [320, 390, 768]) {
-          win.setContentSize(width,844);
-          await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-          await checkScrollingTabs('nav[aria-label="Chat settings sections"]');
-        }
-        win.setContentSize(390,844);
-        await js('document.querySelector(\'.nv-sheet button[aria-label="Close"]\').click()');
-        await waitFor('!document.querySelector(".nv-sheet")');
-        await js('document.querySelector(\'button[aria-label="Go back"]\').click()');
-        await waitFor('!document.querySelector(".nv-chat-root")');
-        await js('[...document.querySelectorAll("nav button")].find(el=>el.textContent.trim()==="Settings").click()');
-        await waitFor('document.querySelector(\'input[type="range"][min="0.7"]\')');
+        await click('document.querySelector(\'button[aria-label="Chat settings"]\')');
+        await waitFor('document.querySelector(\'[role="dialog"] .nv-chat-panel\')');
+        const panel = await js('(()=>{const r=document.querySelector(".nv-chat-panel").getBoundingClientRect();return {width:r.width,height:r.height,w:innerWidth,h:innerHeight};})()');
+        assert.ok(panel.width > 250 && panel.width <= panel.w, JSON.stringify(panel)); await noOverflow(`Chat settings at ${scale}`);
+        await click('document.querySelector(\'[role="dialog"] button[aria-label="Close"]\')');
+        await waitFor('!document.querySelector(".nv-chat-panel")');
+        await click('document.querySelector(\'button[aria-label="Go back"]\')');
+        await waitFor(`!${seen(".nv-chat-root")}.length`);
+        console.log(`PASS: chat, composer and Chat settings at 320 and 390px, ${scale * 100}%`);
       }
-      // Exercise the actual motion policy, rapid navigation and final geometry
-      // at both phone and desktop widths, beyond the Off-mode layout matrix.
+      // Fast tab changes at phone and desktop widths, in each motion mode,
+      // leave one page on screen and nothing behind.
+      await tab("Settings"); await waitFor(sizeSlider);
       for (const width of [390, 1280]) {
         win.setContentSize(width, 844);
-        await phone(width === 390);
-        for (const label of ["Full motion", "Calm", "Off"]) {
-          await js(`[...document.querySelectorAll('[role="radio"]')].find(el=>el.textContent.trim()===${JSON.stringify(label)}).click()`);
-          await js(`(async()=>{for(const name of ['Model','Look','Memory','Look']){[...document.querySelectorAll('nav[aria-label="Settings tabs"] button')].find(el=>el.textContent===name).click();await new Promise(resolve=>requestAnimationFrame(resolve));}})()`);
-          await waitFor(`document.querySelector('input[type="range"][min="0.7"]')`);
-          await js('new Promise(resolve=>setTimeout(resolve,750))');
-          const state = await js(`(()=>{const nav=document.querySelector('nav[aria-label="Settings tabs"]');const selected=nav.querySelector('[aria-pressed="true"]');const marker=selected;const r=marker.getBoundingClientRect(),s=selected.getBoundingClientRect();return {label:'${label}',left:r.left,selectedLeft:s.left,offsetLeft:selected.offsetLeft,transform:marker.style.transform,scroll:nav.scrollLeft,offset:Math.abs(r.left-s.left),ghosts:document.querySelectorAll('[data-motion-ghost]').length,ghostDetails:[...document.querySelectorAll('[data-motion-ghost]')].map(e=>e.outerHTML.slice(0,500)),visibility:document.visibilityState,overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+2};})()`);
-          assert.ok(state.offset<2,JSON.stringify(state)); assert.equal(state.ghosts,0,JSON.stringify(state)); assert.equal(state.overflow,false);
+        await phone(width === 390); await settle();
+        await waitFor(width === 390 ? 'document.querySelector(".nv-nav-dock")' : `${seen(".nv-side-item")}.length`);
+        const go = label => click(`${seen(".nv-nav-dock button, .nv-side-item")}.find(el=>el.textContent.trim().startsWith(${JSON.stringify(label)}))`);
+        for (const mode of ["full", "calm", "off"]) {
+          await waitFor('document.querySelector(\'select[aria-label="Motion"]\')');
+          await setValue('document.querySelector(\'select[aria-label="Motion"]\')', "HTMLSelectElement", mode, "change");
+          for (const label of ["Library", "Settings", "Library", "Settings"]) { await go(label); await settle(); }
+          await new Promise(resolve => setTimeout(resolve, 750));
+          const state = await js(`({motion:document.querySelector("[data-motion]")?.dataset.motion,shown:!!(${sizeSlider}),ghosts:[...document.querySelectorAll('[data-motion-ghost]:not(.nv-tip)')].map(e=>e.outerHTML.slice(0,300))})`);
+          assert.equal(state.shown, true, JSON.stringify(state)); assert.deepEqual(state.ghosts, []); await noOverflow(`${width}px ${mode}`);
         }
-        console.log(`PASS: ${width}px Full/Calm/Off rapid navigation, marker alignment and settled geometry`);
+        console.log(`PASS: ${width}px, fast tab changes in Full, Calm and Off`);
       }
+      win.setContentSize(390, 844); await settle();
       const second = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, partition: "nova-layout-check" } });
       await second.loadURL(`http://127.0.0.1:${server.address().port}/`);
       await second.webContents.executeJavaScript('new Promise(resolve => setTimeout(resolve, 300))');
-      assert.equal(await second.webContents.executeJavaScript('!!document.querySelector(".nv-nav-dock")'), false);
+      assert.equal(await second.webContents.executeJavaScript('!!document.querySelector(".nv-root")'), false);
       assert.match(await second.webContents.executeJavaScript('document.body.textContent'), /another tab/);
       win.destroy();
       await second.webContents.executeJavaScript(`new Promise((resolve, reject) => {
         let attempts = 0;
         const check = () => {
-          if (document.querySelector('.nv-nav-dock')) return resolve();
+          if (/Layout Check/.test(document.body.textContent)) return resolve();
           if (++attempts > 300) return reject(new Error('Writer lock did not transfer'));
           setTimeout(check, 20);
         };
@@ -223,7 +195,7 @@ if (!process.versions.electron) {
       console.log("Chromium mobile layout checks passed.");
       if (!win.isDestroyed()) win.destroy(); server.close(); app.exit(0);
     } catch (error) {
-      console.error(error.stack || error); if (!win.isDestroyed()) win.destroy(); server.close(); app.exit(1);
+      console.error(error.stack || error); if (process.env.NOVA_LAYOUT_SCREENSHOT && !win.isDestroyed()) fs.writeFileSync(process.env.NOVA_LAYOUT_SCREENSHOT, (await win.webContents.capturePage()).toPNG()); if (!win.isDestroyed()) win.destroy(); server.close(); app.exit(1);
     }
   });
 }

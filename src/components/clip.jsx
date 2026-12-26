@@ -1,7 +1,6 @@
 import { layoutViewport } from "../lib/uiScale.js";
 import { useEffect, useRef, useState } from "react";
-import { ImageIcon } from "lucide-react";
-import { AccBtn, Avatar, Button, Modal, Slider } from "./ui.jsx";
+import { AccBtn, Button, Modal, Slider } from "./ui.jsx";
 import { BG_MAX_ZOOM, BG_MIN_ZOOM, bgSize, useFraming } from "./framing.js";
 import { ClipPreview, ClipProgress, TrimBar } from "./media.jsx";
 import { MAX_ANIMATED_MB, readImage, snapshotFile } from "../lib/util.js";
@@ -135,7 +134,7 @@ export function AvatarEditor({ file, src, title = "Avatar", onSave, onClose }) {
         <div
           ref={frameRef}
           {...(busy ? {} : handlers)}
-          className="relative mx-auto overflow-hidden rounded-2xl bg-zinc-950 border border-zinc-800  cursor-move select-none"
+          className="nv-frame-stage"
           style={{ width: STAGE.w * k, height: frameH, touchAction: "none" }}
         >
           <div className="absolute top-0 left-0 origin-top-left" style={{ width: STAGE.w, height: STAGE.h, transform: `scale(${k})` }}>
@@ -165,21 +164,17 @@ export function AvatarEditor({ file, src, title = "Avatar", onSave, onClose }) {
               style={{ top: (STAGE.h - STAGE.w) / 2, width: STAGE.w, height: STAGE.w, border: "1px solid #fff", outline: "1px solid #000" }}
             />
           </div>
-          <p className="absolute top-2 inset-x-0 text-center text-[10px] text-[var(--nv-ink)] pointer-events-none" style={{ }}>
-            drag to move · pinch to zoom
-          </p>
           {!clip && !(src && imgSize) && !err && (
             <div className="absolute inset-0 flex items-center justify-center">
-              <div className="w-5 h-5 border-2 border-zinc-700 border-t-zinc-400 rounded-full nv-spin" />
+              <div className="nv-frame-wait nv-spin" />
             </div>
           )}
           {progress != null && <ClipProgress value={progress} onCancel={() => abortRef.current?.abort()} />}
         </div>
 
-        <div className="flex items-center justify-center">
-          <Button type="button" variant="ghost" size="sm" onClick={reset} className="text-zinc-500 hover:text-zinc-300">
-            Reset framing
-          </Button>
+        <div className="nv-frame-hint">
+          <p className="nv-meta">Drag to move it. The ring is what a round picture shows.</p>
+          <Button type="button" variant="ghost" size="sm" onClick={reset}>Reset</Button>
         </div>
 
         {clip && clip.duration > 0 && (
@@ -195,7 +190,7 @@ export function AvatarEditor({ file, src, title = "Avatar", onSave, onClose }) {
         )}
         <Slider label="Zoom" value={scale} min={BG_MIN_ZOOM} max={BG_MAX_ZOOM} step={0.01} onChange={setZoom} fmt={(v) => `${v.toFixed(2)}×`} />
 
-        {err && <p className="text-[11px] text-zinc-100 text-center">{err}</p>}
+        {err && <p role="alert" className="nv-form-error">{err}</p>}
         <div className="flex items-center gap-2">
           <Button
             type="button"
@@ -266,32 +261,4 @@ export function useAvatarFile(onChange, title) {
     />
   );
   return { open: () => fileRef.current?.click(), input, editor, err };
-}
-
-export function AvatarPicker({ value, onChange, label = "Avatar", action }) {
-  const pick = useAvatarFile(onChange, label);
-  return (
-    <div>
-      <div className="text-xs font-medium tracking-wide text-zinc-400 uppercase mb-1.5">{label}</div>
-      <div className="flex items-center gap-3">
-        <Avatar src={value} name="?" size="w-14 h-14" />
-        <div className="flex-1 min-w-0 space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" icon={ImageIcon} onClick={pick.open}>
-              Choose picture
-            </Button>
-            {value && (
-              <Button type="button" variant="ghost" size="sm" onClick={() => onChange("")} className="text-zinc-500 hover:text-zinc-300">
-                Remove
-              </Button>
-            )}
-          </div>
-          {pick.input}
-          {pick.err && <p className="text-[11px] text-zinc-100">{pick.err}</p>}
-        </div>
-        {action}
-      </div>
-      {pick.editor}
-    </div>
-  );
 }

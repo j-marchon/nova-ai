@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { AccBtn, Field, Modal, TextArea, TextInput } from "./ui.jsx";
-import { AvatarPicker } from "./clip.jsx";
-import { Group } from "./forms.jsx";
+import { EditorPage, EditorPicture, TextField } from "./EditorPage.jsx";
+import { useEdited } from "./ui.jsx";
 import { normalizeStory } from "../lib/storyMode.js";
 
 /* ---------- a story card (Create → Stories) ----------
@@ -11,35 +10,21 @@ import { normalizeStory } from "../lib/storyMode.js";
    editing the opening later leaves the document as it is. */
 export function StoryForm({ initial, onSave, onClose }) {
   const [f, setF] = useState(() => normalizeStory(initial || {}));
-  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
-  const save = () => onSave(initial ? f : { ...f, text: f.opening });
+  const set = (k) => (v) => setF((p) => ({ ...p, [k]: v }));
   return (
-    <Modal
-      title={initial ? "Edit story" : "New story"}
+    <EditorPage
+      title={f.name.trim() || (initial ? "Edit story" : "New story")}
+      dirty={useEdited(f)}
       onClose={onClose}
-      screen
-      fill
-      action={<AccBtn onClick={save} disabled={!f.name.trim()} className="shrink-0">Save</AccBtn>}
+      onSave={() => onSave(initial ? f : { ...f, text: f.opening })}
+      canSave={!!f.name.trim()}
     >
-      <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-6 lg:items-start">
-        <div className="space-y-4">
-          <AvatarPicker value={f.avatar || ""} onChange={(v) => set("avatar", v)} />
-        </div>
-        <Group title="Story">
-          <Field label="Name">
-            <TextInput value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="The Lisbon job" />
-          </Field>
-          <Field label="Tagline">
-            <TextInput value={f.tagline} onChange={(e) => set("tagline", e.target.value)} placeholder="One line on the card" />
-          </Field>
-          <Field label="Premise">
-            <TextArea rows={5} value={f.premise} onChange={(e) => set("premise", e.target.value)} placeholder="Genre, setting, characters, style. The model always sees this." />
-          </Field>
-          <Field label="Opening">
-            <TextArea rows={6} value={f.opening} onChange={(e) => set("opening", e.target.value)} placeholder="The first lines of the story" />
-          </Field>
-        </Group>
-      </div>
-    </Modal>
+      <EditorPicture value={f.avatar || ""} onChange={set("avatar")} />
+      <TextField line label="Name" value={f.name} onChange={set("name")} placeholder="The Lisbon job" />
+      <TextField line label="Tagline" value={f.tagline} onChange={set("tagline")} placeholder="One line on the card" />
+      <TextField label="Premise" rows={6} value={f.premise} onChange={set("premise")} placeholder="Genre, setting, characters, style. The model always sees this." />
+      <TextField label="Opening" rows={8} value={f.opening} onChange={set("opening")} placeholder="The first lines of the story"
+        hint={initial ? "The story you already have stays as it is. Start over from the opening is in its settings." : undefined} />
+    </EditorPage>
   );
 }

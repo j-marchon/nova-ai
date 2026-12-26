@@ -122,9 +122,13 @@ const click = async (el) => {
 };
 const sheet = () => document.body.querySelector('[role="dialog"][aria-label="Vale"]');
 const tab = (id) => document.body.querySelector(`[role="dialog"] [data-tab="${id}"]`);
-/* the World tab of the universe menu (the button beside +) */
+const openHub = async () => {
+  await click(host.querySelector('[aria-label="More options"]'));
+  await click([...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Stats and world")));
+};
+/* the World tab of the universe menu (in the + menu) */
 const openWorld = async () => {
-  await click(host.querySelector('[data-testid="hub-button"]'));
+  await openHub();
   await click(tab("world"));
 };
 const place = (name) => sheet().querySelector(`[data-place="${name}"]`);
@@ -265,7 +269,7 @@ describe("Go here", () => {
   });
 });
 
-describe("The play area and the universe menu (the button beside +)", () => {
+describe("The play area and the universe menu (in the + menu)", () => {
   it("the newest reply's choice waits above the message box, not in the menu, and taking it plays it", async () => {
     const choice = '<choice title="The door"><option>Knock again</option><option>Leave</option></choice>';
     await mount([uniChat({
@@ -280,7 +284,7 @@ describe("The play area and the universe menu (the button beside +)", () => {
     expect([...dock().querySelectorAll("[data-option]")].map((b) => b.textContent)).toEqual(["Knock again", "Leave"]);
     /* the reply's bubble holds only its prose */
     expect([...host.querySelectorAll(".nv-msg [data-option]")]).toEqual([]);
-    await click(host.querySelector('[data-testid="hub-button"]'));
+    await openHub();
     const hub = () => document.body.querySelector('[data-testid="universe-hub"]');
     expect(tab("moves")).toBeNull();
     expect(hub().querySelector("[data-option]")).toBeNull();
@@ -300,6 +304,7 @@ describe("The play area and the universe menu (the button beside +)", () => {
   });
   it("is only in universe chats", async () => {
     await mount([{ id: "cc", kind: "character", characterId: "c1", personaId: "", createdAt: 1, updatedAt: 1, messages: [] }], "cc");
-    expect(host.querySelector('[data-testid="hub-button"]')).toBeNull();
+    await click(host.querySelector('[aria-label="More options"]'));
+    expect(document.body.textContent).not.toContain("Stats and world");
   });
 });

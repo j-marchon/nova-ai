@@ -1,9 +1,9 @@
-import { providerFetch, checkProviderUrl, ProviderAddressError } from "./providerTransport.js";
+import { providerFetch, checkProviderUrl, localHost, ProviderAddressError } from "./providerTransport.js";
 import { NON_CHAT } from "./models.js";
 import { ModelJsonError, parseModelJson, repairJsonRequest } from "./json.js";
 import { PROVIDERS, activeProvider, bridgeTrusted, isLocalProvider, presetOf } from "./providers.js";
 import { findBridgeOnce, pageHost } from "./bridgeFind.js";
-import { genParams, lightSampler, thinkingValue } from "./styles.js";
+import { STYLE_TUNING, genParams, lightSampler, thinkingValue } from "./styles.js";
 import { LOCAL_THINKING_ROOM, makeThinkFilter, thinkDirective } from "./thinking.js";
 import { activityModelLabel, startActivity } from "./activity.js";
 import { PLACEHOLDER, postProcess, PROMPT_PROCESSING } from "./stPrompt.js";
@@ -202,9 +202,19 @@ export function providerOf(settings) {
   return activeProvider(settings) || NO_PROVIDER;
 }
 
+/* An address typed without its scheme: a server at home speaks http, a service https. */
+function baseOf(p) {
+  const base = String(p.base || presetOf(p.preset).base || "").trim().replace(/\/+$/, "");
+  if (!base || /^[a-z][a-z\d+.-]*:\/\//i.test(base)) return base;
+  let host = "";
+  try { host = new URL(`http://${base}`).hostname; } catch {}
+  return `${localHost(host) ? "http" : "https"}://${base}`;
+}
+const isLocalBase = (p) => isLocalProvider({ ...p, base: baseOf(p) });
+
 export function sourceOf(settings) {
   const p = providerOf(settings);
-  if (p.preset === "custom") return isLocalProvider(p) ? "local" : "custom";
+  if (p.preset === "custom") return isLocalBase(p) ? "local" : "custom";
   /* nova-bridge is a named local preset, not a generic custom server.
      It speaks plain OpenAI format -- no KoboldCpp/DRY params -- so it
      falls through to the standard "other provider" path in streamChat. */
@@ -215,6 +225,19 @@ export function sourceOf(settings) {
 export function activeModel(settings) {
   const p = providerOf(settings);
   return p.model || (p.preset === "custom" ? p.models?.[0] || "local" : "");
+}
+
+/* The generation settings the server or service gives for the model in use,
+   under its own names, or null: a local server's own, or what OpenRouter and
+   Google list for the model. Read by styles.js samplerPreset. */
+export function givenSampler(settings) {
+  const p = providerOf(settings);
+  const src = sourceOf(settings);
+  if (src === "local") return localServerOf(baseOf(p))?.sampler || null;
+  if (src !== "openrouter" && src !== "google") return null;
+  const model = activeModel(settings);
+  learnSaved(model, p);
+  return SAMPLERS.get(model) || null;
 }
 
 /* A custom address may not need a key at all; every listed service does.
@@ -239,7 +262,7 @@ export function endpointFor(settings) {
     src: sourceOf(settings),
     credentialBase: p.pairedBase || "",
     credentialAlso: p.pairedAlso || [],
-    base: String(p.base || pre.base || "").trim().replace(/\/+$/, ""),
+    base: baseOf(p),
     key: (p.key || "").trim(),
     protocol: p.protocol || "openai",
     name: p.name || pre.name,
@@ -416,7 +439,7 @@ export async function sendTo(ep, settings, path, init = {}) {
     if (e instanceof ProviderAddressError || e.name === "AbortError" || ep.src !== "nova-bridge") throw e;
     const hit = await findBridgeOnce({ saved: ep.base, lan: settings?.bridgeLan, tailnet: settings?.bridgeTailnet, pageHost: pageHost(), signal: init.signal });
     if (!hit || init.signal?.aborted) throw e;
-    if (new Headers(init.headers || {}).has("Authorization") && hit.base !== ep.base && !(ep.credentialBase && trusted(hit.base))) throw new Error("Nova Bridge did not accept this device. It may have been removed in the Bridge window, or the Bridge is at a new address. Request access again in Settings → Nova Bridge.");
+    if (new Headers(init.headers || {}).has("Authorization") && hit.base !== ep.base && !(ep.credentialBase && trusted(hit.base))) throw new Error("Nova Bridge did not accept this device. It may have been removed in the Bridge window, or the Bridge is at a new address. Request access again in Settings → Connection.");
     globalThis.window?.dispatchEvent?.(new CustomEvent("nova-bridge-moved", { detail: hit }));
     ep.base = hit.base;
     return send(`${hit.base}${path}`, init);
@@ -448,7 +471,7 @@ export async function fetchBridgeUsage(settings, { signal } = {}) {
     throw new Error(unreachable(ep));
   }
   const data = await res.json().catch(() => null);
-  if (res.status === 401 || res.status === 403) throw new Error("The Bridge did not accept this device. Request access again in Settings → Nova Bridge.");
+  if (res.status === 401 || res.status === 403) throw new Error("The Bridge did not accept this device. Request access again in Settings → Connection.");
   if (res.status === 404) throw new Error("This Bridge does not report usage. Update Nova Bridge.");
   if (!res.ok) throw new Error(unwrapError(data)?.error?.message || `The Bridge answered with error ${res.status}.`);
   return { providers: data?.providers && typeof data.providers === "object" ? data.providers : {}, bridge: data?.bridge || null };
@@ -522,7 +545,8 @@ export async function fetchGoogleModels(key) {
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const m = data?.error?.message || "";
-    throw new Error(/api key/i.test(m) ? "Google rejected that key." : m || "Could not load Google's models.");
+    const badKey = /api key/i.test(m); // a 400 from Google
+    throw Object.assign(new Error(badKey ? "Google rejected that key." : m || "Could not load Google's models."), { status: badKey ? 401 : res.status });
   }
   const gemini = (m) => (/gemini/i.test(m.id) ? 0 : 1);
   return (data?.models || [])
@@ -532,6 +556,7 @@ export async function fetchGoogleModels(key) {
       id: m.name.replace(/^models\//, ""),
       name: m.displayName || googleLabel(m.name),
       ctx: m.inputTokenLimit,
+      sampler: { temperature: m.temperature, topP: m.topP, topK: m.topK },
       description: m.description || "",
     }))
     /* Gemini ahead of Gemma, and newest version first within each */
@@ -549,6 +574,33 @@ export const googleLabel = (id) =>
    no HTTP response to read headers from. */
 export const emptyHeaders = { get: () => null };
 
+/* What a service said went wrong, wherever it puts it: error.message, a plain
+   string, KoboldCpp's detail.msg, or FastAPI's list of details. */
+function upstreamWords(payload) {
+  const said = (v) => (Array.isArray(v) ? v.map(said).filter(Boolean).join("; ") : typeof v === "string" ? v : said1(v?.message) || said1(v?.msg));
+  const said1 = (v) => (typeof v === "string" ? v : "");
+  const body = unwrapError(payload);
+  return said(body?.error) || said(body?.message) || said(body?.detail);
+}
+
+/* The status of an error that came inside a 200 answer. */
+function errorStatus(err) {
+  const code = Number(err?.code);
+  if (code >= 400 && code < 600) return code;
+  return /rate.?limit|quota|too many requests/i.test(`${err?.type} ${err?.code} ${err?.message || err}`) ? 429 : 500;
+}
+
+function localError(res, payload, model) {
+  const status = res?.status || 0;
+  const upstream = upstreamWords(payload);
+  let msg = upstream || `Your server answered with error ${status}.`;
+  if (status === 401) msg = "Your server rejected the key. Clear the key field, or match KoboldCpp's --password.";
+  else if (status === 503 && /loading/i.test(upstream)) msg = "Your server is still loading the model. Try again in a moment.";
+  else if (status === 503 || status === 429) msg = "Your server is busy with another request.";
+  else if (status === 404 && !/model/i.test(upstream)) msg = "Server reached, but no model answered. Check the address ends in /v1.";
+  return Object.assign(new Error(msg), { status, rateLimited: status === 429, fromProvider: false, model, resetAt: null, retryAfter: null });
+}
+
 /* Turn a failed response into a message that says what actually went wrong.
 
    The 429 case is the reason this exists. OpenRouter distinguishes its own
@@ -558,12 +610,13 @@ export const emptyHeaders = { get: () => null };
    about waiting a moment. */
 export function apiError(res, payload, { isLocal, isGoogle, strict, model, other } = {}) {
   if (isGoogle) return googleError(res, payload, model);
+  if (isLocal) return localError(res, payload, model);
   if (other) return providerError(res, payload, { name: other, model });
   const status = res?.status || 0;
   const h = res?.headers || emptyHeaders;
   const err = payload?.error || {};
   const meta = err.metadata || {};
-  const upstream = err.message || "";
+  const upstream = upstreamWords(payload);
 
   const limit = h.get?.("X-RateLimit-Limit");
   const remaining = h.get?.("X-RateLimit-Remaining");
@@ -573,21 +626,21 @@ export function apiError(res, payload, { isLocal, isGoogle, strict, model, other
   let msg = upstream || `Error ${status}`;
 
   if (status === 401) {
-    msg = isLocal
-      ? "Your server rejected the key. Clear the key field, or match KoboldCpp's --password."
-      : "Invalid API key. Check it in Settings.";
+    msg = "Invalid API key. Check it in Settings.";
   } else if (status === 402) {
-    msg = "This model needs OpenRouter credits. Pick a free model, or top up your account. A negative balance blocks free models too, even by a cent.";
+    msg = "This model needs OpenRouter credits. Pick a free model, or top up your account. A negative balance blocks free models too, even by a cent." +
+      (upstream ? ` (${upstream})` : "");
   } else if (status === 403) {
     msg = upstream
       ? `The provider refused this request: ${upstream}`
       : "The provider refused this request, usually because of its own content filter. Try a less filtered model.";
   } else if (status === 404) {
-    msg = isLocal
-      ? "Server reached, but no model answered. Check the address ends in /v1."
-      : strict
+    msg = strict && (!upstream || /parameter/i.test(upstream))
       ? `No provider for ${short(model)} supports every fine-tuned value. Set Top K, Min P or repetition penalty back to off, or turn off "Only providers that support every value".`
-      : "This model is no longer available on OpenRouter. Pick another one.";
+      /* anything else a 404 says is about a setting, a picture or the account, not the model */
+      : !upstream || /no endpoints found for |model.*(not found|not exist|not available|not a valid)|not a valid model/i.test(upstream)
+      ? "This model is no longer available on OpenRouter. Pick another one."
+      : `OpenRouter: ${upstream}`;
   } else if (status === 429) {
     /* provider_code present means the upstream provider rejected it, not us */
     const fromProvider = !!meta.provider_code || !limit;
@@ -625,8 +678,7 @@ export function apiError(res, payload, { isLocal, isGoogle, strict, model, other
 export function providerError(res, payload, { name, model }) {
   const status = res?.status || 0;
   const h = res?.headers || emptyHeaders;
-  const body = unwrapError(payload);
-  const upstream = body?.error?.message || (typeof body?.error === "string" ? body.error : "") || body?.message || body?.detail || "";
+  const upstream = upstreamWords(payload);
   const retryAfter = h.get?.("Retry-After");
   let msg = upstream ? `${name}: ${upstream}` : `${name} answered with error ${status}.`;
 
@@ -634,7 +686,7 @@ export function providerError(res, payload, { name, model }) {
   if (name === "Nova Bridge" && upstream) {
     msg = upstream;
   } else if (status === 401) {
-    msg = `${name} rejected the key. Check it in Settings → Model.`;
+    msg = `${name} rejected the key. Check it in Settings → Connection.`;
   } else if (status === 402) {
     msg = `${name} says the account is out of credit, or this model is not on your plan.`;
   } else if (status === 403) {
@@ -670,7 +722,7 @@ export function unreachable(ep) {
   return `Could not reach ${ep.name}. Check your connection and the address; some services also block requests made from a browser.`;
 }
 
-export const noModel = (ep) => `No model picked for ${ep.name} yet. Choose one in Settings → Model.`;
+export const noModel = (ep) => `No model picked for ${ep.name} yet. Choose one in Settings → Connection.`;
 
 export const short = (id) => (id || "the model").split("/").pop().replace(":free", "");
 
@@ -774,8 +826,8 @@ export function samplerBody(style, ep) {
 
   /* No sampler of its own: the light one for this service (styles.js). A
      provider that does not support a value ignores it. */
-  const light = lightSampler(src, style.bare);
-  if (isOR && !style.tuned) Object.assign(body, light);
+  const light = lightSampler(src, style.bare, style.given);
+  if ((isOR || (isLocal && style.given)) && !style.tuned) for (const { key } of STYLE_TUNING) if (light[key] != null) body[key] = light[key];
 
   /* Fine tuning on: the style's whole sampler, exactly as set, in place of
      the light one. Google's endpoint
@@ -800,9 +852,9 @@ export function samplerBody(style, ep) {
 
   if (isLocal) {
     /* KoboldCpp's name for the repetition penalty */
-    body.rep_pen = (tuned || light).repetition_penalty;
+    body.rep_pen = body.repetition_penalty = (tuned || light).repetition_penalty ?? 1; // llama.cpp and vLLM read the long name
     body.rep_pen_range = 2048;
-    if (!tuned) body.min_p = light.min_p;
+    if (!tuned) body.min_p = light.min_p ?? 0;
   }
   attachAdvancedSamplers(body, tuned || { ...style, ...light }, ep);
   return body;
@@ -853,8 +905,9 @@ function koboldAbort(ep, headers, genkey) {
    A message with pictures attached goes out as OpenAI content parts. A model
    not known to see gets a line naming each picture instead, so the turn still
    makes sense to it and the request is not refused. */
-const VISION = /claude|gpt-4o|gpt-4\.1|gpt-4\.5|gpt-4-turbo|gpt-4-vision|gpt-5|\bo[134]\b|gemini|gemma-?[34]|llama-4|grok-(2-vision|4)|vision|-vl\b|-vl-|pixtral|llava|internvl|minicpm-v|glm-4(\.\d)?v|cogvlm|omni/i;
-export const supportsVision = (model) => !model || VISION.test(String(model));
+const VISION = /claude|gpt-4o|gpt-4\.1|gpt-4\.5|gpt-4-turbo|gpt-4-vision|gpt-[5-9]|\bo[134]\b|gemini|gemma-?[34]|llama-4|grok-(2-vision|4)|vision|-vl\b|-vl-|pixtral|llava|internvl|minicpm-v|glm-4(\.\d)?v|glm-(5\.[4-9]|[6-9])|kimi-k(2\.[5-9]|[3-9])|qwen-?3\.[5-9]|mistral-(large-[34]|medium-3|small-(3\.[12]|4))|minimax-m[4-9]|deepseek-flash|cogvlm|omni/i;
+/* what the model's own service says it reads (learnModels), else its name */
+export const supportsVision = (model) => !model || (INPUTS.get(String(model))?.includes("image") ?? VISION.test(String(model)));
 
 const imageNote = (img) => `[Attached image: ${typeof img === "string" ? "image" : img.name || "image"}]`;
 
@@ -867,7 +920,7 @@ export function formatOpenAIMessages(messages = [], model) {
     return {
       ...rest,
       content: [
-        { type: "text", text: m.content || "" },
+        ...(String(m.content || "").trim() ? [{ type: "text", text: m.content }] : []),
         ...images.map((img) => ({ type: "image_url", image_url: { url: typeof img === "string" ? img : img.url } })),
       ],
     };
@@ -924,17 +977,20 @@ export function thinkingControl(settings) {
     return r.levels.length || r.off ? { ...r, fixed: "" } : ALWAYS;
   }
   if (ep.src === "google") {
-    if (!/gemini-(2\.5|[3-9]|flash|pro)/.test(model) || /-image/.test(model)) return noThinking("No switch for this model");
-    if (/gemini-(flash|pro)/.test(model)) return SWITCH; // "-latest": the version, and so its levels, is unknown
-    return { ...STEPS, levels: /gemini-3-pro/.test(model) ? ["low", "high"] : LEVELS, off: /flash/.test(model) };
+    if (!/gemini-(2\.5|[3-9]|flash|pro|helium)/.test(model) || /-image/.test(model)) return noThinking("No switch for this model");
+    return { ...STEPS, levels: /gemini-3-pro/.test(model) ? ["low", "high"] : LEVELS, off: /gemini-2\.5-flash/.test(model) || GEMINI_MINIMAL.test(model) };
   }
   if (ep.src === "nova-bridge") return bridgeThinking(model);
   if (ep.src === "local") {
-    const name = localServerOf(ep.base)?.model || model;
-    const tpl = INSTRUCT_TEMPLATES.find((t) => t.name === templateForModel(name));
-    return !tpl || canThink(tpl) || thinkDirective(name, true) ? SWITCH : noThinking("This model does not think");
+    const info = localServerOf(ep.base);
+    const name = info?.model || model;
+    const tpl = INSTRUCT_TEMPLATES.find((t) => t.name === (info?.template || templateForModel(name)));
+    if (tpl && !canThink(tpl) && !thinkDirective(name, true)) return noThinking("This model does not think");
+    /* without --jinja KoboldCpp drops the switch from a chat completion */
+    return info?.jinja === false ? noThinking("KoboldCpp was started without --jinja, so it can't switch thinking. Use text completion, or start it with --jinja.") : SWITCH;
   }
   if (EFFORT_MODELS.test(model)) return STEPS;
+  if (isThinker(ep, model)) return ALWAYS_THINKS.test(model) ? STEPS : ep.src === "nanogpt" ? { ...STEPS, off: true } : SWITCH;
   if (thinkDirective(model, true)) return SWITCH;
   return /reason|think|magistral|(^|[/-])r1/i.test(model) ? ALWAYS : noThinking("No switch for this model");
 }
@@ -969,6 +1025,33 @@ function thinkingRoom(ep, model, think) {
   return { low: 1200, high: 8000 }[think] || 3000;
 }
 
+/* DeepSeek, GLM and Kimi think unless told not to: on their makers' own
+   services, known by address since most are typed in as custom ones, and on
+   NanoGPT, which serves them all. The newest GLM and Kimi cannot stop. */
+const THINKER = /(^|\/)(deepseek-(?!r1|reasoner)|glm-(4\.[5-9]|[5-9])|kimi-k(2\.[5-9]|[3-9]))(?!.*think)[^/]*$/i;
+const ALWAYS_THINKS = /(^|\/)(glm-(5\.[3-9]|[6-9])|kimi-k[3-9])[^/]*$/i;
+const MAKER = /^https?:\/\/([\w-]+\.)*(deepseek\.com|z\.ai|bigmodel\.cn|moonshot\.(ai|cn)|kimi\.(ai|com))(:|\/|$)/i;
+const isThinker = (ep, model) => THINKER.test(model) && (ep.src === "nanogpt" || (ep.src !== "local" && MAKER.test(ep.base)));
+/* services whose switch thinkingFields writes for the helpers too */
+const ownSwitch = (ep, model) => ep.src === "local" || isThinker(ep, model) || (ep.src === "nanogpt" && EFFORT_MODELS.test(model));
+/* thinks at least a little whatever is asked, so its cap always needs the room */
+const mustThink = (ep, model) => (isThinker(ep, model) && ALWAYS_THINKS.test(model)) || (["openai", "nanogpt"].includes(ep.src) && EFFORT_MODELS.test(model));
+
+/* The thinking switch of a service that is neither OpenRouter nor Google. */
+function thinkingFields(ep, model, think) {
+  /* the first is for the model's own chat template (llama.cpp, KoboldCpp, vLLM), the second is Ollama's */
+  if (ep.src === "local") return { chat_template_kwargs: { enable_thinking: !!think }, ...(think ? {} : { reasoning_effort: "none" }) };
+  if (ep.src === "nanogpt" && ownSwitch(ep, model)) return think === true ? {} : { reasoning: { effort: think || "none" } };
+  if (isThinker(ep, model) && !ALWAYS_THINKS.test(model)) return { thinking: { type: think ? "enabled" : "disabled" } };
+  return typeof think === "string" ? { reasoning_effort: think } : {};
+}
+
+/* A one-shot helper's thinking on those services, from the effort it asked
+   for, and the room it needs on top of the answer. */
+const helperThink = (ep, model, effort) => (effort === "low" ? mustThink(ep, model) && "low" : effort === "inherit" || effort);
+const helperRoom = (ep, model, effort) =>
+  ep.protocol === "openai" && (ownSwitch(ep, model) || mustThink(ep, model)) ? thinkingRoom(ep, model, helperThink(ep, model, effort)) : 0;
+
 /* OpenRouter's own field. A model that cannot stop refuses `enabled: false`. */
 function openRouterReasoning(model, think, provider) {
   if (typeof think === "string") return { effort: think };
@@ -976,6 +1059,114 @@ function openRouterReasoning(model, think, provider) {
   const r = catalogueReasoning(model, provider);
   return r && !r.off ? (r.levels.length ? { effort: r.levels[0] } : {}) : { enabled: false };
 }
+
+/* The body as a strict service takes it. */
+function fitBody(ep, body) {
+  const strictOpenAI = ep.src === "openai" && EFFORT_MODELS.test(body.model);
+  const fixedKimi = MAKER.test(ep.base) && /kimi-k(2\.6|[3-9])/i.test(body.model);
+  if (!strictOpenAI && !fixedKimi) return body;
+  const { temperature, top_p, ...rest } = body;
+  if (!strictOpenAI) return rest;
+  const { max_tokens, frequency_penalty, presence_penalty, ...out } = rest;
+  return { ...out, max_completion_tokens: max_tokens };
+}
+
+/* who an error is from, for apiError */
+const errorFrom = (ep, model, strict) => ({
+  isLocal: ep.src === "local", isGoogle: ep.src === "google", strict, model,
+  other: ["openrouter", "google", "local"].includes(ep.src) ? null : ep.name,
+});
+
+/* One request to /chat/completions; a refusal is thrown in the reader's
+   words. An OpenRouter model that will not run without thinking is
+   remembered and asked once more with the least of it. */
+async function postChat({ ep, settings, body, signal, strict }) {
+  const headers = { "Content-Type": "application/json" };
+  if (ep.key) headers.Authorization = `Bearer ${ep.key}`;
+  /* OpenRouter only: Google's CORS check refuses a header it does not know */
+  if (ep.src === "openrouter") headers["X-Title"] = "Nova";
+  let res;
+  try {
+    res = await sendTo(ep, settings, "/chat/completions", { method: "POST", signal, headers, body: JSON.stringify(fitBody(ep, body)) });
+  } catch (e) {
+    if (e.name === "AbortError" || e instanceof ProviderAddressError) throw e;
+    throw new Error(unreachable(ep));
+  }
+  if (res.ok) return res;
+  const raw = await res.text().catch(() => "");
+  if (ep.src === "openrouter" && res.status === 400 && body.reasoning?.enabled === false && /reasoning is mandatory/i.test(raw)) {
+    REASONING.set(body.model, { off: false, levels: ["low"] });
+    return postChat({ ep, settings, signal, strict, body: { ...body, reasoning: { effort: "low" }, max_tokens: body.max_tokens + thinkingRoom(ep, body.model, "low") } });
+  }
+  let payload = null;
+  try { payload = JSON.parse(raw); } catch {}
+  throw apiError(res, payload, errorFrom(ep, body.model, strict));
+}
+
+/* Every JSON frame of an answer, handed to `onFrame(frame, whole)`. The last
+   line counts without its line break, and an answer that was plain JSON all
+   along is one frame with `whole` set.
+   A service that goes silent for five minutes is given up on, as the Android
+   app already does. Not a local server or the Bridge: both can rightly read
+   or queue for longer without a word. */
+const STREAM_SILENCE = 5 * 60 * 1000;
+async function readFrames(ep, res, onFrame) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const timed = !["local", "nova-bridge"].includes(ep.src);
+  const next = () => (!timed ? reader.read() : new Promise((resolve, reject) => {
+    const t = setTimeout(() => {
+      reject(new Error(`${ep.name} stopped answering. Try again.`));
+      reader.cancel().catch(() => {});
+    }, STREAM_SILENCE);
+    reader.read().then(resolve, reject).finally(() => clearTimeout(t));
+  }));
+  const parse = (text, whole) => {
+    let f;
+    try { f = JSON.parse(text); } catch { return; }
+    for (const x of Array.isArray(f) ? f : [f]) if (x && typeof x === "object") onFrame(x, whole);
+  };
+  let buffer = "", plain = "", streamed = false;
+  const line = (l) => {
+    const t = l.trim();
+    if (t.startsWith("data:")) { streamed = true; parse(t.slice(5), false); } else if (!streamed) plain += `${l}\n`;
+  };
+  while (true) {
+    const { done, value } = await next();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop();
+    lines.forEach(line);
+  }
+  if (buffer) line(buffer);
+  if (!streamed) parse(plain, true);
+}
+
+/* The error in a frame: a limit hit after the stream opened cannot come back
+   as an HTTP 429, since the 200 was already sent. Some services answer 200
+   with nothing but a message. */
+const frameError = (f, whole) => f.error || f.choices?.[0]?.error || (whole && !f.choices && f.message ? f : null);
+
+/* The text and the thinking in a delta or a message. Services disagree on
+   the thinking's name, and Mistral sends `content` as a list of both. */
+function readDelta(d) {
+  const parts = Array.isArray(d?.content) ? d.content : null;
+  const words = (v) => (Array.isArray(v) ? v.map(words).join("") : typeof v === "string" ? v : v?.text || "");
+  return {
+    text: parts ? words(parts.filter((p) => p?.type !== "thinking")) : d?.content || "",
+    thought: d?.reasoning || d?.reasoning_content || (parts ? words(parts.filter((p) => p?.type === "thinking").map((p) => p.thinking)) : ""),
+  };
+}
+
+/* Claude through OpenRouter caches only what is marked */
+const marksCache = (ep, model) => ep.src === "openrouter" && /(^|\/)(anthropic|claude)/i.test(model);
+
+/* the part of the prompt read from the provider's cache; null when it is not reported */
+const cachedOf = (usage) => {
+  const n = usage?.prompt_tokens_details?.cached_tokens ?? usage?.prompt_cache_hit_tokens;
+  return n == null ? null : Number(n);
+};
 
 export function streamChat(opts) {
   const ep = endpointFor(opts.settings);
@@ -1019,23 +1210,23 @@ export function prefillMode(settings) {
   return CLAUDE_ADAPTIVE.test(activeModel(settings) || "") ? "user" : true;
 }
 
-async function streamChatRequest({ settings, messages, onToken, onReasoning, onStatus, onStats, signal, sessionId, names }) {
+async function streamChatRequest({ settings, messages, onSent, onToken, onReasoning, onStatus, onStats, signal, sessionId, names }) {
   const ep = endpointFor(settings);
   if (!activeModel(settings)) throw new Error(noModel(ep));
   messages = postProcess(messages, promptProcessingFor(settings, ep));
+  /* what goes out, and to whom: after a fallback switch this is called again */
+  onSent?.(messages, { model: activeModel(settings), provider: ep.name });
   if (ep.protocol === "anthropic") return streamAnthropic({ settings, ep, messages, onToken, onReasoning, signal });
   if (ep.src === "google") return streamGoogle({ settings, ep, messages, onToken, onReasoning, signal });
   if (ep.protocol === "text") return streamTextCompletion({ settings, ep, messages, onToken, onReasoning, onStats, signal, names });
   const style = genParams(settings);
   const thinking = thinkingFor(settings);
-  const { src, base, key } = ep;
+  const { src, base } = ep;
   const isLocal = src === "local";
-  const isGoogle = src === "google";
   /* the routing and sampler extras below are OpenRouter's own fields */
   const isOR = src === "openrouter";
-  /* any other service: errors are worded with its name */
-  const other = !isOR && !isGoogle && !isLocal ? ep.name : null;
 
+  learnSaved(activeModel(settings), ep.provider);
   const body = {
     model: activeModel(settings),
     messages: formatOpenAIMessages(messages, activeModel(settings)),
@@ -1057,9 +1248,9 @@ async function streamChatRequest({ settings, messages, onToken, onReasoning, onS
      because a list of the ones that think was always a release behind (MiMo,
      newer GLMs); OpenRouter drops the field for a model with no switch. */
   if (isOR) body.reasoning = openRouterReasoning(body.model, thinking, ep.provider);
-  else if (typeof thinking === "string") body.reasoning_effort = thinking;
-  /* llama.cpp, KoboldCpp and vLLM hand this to the model's own chat template */
-  if (isLocal) body.chat_template_kwargs = { enable_thinking: !!thinking };
+  else Object.assign(body, thinkingFields(ep, body.model, thinking));
+  /* the card, persona and lorebook stay the same between turns, and a cached read costs a tenth */
+  if (marksCache(ep, body.model)) body.cache_control = { type: "ephemeral" };
 
   /* ---------- provider routing ----------
 
@@ -1136,13 +1327,7 @@ async function streamChatRequest({ settings, messages, onToken, onReasoning, onS
 
   /* Gemini behind OpenRouter: Google's filters off, as SillyTavern sends it */
   if (isOR && /(^|\/)gemini|google\//i.test(body.model || "")) body.safety_settings = GEMINI_SAFETY;
-  /* Google's switch for thinking, and usage on the last frame so the ledger
-     still counts tokens. It has no price to report. */
-  if (isGoogle) {
-    Object.assign(body, googleThinking(body.model, thinking));
-    body.stream_options = { include_usage: true };
-  }
-  /* the same token counts from the services known to accept the field */
+  /* token counts, from the services known to accept the field */
   if (ep.preset.usage) body.stream_options = { include_usage: true };
   /* a reply someone is waiting on goes ahead of background requests in the Bridge's queue */
   if (ep.preset.id === "nova-bridge") {
@@ -1152,11 +1337,6 @@ async function streamChatRequest({ settings, messages, onToken, onReasoning, onS
     /* the chat a reply belongs to: the Bridge keeps one thread per chat on services that hold one */
     if (sessionId) body.nova_chat = String(sessionId);
   }
-
-  const headers = { "Content-Type": "application/json" };
-  if (key) headers.Authorization = `Bearer ${key}`;
-  /* OpenRouter only: Google's CORS check refuses a header it does not know */
-  if (isOR) headers["X-Title"] = "Nova";
 
   /* The clock starts here, before the request leaves.
 
@@ -1168,31 +1348,8 @@ async function streamChatRequest({ settings, messages, onToken, onReasoning, onS
   const t0 = Date.now();
   let ttfb = null;
 
-  let res;
-  try {
-    res = await sendTo(ep, settings, "/chat/completions", {
-      method: "POST",
-      signal,
-      headers,
-      body: JSON.stringify(body),
-    });
-  } catch (e) {
-    if (e.name === "AbortError") throw e;
-    if (e instanceof ProviderAddressError) throw e;
-    throw new Error(unreachable(ep));
-  }
-
-  if (!res.ok) {
-    const raw = await res.text().catch(() => "");
-    let payload = null;
-    try { payload = JSON.parse(raw); } catch {}
-    throw apiError(res, payload, { isLocal, isGoogle, strict, model: body.model, other });
-  }
-
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
+  const res = await postChat({ ep, settings, body, signal, strict });
   const think = makeThinkFilter();
-  let buffer = "";
   let finishReason = null;
   let sawThinking = false;
   let streamError = null;
@@ -1227,66 +1384,37 @@ async function streamChatRequest({ settings, messages, onToken, onReasoning, onS
     onReasoning?.(s);
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop();
-    for (const line of lines) {
-      const t = line.trim();
-      if (!t.startsWith("data:")) continue;
-      const payload = t.slice(5).trim();
-      if (payload === "[DONE]") continue;
-      try {
-        const frame = JSON.parse(payload);
-        /* Nova Bridge saying what it waits on: not the reply starting */
-        if (typeof frame?.nova_status === "string") { onStatus?.(frame.nova_status); continue; }
-        /* Any frame at all ends the waiting phase — a thinking token counts,
-           since by then the provider has accepted the work and started. */
-        if (ttfb === null) ttfb = Date.now() - t0;
-        if (frame?.model) servedBy = frame.model;
-        if (frame?.usage) usage = frame.usage;
+  await readFrames(ep, res, (frame, whole) => {
+    /* Nova Bridge saying what it waits on: not the reply starting */
+    if (typeof frame.nova_status === "string") { onStatus?.(frame.nova_status); return; }
+    /* Any frame at all ends the waiting phase — a thinking token counts,
+       since by then the provider has accepted the work and started. */
+    if (ttfb === null) ttfb = Date.now() - t0;
+    if (frame.model) servedBy = frame.model;
+    if (frame.usage) usage = frame.usage;
+    const err = frameError(frame, whole);
+    if (err) { streamError = err; return; }
 
-        /* A rate limit hit *after* the stream opened cannot come back as an
-           HTTP 429 — the 200 was already sent — so OpenRouter puts it on the
-           frame instead, with finish_reason "error". This was being ignored
-           entirely, which is why an exhausted endpoint surfaced as "the model
-           returned an empty reply" rather than as the rate limit it was. */
-        const err = frame?.error || frame?.choices?.[0]?.error;
-        if (err) {
-          streamError = err;
-          continue;
-        }
+    const choice = frame.choices?.[0];
+    if (!choice) return;
+    if (choice.finish_reason) finishReason = choice.finish_reason;
 
-        const choice = frame?.choices?.[0];
-        if (!choice) continue;
-        if (choice.finish_reason) finishReason = choice.finish_reason;
-
-        const d = choice.delta || {};
-        /* providers disagree on the field name for the same thing */
-        emitThinking(d.reasoning || d.reasoning_content || null);
-
-        if (d.content) {
-          if (ttft === null) ttft = Date.now() - t0;
-          const out = think.push(d.content);
-          emitThinking(out.reasoning);
-          if (out.text) onToken(out.text);
-        }
-      } catch {}
+    const d = readDelta(choice.delta || (whole && choice.message));
+    emitThinking(d.thought);
+    if (d.text) {
+      if (ttft === null) ttft = Date.now() - t0;
+      const out = think.push(d.text);
+      emitThinking(out.reasoning);
+      if (out.text) onToken(out.text);
     }
-  }
-
-  /* Raised after the loop so any text that did arrive before the failure is
-     still handed back to the caller and saved. */
-  if (streamError) {
-    throw apiError({ status: streamError.code || 429, headers: emptyHeaders },
-      { error: streamError }, { isLocal, isGoogle, strict, model: body.model, other });
-  }
+  });
 
   const tail = think.flush();
   emitThinking(tail.reasoning);
   if (tail.text) onToken(tail.text);
+  /* Raised only now, so any text that did arrive before the failure is
+     still handed back to the caller and saved. */
+  if (streamError) throw apiError({ status: errorStatus(streamError), headers: emptyHeaders }, { error: streamError }, errorFrom(ep, body.model, strict));
 
   return {
     finishReason,
@@ -1294,6 +1422,7 @@ async function streamChatRequest({ settings, messages, onToken, onReasoning, onS
     servedBy,
     ttft,
     ttfb,
+    cached: cachedOf(usage),
     /* only OpenRouter reports a price */
     cost: usage && usage.cost != null ? Number(usage.cost) : null,
     tokensIn: usage ? Number(usage.prompt_tokens || 0) : null,
@@ -1327,6 +1456,10 @@ export function writerModelPatch(settings, id) {
 const JSON_THINK_ROOM = { low: 2000, medium: 4000, high: 8000 };
 const JSON_EFFORTS = new Set(["low", "medium", "high"]);
 
+/* whether the card writer asks for thinking: where Nova knows the service's switch */
+const writerThinks = (ep, model, settings) =>
+  (["google", "openrouter"].includes(ep.src) || (ep.src !== "local" && ownSwitch(ep, model))) && settings.writerThinking !== false;
+
 /* The card writer's output budget. `bodyMax` is what goes on the wire as
    max_tokens (or maxTokens for anthropicRequest, which adds its own room for
    adaptive Claude models); `cap` is the whole allowance, for progress. */
@@ -1334,13 +1467,13 @@ function jsonBudget(settings, opts = {}) {
   const ep = endpointFor(settings);
   const model = writerModelOf(settings);
   const think = settings.writerThinking !== false;
-  const thinking = (ep.src === "google" || ep.src === "openrouter") && think;
+  const thinking = writerThinks(ep, model, settings);
   const adaptive = ep.protocol === "anthropic" && CLAUDE_ADAPTIVE.test(model);
   const effort = JSON_EFFORTS.has(opts.effort) ? opts.effort : null;
   if (!(opts.maxTokens > 0)) {
     const base = Math.max(16000, completionOutputBudget(settings, 8000));
     if (ep.protocol === "anthropic") return { bodyMax: base, cap: base + (adaptive ? think ? 6000 : 2000 : 0), effort: null };
-    const room = ep.src === "google" ? googleThinkingRoom(thinking) : thinking ? 4000 : 0;
+    const room = ep.src === "google" ? googleThinkingRoom(thinking) : thinking || mustThink(ep, model) ? 4000 : 0;
     return { bodyMax: base + room, cap: base + room, effort: null };
   }
   const base = Math.round(opts.maxTokens);
@@ -1351,7 +1484,7 @@ function jsonBudget(settings, opts = {}) {
     return { bodyMax, cap: bodyMax + (adaptive ? think ? 6000 : 2000 : 0), effort };
   }
   /* a provider that reasons when asked for an effort spends it out of max_tokens too */
-  const reasons = thinking || (think && effort && (ep.src === "nova-bridge" || EFFORT_MODELS.test(model)));
+  const reasons = thinking || mustThink(ep, model) || (think && effort && (ep.src === "nova-bridge" || EFFORT_MODELS.test(model)));
   const room = ep.src === "google" ? googleThinkingRoom(thinking) : reasons ? wanted : 0;
   const bodyMax = completionOutputBudget(settings, base) + room;
   return { bodyMax, cap: bodyMax, effort };
@@ -1373,14 +1506,8 @@ async function completeJsonRequest({ settings, system, user, signal, onReasoning
   const ep = endpointFor(settings);
   const model = writerModelOf(settings);
   if (!model) throw new Error(noModel(ep));
-  const { src, base, key } = ep;
-  const isLocal = src === "local";
-  const isGoogle = src === "google";
-  const isOR = src === "openrouter";
-  const other = !isOR && !isGoogle && !isLocal ? ep.name : null;
-  const headers = { "Content-Type": "application/json" };
-  if (key) headers.Authorization = `Bearer ${key}`;
-  if (isOR) headers["X-Title"] = "Nova";
+  const isGoogle = ep.src === "google";
+  const isOR = ep.src === "openrouter";
 
   /* The card writer has its own model setting, falling back to the chat's
      when it is unset. Writing a card is a different job from playing a scene
@@ -1402,7 +1529,7 @@ async function completeJsonRequest({ settings, system, user, signal, onReasoning
 
      It also stops being dead time: the thinking is streamed to the sheet, so
      the wait shows the character being worked out rather than a spinner. */
-  const thinking = (isGoogle || isOR) && settings.writerThinking !== false;
+  const thinking = writerThinks(ep, model, settings);
   const directive = thinkDirective(model, thinking);
   const sys = directive ? `${directive}\n\n${system}` : system;
 
@@ -1425,90 +1552,53 @@ async function completeJsonRequest({ settings, system, user, signal, onReasoning
     return parseJsonReply(out.text, out.finishReason);
   }
 
-  let res;
-  try {
-    res = await sendTo(ep, settings, "/chat/completions", {
-      method: "POST",
-      signal,
-      headers,
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: "system", content: sys },
-          { role: "user", content: user },
-        ],
-        temperature: 0.8,
-        /* 2000 was the real ceiling on how much the writer would produce, and
-           it was not a deliberate one — it was sized for the old three-field
-           card. A detailed character with several openings and example
-           dialogue does not fit in it, so the model would either truncate
-           mid-JSON (surfacing as "malformed") or, more often, quietly write
-           short to stay inside the budget. Writing short to fit is invisible:
-           the JSON parses, the card looks fine, and you conclude the model is
-           just terse.
+  const res = await postChat({
+    ep, settings, signal,
+    body: {
+      model,
+      messages: [
+        { role: "system", content: sys },
+        { role: "user", content: user },
+      ],
+      temperature: 0.8,
+      /* 2000 was the real ceiling on how much the writer would produce, and
+         it was not a deliberate one — it was sized for the old three-field
+         card. A detailed character with several openings and example
+         dialogue does not fit in it, so the model would either truncate
+         mid-JSON (surfacing as "malformed") or, more often, quietly write
+         short to stay inside the budget. Writing short to fit is invisible:
+         the JSON parses, the card looks fine, and you conclude the model is
+         just terse.
 
-           Thinking gets its own allowance on top rather than eating the
-           card's, which was the other half of the same bug. */
-        max_tokens: budget.bodyMax,
-        stream: true,
-        ...(isOR ? { reasoning: thinking ? budget.effort ? { effort: budget.effort } : {} : openRouterReasoning(model, false, ep.provider) } : {}),
-        /* the bridge and OpenAI-format reasoning ids take an effort level; off is the lowest */
-        ...(budget.effort && !isOR && !isGoogle && (src === "nova-bridge" || EFFORT_MODELS.test(model))
-          ? { reasoning_effort: settings.writerThinking !== false ? budget.effort : "low" } : {}),
-        ...(isGoogle ? googleThinking(model, thinking) : {}),
-      }),
-    });
-  } catch (e) {
-    if (e.name === "AbortError") throw e;
-    if (e instanceof ProviderAddressError) throw e;
-    throw new Error(unreachable(ep));
-  }
-
-  if (!res.ok) {
-    const raw = await res.text().catch(() => "");
-    let payload = null;
-    try { payload = JSON.parse(raw); } catch {}
-    throw apiError(res, payload, { isLocal, isGoogle, model, other });
-  }
+         Thinking gets its own allowance on top rather than eating the
+         card's, which was the other half of the same bug. */
+      max_tokens: budget.bodyMax,
+      stream: true,
+      ...(isOR ? { reasoning: thinking ? budget.effort ? { effort: budget.effort } : {} : openRouterReasoning(model, false, ep.provider) } : {}),
+      ...(ownSwitch(ep, model) ? thinkingFields(ep, model, thinking ? budget.effort || true : mustThink(ep, model) && "low") : {}),
+      /* the bridge and OpenAI-format reasoning ids take an effort level; off is the lowest */
+      ...(budget.effort && !isOR && !isGoogle && ep.src !== "nanogpt" && (ep.src === "nova-bridge" || EFFORT_MODELS.test(model))
+        ? { reasoning_effort: settings.writerThinking !== false ? budget.effort : "low" } : {}),
+      ...(isGoogle ? googleThinking(model, thinking) : {}),
+    },
+  });
 
   /* Streamed purely so the thinking can be shown while it happens. The JSON
      itself is still assembled whole and parsed once at the end — a partial
      object is not worth trying to render. */
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
   let text = "";
   let streamError = null;
   let finishReason = null;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop();
-    for (const line of lines) {
-      const t = line.trim();
-      if (!t.startsWith("data:")) continue;
-      const payload = t.slice(5).trim();
-      if (payload === "[DONE]") continue;
-      try {
-        const frame = JSON.parse(payload);
-        const err = frame?.error || frame?.choices?.[0]?.error;
-        if (err) { streamError = err; continue; }
-        finishReason = frame?.choices?.[0]?.finish_reason ?? finishReason;
-        const d = frame?.choices?.[0]?.delta || {};
-        const r = d.reasoning || d.reasoning_content;
-        if (r) onReasoning?.(r);
-        if (d.content) { text += d.content; onProgress?.(text.length); }
-      } catch {}
-    }
-  }
-
-  if (streamError) {
-    throw apiError({ status: streamError.code || 429, headers: emptyHeaders },
-      { error: streamError }, { isLocal, isGoogle, model, other });
-  }
+  await readFrames(ep, res, (frame, whole) => {
+    const err = frameError(frame, whole);
+    if (err) { streamError = err; return; }
+    const choice = frame.choices?.[0];
+    finishReason = choice?.finish_reason ?? finishReason;
+    const d = readDelta(choice?.delta || (whole && choice?.message));
+    if (d.thought) onReasoning?.(d.thought);
+    if (d.text) { text += d.text; onProgress?.(text.length); }
+  });
+  if (streamError) throw apiError({ status: errorStatus(streamError), headers: emptyHeaders }, { error: streamError }, errorFrom(ep, model));
 
   return parseJsonReply(text, finishReason);
 }
@@ -1569,6 +1659,8 @@ export async function fetchOpenAIModels(base, key, query = "") {
         modality: m.architecture?.output_modalities || null,
         input: m.architecture?.input_modalities || null,
         pricing,
+        /* the settings its maker recommends, where the service lists them */
+        sampler: m.default_parameters || null,
         /* OpenRouter dates the models it is withdrawing */
         expires: m.expiration_date || null,
         /* OpenRouter's thinking control (thinkingControl) */
@@ -1591,6 +1683,8 @@ export function prettyCtx(n) {
 export function textModels(list) {
   return list.filter((m) =>
     !NON_CHAT.test(m.id) &&
+    /* half price, but answered within a day rather than now */
+    !/:batch$|\(batch\)/i.test(`${m.name || ""} ${m.id}`) &&
     (!m.modality || (m.modality.includes("text") && m.modality.every((x) => x === "text"))) &&
     (!m.input || m.input.includes("text"))
   );
@@ -1604,13 +1698,27 @@ export const CATALOGUE = new Map();
 /* id → what OpenRouter says of its thinking (null: it has none), from the
    catalogue or the list saved on the device; undefined when neither has it. */
 const REASONING = new Map();
-const learnReasoning = (list) => { for (const m of list || []) if ("reasoning" in m) REASONING.set(m.id, m.reasoning); };
-let savedRead = null;
-function catalogueReasoning(model, provider) {
-  if (!REASONING.has(model) && provider?.id && savedRead !== provider.id) {
-    savedRead = provider.id;
-    learnReasoning(savedProviderModels(provider));
+/* id → the kinds of input a service lists for it */
+const INPUTS = new Map();
+/* id → the generation settings its service lists for it */
+const SAMPLERS = new Map();
+/* only OpenRouter's list speaks of thinking; the same id elsewhere says nothing about it */
+const learnModels = (list, isOR) => {
+  for (const m of list || []) {
+    if (isOR && "reasoning" in m) REASONING.set(m.id, m.reasoning);
+    if (m.input) INPUTS.set(m.id, m.input);
+    if (m.sampler) SAMPLERS.set(m.id, m.sampler);
   }
+};
+let savedRead = null;
+function learnSaved(model, provider) {
+  const isOR = provider?.preset === "openrouter";
+  if (!provider?.id || savedRead === provider.id || (isOR ? REASONING : INPUTS).has(model)) return;
+  savedRead = provider.id;
+  learnModels(savedProviderModels(provider), isOR);
+}
+function catalogueReasoning(model, provider) {
+  learnSaved(model, provider);
   return REASONING.get(model);
 }
 
@@ -1624,22 +1732,23 @@ export function loadCatalogue(kind = "text", { fresh = false } = {}) {
   const promise = kind === "text" ? fetchOpenAIModels(base).then(textModels) : fetchOpenAIModels(base, "", `?output_modalities=${encodeURIComponent(kind)}`);
   const entry = { at: Date.now(), promise };
   CATALOGUE.set(kind, entry);
-  if (kind === "text") promise.then(learnReasoning, () => {});
+  if (kind === "text") promise.then((l) => learnModels(l, true), () => {});
   promise.catch(() => { if (CATALOGUE.get(kind) === entry) CATALOGUE.delete(kind); });
   return promise;
 }
 
 /* The ids this OpenRouter key may use once its account's provider
    preferences, privacy settings and guardrails apply: a Set, or null when it
-   cannot be told (no key, a failed call). */
+   cannot be told (no key, a failed call). A refused key throws: the public
+   list answers without one, so nothing else would notice. */
 export async function fetchAllowedModelIds(key) {
   if (!key) return null;
-  try {
-    const res = await send("https://openrouter.ai/api/v1/models/user", { headers: { Authorization: `Bearer ${key}` } });
-    if (!res.ok) return null;
-    const rows = (await res.json().catch(() => null))?.data;
-    return Array.isArray(rows) && rows.length ? new Set(rows.map((m) => m?.id).filter(Boolean)) : null;
-  } catch { return null; }
+  let res;
+  try { res = await send("https://openrouter.ai/api/v1/models/user", { headers: { Authorization: `Bearer ${key}` } }); } catch { return null; }
+  if (res.status === 401) throw Object.assign(new Error("The key was rejected."), { status: 401 });
+  if (!res.ok) return null;
+  const rows = (await res.json().catch(() => null))?.data;
+  return Array.isArray(rows) && rows.length ? new Set(rows.map((m) => m?.id).filter(Boolean)) : null;
 }
 
 async function fetchAnthropicModels(base, key, custom) {
@@ -1703,7 +1812,7 @@ function saveProviderModels(provider, kind, list) {
 export function fetchProviderModels(provider, { fresh = false, kind = "text" } = {}) {
   if (provider.preset === "nova-bridge" && !bridgeTrusted(provider, provider.base)) return Promise.reject(new Error("Request device access again for the new Bridge address."));
   const pre = presetOf(provider.preset);
-  const base = String(provider.base || pre.base || "").trim().replace(/\/+$/, "");
+  const base = baseOf(provider);
   const key = (provider.key || "").trim();
   const cacheKey = `${provider.id}|${base}|${key}|${provider.protocol}|${kind}`;
   const hit = MODEL_LISTS.get(cacheKey);
@@ -1725,14 +1834,20 @@ export function fetchProviderModels(provider, { fresh = false, kind = "text" } =
            server without such a list leaves the ids typed in by hand */
         const pick = kind === "image" ? /image|dall-e|flux|diffusion|sdxl|imagen/i : /tts|speech|voice|audio/i;
         list = provider.protocol === "anthropic" || provider.preset === "google" || provider.preset === "nova-bridge" ? [] : (await fetchOpenAIModels(base, key)).filter((m) => pick.test(m.id));
-      } else if (provider.preset === "google") list = (await fetchGoogleModels(key)).map((m) => ({ id: m.id, name: m.name, ctx: m.ctx, pricing: null, free: false }));
+      } else if (provider.preset === "google") {
+        list = (await fetchGoogleModels(key)).map((m) => ({ id: m.id, name: m.name, ctx: m.ctx, sampler: m.sampler, pricing: null, free: false }));
+        learnModels(list);
+      }
       else if (provider.protocol === "anthropic") list = await fetchAnthropicModels(base, key, provider.preset === "custom");
-      else list = textModels(await fetchOpenAIModels(base, key));
+      else {
+        list = textModels(await fetchOpenAIModels(base, key));
+        learnModels(list);
+      }
     } catch (e) {
       if (e instanceof ProviderAddressError) throw e;
       if (e.status === 401 || e.status === 403) throw new Error(`${name} rejected the key.`);
       if (e.status) throw new Error(`${name}: ${e.message}`);
-      throw new Error(unreachable({ src: provider.preset === "custom" && isLocalProvider(provider) ? "local" : provider.preset, name }));
+      throw new Error(unreachable({ src: provider.preset === "custom" && isLocalBase(provider) ? "local" : provider.preset, name }));
     }
     const typed = (provider.models || []).filter((id) => !list.some((m) => m.id === id));
     return Object.assign([...typed.map((id) => ({ id, name: id, ctx: null, pricing: null, free: false })), ...list], { syncedAt: Date.now() });
@@ -1759,7 +1874,8 @@ export function fetchProviderModels(provider, { fresh = false, kind = "text" } =
 /* OpenAI-format reasoning models that take an effort level; anything else
    could reject the field, so it is sent only to these ids. */
 const EFFORT_MODELS = /(^|\/)(o[1-9](-|$)|gpt-[5-9]|gpt-oss)/i;
-const stripThink = (s) => String(s || "").replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/gi, "").trim();
+/* an unclosed one was cut off mid-thought: it goes too, to the end */
+const stripThink = (s) => String(s || "").replace(/<(think|thinking|thought)>[\s\S]*?(<\/\1>|$)/gi, "").trim();
 
 export function completionOutputBudget(settings, maxTokens, effort = "inherit") {
   const ep = endpointFor(settings);
@@ -1770,21 +1886,15 @@ export function completeText(opts) {
   const ep = endpointFor(opts.settings);
   const model = activeModel(opts.settings);
   const maxTokens = opts.maxTokens ?? 900;
-  const cap = ep.protocol === "anthropic" ? maxTokens + (CLAUDE_ADAPTIVE.test(model) ? 2000 : 0) : completionOutputBudget(opts.settings, maxTokens, opts.reasoningEffort ?? "low");
+  const cap = ep.protocol === "anthropic" ? maxTokens + (CLAUDE_ADAPTIVE.test(model) ? 2000 : 0) : completionOutputBudget(opts.settings, maxTokens, opts.reasoningEffort ?? "low") + helperRoom(ep, model, opts.reasoningEffort ?? "low");
   return modelActivityRequest(opts, completeTextRequest, cap);
 }
 
 async function completeTextRequest({ settings, system, user, maxTokens = 900, signal, temperature = 0.3, stream = false, onProgress, onResponse, onReasoning, onStats, reasoningEffort = "low" }) {
   const ep = endpointFor(settings);
   if (!activeModel(settings)) throw new Error(noModel(ep));
-  const { src, key } = ep;
-  const isLocal = src === "local";
-  const isGoogle = src === "google";
-  const isOR = src === "openrouter";
-  const other = !isOR && !isGoogle && !isLocal ? ep.name : null;
-  const headers = { "Content-Type": "application/json" };
-  if (key) headers.Authorization = `Bearer ${key}`;
-  if (isOR) headers["X-Title"] = "Nova";
+  const isGoogle = ep.src === "google";
+  const isOR = ep.src === "openrouter";
 
   const model = activeModel(settings);
   const directive = thinkDirective(model, reasoningEffort === "inherit" || reasoningEffort === "medium" || reasoningEffort === "high");
@@ -1801,50 +1911,43 @@ async function completeTextRequest({ settings, system, user, maxTokens = 900, si
     return { text: text.trim(), servedBy: res.servedBy, cost: null, tokensIn: res.tokensIn, tokensOut: res.tokensOut, finishReason: res.finishReason || null };
   }
   if (ep.protocol === "text") return helperText({ settings, ep, system: sys, user, maxTokens, temperature, signal, onProgress, onResponse, onReasoning, onStats });
-  /* Claude through OpenRouter caches only what is marked; the system prompt is the long, repeated part */
-  const cacheable = isOR && /(^|\/)(anthropic|claude)/i.test(model);
   const body = {
     model,
     messages: [
-      { role: "system", content: cacheable ? [{ type: "text", text: sys, cache_control: { type: "ephemeral" } }] : sys },
+      { role: "system", content: marksCache(ep, model) ? [{ type: "text", text: sys, cache_control: { type: "ephemeral" } }] : sys },
       { role: "user", content: user },
     ],
     temperature,
-    max_tokens: completionOutputBudget(settings, maxTokens, reasoningEffort),
+    max_tokens: completionOutputBudget(settings, maxTokens, reasoningEffort) + helperRoom(ep, model, reasoningEffort),
     stream: !!stream,
     ...(stream && (isGoogle || ep.preset?.usage) ? { stream_options: { include_usage: true } } : {}),
     /* the bridge otherwise reasons at "medium" with no cap, which turns bookkeeping into minutes */
     ...(ep.src === "nova-bridge" && reasoningEffort !== "inherit" ? { reasoning_effort: reasoningEffort } : {}),
     ...(isOR && reasoningEffort !== "inherit" ? { reasoning: { effort: reasoningEffort } } : {}),
     ...(isGoogle && /gemini/i.test(model) && reasoningEffort !== "inherit" ? { reasoning_effort: reasoningEffort } : {}),
+    ...(ownSwitch(ep, model) ? thinkingFields(ep, model, helperThink(ep, model, reasoningEffort)) : {}),
     /* any other OpenAI-format reasoning model thinks at its own default (often "medium") unless told */
-    ...(!isOR && !isGoogle && ep.src !== "nova-bridge" && reasoningEffort !== "inherit" && EFFORT_MODELS.test(model) ? { reasoning_effort: reasoningEffort } : {}),
+    ...(!isOR && !isGoogle && !["nova-bridge", "nanogpt"].includes(ep.src) && reasoningEffort !== "inherit" && EFFORT_MODELS.test(model) ? { reasoning_effort: reasoningEffort } : {}),
   };
   /* the same routing the chat uses, so a busy free endpoint is avoided */
   if (isOR && /:free$/.test(model)) body.provider = { sort: "throughput", allow_fallbacks: true };
 
-  let res;
-  try {
-    res = await sendTo(ep, settings, "/chat/completions", { method: "POST", signal, headers, body: JSON.stringify(body) });
-  } catch (e) {
-    if (e.name === "AbortError") throw e;
-    if (e instanceof ProviderAddressError) throw e;
-    throw new Error(unreachable(ep));
-  }
+  const res = await postChat({ ep, settings, body, signal });
   onResponse?.();
   /* some local servers stream without saying so; only a JSON body is read whole */
-  const sse = stream && res.ok && !!res.body?.getReader && !/json/i.test(res.headers?.get?.("content-type") || "");
+  const sse = stream && !!res.body?.getReader && !/json/i.test(res.headers?.get?.("content-type") || "");
   if (!sse) {
     const raw = await res.text().catch(() => "");
     let payload = null;
     try { payload = JSON.parse(raw); } catch {}
-    if (!res.ok || payload?.error) throw apiError(res.ok ? { status: payload.error.code || 500, headers: emptyHeaders } : res, payload, { isLocal, isGoogle, model, other });
-    const msg = payload?.choices?.[0]?.message || {};
+    const err = payload && frameError(payload, true);
+    if (err) throw apiError({ status: errorStatus(err), headers: emptyHeaders }, { error: err }, errorFrom(ep, model));
+    const msg = readDelta(payload?.choices?.[0]?.message);
     const usage = payload?.usage || null;
-    if (msg.reasoning || msg.reasoning_content) onReasoning?.(msg.reasoning || msg.reasoning_content);
-    if (msg.content) onProgress?.(stripThink(msg.content));
+    if (msg.thought) onReasoning?.(msg.thought);
+    if (msg.text) onProgress?.(stripThink(msg.text));
     return {
-      text: stripThink(msg.content),
+      text: stripThink(msg.text),
       finishReason: payload?.choices?.[0]?.finish_reason || null,
       servedBy: payload?.model || null,
       cost: usage && usage.cost != null ? Number(usage.cost) : null,
@@ -1853,36 +1956,21 @@ async function completeTextRequest({ settings, system, user, maxTokens = 900, si
     };
   }
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "", text = "", servedBy = null, usage = null, streamError = null, finishReason = null;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop();
-    for (const ln of lines) {
-      const t = ln.trim();
-      if (!t.startsWith("data:")) continue;
-      const data = t.slice(5).trim();
-      if (data === "[DONE]") continue;
-      let frame;
-      try { frame = JSON.parse(data); } catch { continue; }
-      if (frame?.model) servedBy = frame.model;
-      if (frame?.usage) usage = frame.usage;
-      const err = frame?.error || frame?.choices?.[0]?.error;
-      if (err) { streamError = err; continue; }
-      if (frame?.choices?.[0]?.finish_reason) finishReason = frame.choices[0].finish_reason;
-      const d = frame?.choices?.[0]?.delta || {};
-      const piece = d.content || "";
-      if (d.reasoning || d.reasoning_content) onReasoning?.(d.reasoning || d.reasoning_content);
-      /* thinking is a sign of life too; it just is not kept */
-      if (piece || d.reasoning || d.reasoning_content) onProgress?.(piece);
-      if (piece) text += piece;
-    }
-  }
-  if (streamError) throw apiError({ status: streamError.code || 429, headers: emptyHeaders }, { error: streamError }, { isLocal, isGoogle, model, other });
+  let text = "", servedBy = null, usage = null, streamError = null, finishReason = null;
+  await readFrames(ep, res, (frame, whole) => {
+    if (frame.model) servedBy = frame.model;
+    if (frame.usage) usage = frame.usage;
+    const err = frameError(frame, whole);
+    if (err) { streamError = err; return; }
+    const choice = frame.choices?.[0];
+    if (choice?.finish_reason) finishReason = choice.finish_reason;
+    const d = readDelta(choice?.delta || (whole && choice?.message));
+    if (d.thought) onReasoning?.(d.thought);
+    /* thinking is a sign of life too; it just is not kept */
+    if (d.text || d.thought) onProgress?.(d.text);
+    text += d.text;
+  });
+  if (streamError) throw apiError({ status: errorStatus(streamError), headers: emptyHeaders }, { error: streamError }, errorFrom(ep, model));
   return {
     text: stripThink(text),
     finishReason,
@@ -1963,7 +2051,7 @@ export function toAnthropicMessages(messages, model, { prefill = false, useSyste
         content = m.content ? m.content + "\n" + fallbacks.join("\n") : fallbacks.join("\n");
       } else {
         content = [
-          { type: "text", text: m.content || "" },
+          ...(String(m.content || "").trim() ? [{ type: "text", text: m.content }] : []),
           ...m.images.map((img) => {
             const match = (img.url || img).match(/^data:([^;]+);base64,(.+)$/);
             return match
@@ -2011,6 +2099,8 @@ function anthropicSampling(model, { temperature, topP, topK }) {
   if (temperature != null) out.temperature = Math.min(1, temperature);
   if (topP != null) out.top_p = topP;
   if (topK > 0) out.top_k = Math.round(topK);
+  /* Claude refuses the two together, and a top_p of 1 does nothing */
+  if (/claude/i.test(model) && topP != null) delete out[topP < 1 ? "temperature" : "top_p"];
   return out;
 }
 
@@ -2057,56 +2147,54 @@ export async function anthropicRequest({ ep, model, system = "", messages, maxTo
     throw providerError(res, payload, { name: ep.name, model });
   }
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
   let finishReason = null;
   let sawThinking = false;
   let servedBy = null;
   let tokensIn = null;
   let tokensOut = null;
+  let cached = null;
   let streamError = null;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop();
-    for (const line of lines) {
-      const t = line.trim();
-      if (!t.startsWith("data:")) continue;
-      let ev;
-      try { ev = JSON.parse(t.slice(5).trim()); } catch { continue; }
-      if (ttfb === null) ttfb = Date.now() - t0;
-      if (ev.type === "message_start") {
-        servedBy = ev.message?.model || null;
-        const u = ev.message?.usage || {};
-        tokensIn = Number(u.input_tokens || 0) + Number(u.cache_read_input_tokens || 0) + Number(u.cache_creation_input_tokens || 0);
-      } else if (ev.type === "content_block_delta") {
-        const d = ev.delta || {};
-        if (d.type === "text_delta" && d.text) {
-          if (ttft === null) ttft = Date.now() - t0;
-          onText?.(d.text);
-        } else if (d.type === "thinking_delta" && d.thinking) {
-          sawThinking = true;
-          onThinking?.(d.thinking);
-        }
-      } else if (ev.type === "message_delta") {
-        if (ev.delta?.stop_reason) finishReason = ANTHROPIC_STOP[ev.delta.stop_reason] || ev.delta.stop_reason;
-        if (ev.usage?.output_tokens != null) tokensOut = Number(ev.usage.output_tokens);
-      } else if (ev.type === "error") {
-        streamError = ev.error || { message: "The stream ended with an error." };
-      }
+  const usageIn = (u = {}) => Number(u.input_tokens || 0) + Number(u.cache_read_input_tokens || 0) + Number(u.cache_creation_input_tokens || 0);
+  const say = (d) => {
+    if (d.text) {
+      if (ttft === null) ttft = Date.now() - t0;
+      onText?.(d.text);
+    } else if (d.thinking) {
+      sawThinking = true;
+      onThinking?.(d.thinking);
     }
-  }
+  };
+  await readFrames(ep, res, (ev, whole) => {
+    if (ttfb === null) ttfb = Date.now() - t0;
+    if (ev.type === "message_start") {
+      servedBy = ev.message?.model || null;
+      tokensIn = usageIn(ev.message?.usage);
+      cached = ev.message?.usage?.cache_read_input_tokens ?? null;
+    } else if (ev.type === "content_block_delta") {
+      if (["text_delta", "thinking_delta"].includes(ev.delta?.type)) say(ev.delta);
+    } else if (ev.type === "message_delta") {
+      if (ev.delta?.stop_reason) finishReason = ANTHROPIC_STOP[ev.delta.stop_reason] || ev.delta.stop_reason;
+      if (ev.usage?.output_tokens != null) tokensOut = Number(ev.usage.output_tokens);
+    } else if (ev.type === "error" || ev.error) {
+      streamError = ev.error || { message: "The stream ended with an error." };
+    } else if (whole && ev.type === "message") {
+      servedBy = ev.model || null;
+      tokensIn = usageIn(ev.usage);
+      cached = ev.usage?.cache_read_input_tokens ?? null;
+      tokensOut = Number(ev.usage?.output_tokens || 0);
+      finishReason = ANTHROPIC_STOP[ev.stop_reason] || ev.stop_reason || null;
+      for (const part of ev.content || []) say(part);
+    }
+  });
 
   if (streamError) {
-    const status = streamError.type === "overloaded_error" ? 529 : streamError.type === "rate_limit_error" ? 429 : 500;
+    const status = streamError.type === "overloaded_error" ? 529 : errorStatus(streamError);
     throw providerError({ status, headers: emptyHeaders }, { error: streamError }, { name: ep.name, model });
   }
+  if (finishReason === "model_context_window_exceeded") throw new Error(`The chat filled all the context ${short(model)} has, so the reply was cut off. Lower Context window in Settings, or pick a model with a larger one.`);
 
-  return { finishReason, sawThinking, servedBy, ttft, ttfb, cost: null, tokensIn, tokensOut };
+  return { finishReason, sawThinking, servedBy, ttft, ttfb, cost: null, cached, tokensIn, tokensOut };
 }
 
 /* The chat's reply in Anthropic's format, from the same style settings the
@@ -2143,14 +2231,18 @@ function streamAnthropic({ settings, ep, messages, onToken, onReasoning, signal 
 export const GEMINI_SAFETY = ["HARASSMENT", "HATE_SPEECH", "SEXUALLY_EXPLICIT", "DANGEROUS_CONTENT", "CIVIC_INTEGRITY"]
   .map((c) => ({ category: `HARM_CATEGORY_${c}`, threshold: "OFF" }));
 
+/* The Gemini models that refuse a closing model turn (a prefill) and a sampler. */
+const NEW_GEMINI = /gemini-(3\.[6-9]-flash|3\.5-flash-lite|[4-9]|helium)/;
+/* The Gemini 3 models that take "minimal", the nearest to off; the rest go no lower than "low". */
+const GEMINI_MINIMAL = /gemini-3(\.[56])?-flash|gemini-3[.\d]*-flash-lite/;
+
 export function toGoogleContents(messages, model = "", { useSystem = true } = {}) {
   const sys = [];
   const contents = [];
   const gemma = /gemma/i.test(model);
   let opening = !gemma && useSystem;
-  /* the newest Flash models refuse a closing model turn (a prefill): it
-     goes as the user's, as SillyTavern sends it */
-  const noPrefill = /gemini-3\.[67]-flash|gemini-3\.5-flash-lite/.test(model);
+  /* where a closing model turn is refused it goes as the user's, as SillyTavern sends it */
+  const noPrefill = NEW_GEMINI.test(model);
   const lastAt = messages.findLastIndex((m) => m && (String(m.content ?? "").trim() || m.images?.length));
   messages.forEach((m, i) => {
     const raw = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((p) => p?.text || "").join("") : String(m.content ?? "");
@@ -2180,12 +2272,12 @@ export function toGoogleContents(messages, model = "", { useSystem = true } = {}
 export function googleThinkingConfig(model, on) {
   const m = String(model || "");
   const known = /^gemini-2\.5-(flash|pro)/.test(m) && !/-image/.test(m) || /^gemini-3[.\d]*-(flash|pro)/.test(m);
-  if (!known && typeof on === "string" && /gemini-[4-9]/.test(m)) return { includeThoughts: true, thinkingLevel: on };
-  if (!known) return /gemini-(\d|flash|pro)/.test(m) && !/gemini-(1|2\.0)/.test(m) && on ? { includeThoughts: true } : null;
+  if (!known && typeof on === "string" && /gemini-([4-9]|helium|flash|pro)/.test(m) && !/-image/.test(m)) return { includeThoughts: true, thinkingLevel: on };
+  if (!known) return /gemini-(\d|flash|pro|helium)/.test(m) && !/gemini-(1|2\.0)/.test(m) && on ? { includeThoughts: true } : null;
   if (on === true) return { includeThoughts: true };
   if (on) return { includeThoughts: true, ...(/gemini-2/.test(m) ? { thinkingBudget: { low: 1024, medium: 4096, high: 8192 }[on] } : { thinkingLevel: on }) };
   if (/gemini-3[.\d]*-pro/.test(m)) return { includeThoughts: false, thinkingLevel: "low" };
-  if (/gemini-3[.\d]*-flash/.test(m)) return { includeThoughts: false, thinkingLevel: /gemini-3\.7-flash/.test(m) ? "low" : "minimal" };
+  if (/gemini-3[.\d]*-flash/.test(m)) return { includeThoughts: false, thinkingLevel: GEMINI_MINIMAL.test(m) ? "minimal" : "low" };
   if (/pro/.test(m)) return { includeThoughts: false, thinkingBudget: 128 };
   return { includeThoughts: false, thinkingBudget: 0 };
 }
@@ -2199,7 +2291,7 @@ async function streamGoogle({ settings, ep, messages, onToken, onReasoning, sign
   const thinking = thinkingFor(settings);
   const { contents, system } = toGoogleContents(messages, model, { useSystem: usesSystem(settings) });
   const generationConfig = { candidateCount: 1, maxOutputTokens: style.max_tokens + thinkingRoom(ep, model, thinking) };
-  if (!/gemini-3\.[67]-flash|gemini-3\.5-flash-lite/.test(model)) {
+  if (!NEW_GEMINI.test(model)) {
     generationConfig.temperature = style.temperature;
     if (tuned) {
       generationConfig.topP = tuned.top_p;
@@ -2231,16 +2323,10 @@ async function streamGoogle({ settings, ep, messages, onToken, onReasoning, sign
     try { payload = JSON.parse(raw); } catch {}
     throw googleError(res, payload, model);
   }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let finishReason = null, blocked = null, sawThinking = false, servedBy = null, usage = null;
-  const read = (line) => {
-    const t = line.trim();
-    if (!t.startsWith("data:")) return;
-    let f;
-    try { f = JSON.parse(t.slice(5).trim()); } catch { return; }
+  let finishReason = null, blocked = null, sawThinking = false, servedBy = null, usage = null, streamError = null;
+  await readFrames(ep, res, (f) => {
     if (ttfb === null) ttfb = Date.now() - t0;
+    if (f.error) { streamError = f.error; return; }
     if (f.modelVersion) servedBy = f.modelVersion;
     if (f.usageMetadata) usage = f.usageMetadata;
     if (f.promptFeedback?.blockReason) blocked = f.promptFeedback.blockReason;
@@ -2253,19 +2339,12 @@ async function streamGoogle({ settings, ep, messages, onToken, onReasoning, sign
       if (ttft === null) ttft = Date.now() - t0;
       onToken(p.text);
     }
-  };
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop();
-    lines.forEach(read);
-  }
-  if (buffer) read(buffer);
+  });
+  if (streamError) throw googleError({ status: errorStatus(streamError) }, { error: streamError }, model);
   if (blocked) throw new Error(`Google blocked the prompt (${blocked}) before the model saw it. Something in the chat or the preset tripped its filter; edit it out, or use another model.`);
   return {
     finishReason, sawThinking, servedBy, ttft, ttfb, cost: null,
+    cached: usage?.cachedContentTokenCount ?? null,
     tokensIn: usage ? Number(usage.promptTokenCount || 0) : null,
     tokensOut: usage ? Number(usage.candidatesTokenCount || 0) + Number(usage.thoughtsTokenCount || 0) : null,
   };
@@ -2304,8 +2383,9 @@ export function readAhead({ settings, messages, until, names, signal }) {
 /* The template a text-completion provider uses: the one picked, or, for a
    local server left on automatic, the one its loaded model's name points to. */
 export function textTemplateOf(provider) {
-  if (isLocalProvider(provider) && provider.instructAuto !== false) {
-    const name = templateForModel(localServerOf(provider.base)?.model);
+  if (isLocalBase(provider) && provider.instructAuto !== false) {
+    const info = localServerOf(baseOf(provider));
+    const name = info?.template || templateForModel(info?.model);
     const t = name && INSTRUCT_TEMPLATES.find((x) => x.name === name);
     if (t) return t;
   }
@@ -2349,12 +2429,15 @@ async function localTextRequest({ settings, ep, messages, names, signal, onToken
   const prompt = until ? ahead + (tpl.reasoning_off?.startsWith("<|channel>") ? "<|channel>" : "") : whole;
   let body = { model, prompt, stream: true, ...sampler };
   if (local) body = { ...koboldBody(body, settings?.bannedPhrases), genkey: uid() };
+  /* 0 is the whole context to KoboldCpp but switches DRY off in llama.cpp */
+  if (local && localServerOf(ep.base)?.kind === "llama.cpp" && !body.dry_penalty_last_n) delete body.dry_penalty_last_n;
   /* KoboldCpp drops the start of a prompt that leaves no room for the reply,
      and the start is the card: the reply gets what the context has left,
      by the server's own count (a guess from characters runs high and
      starved replies to the floor) */
   const ctx = local ? localServerOf(ep.base)?.ctx : null;
   const counted = local && !until ? await countLocalTokens(ep.base, ep.key, prompt) : null;
+  if (ctx && counted > ctx - 128) throw new Error(`This chat does not fit your server's ${Math.round(ctx / 1024)}K context. Load the model with a larger context and try again.`);
   const promptTokens = counted || Math.ceil(prompt.length / 3);
   if (ctx && body.max_tokens) body.max_tokens = Math.max(128, Math.min(body.max_tokens, ctx - promptTokens - 8));
   if (until) body.max_tokens = 1;
@@ -2391,12 +2474,10 @@ async function readTextCompletion({ ep, settings, body, headers, model, signal, 
     const raw = await res.text().catch(() => "");
     let payload = null;
     try { payload = JSON.parse(raw); } catch {}
-    throw apiError(res, payload, { isLocal: ep.src === "local", model, other: ep.src === "local" ? null : ep.name });
+    throw apiError(res, payload, errorFrom(ep, model));
   }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
   const think = makeThinkFilter({ inside: inThought });
-  let buffer = "", finishReason = null, sawThinking = false, usage = null;
+  let finishReason = null, sawThinking = false, usage = null, streamError = null;
   /* a local server sends one token per frame, so frames count tokens */
   let firstAt = 0, lastReport = 0;
   const tick = (stage) => {
@@ -2417,34 +2498,22 @@ async function readTextCompletion({ ep, settings, body, headers, model, signal, 
     if (out.reasoning && (sawThinking || out.reasoning.trim())) { sawThinking = true; onReasoning?.(out.reasoning); }
     if (out.text) { if (ttft === null) ttft = Date.now() - t0; onToken(out.text); }
   };
-  const read = (line) => {
-    const t = line.trim();
-    if (!t.startsWith("data:")) return;
-    const data = t.slice(5).trim();
-    if (data === "[DONE]") return;
-    let f;
-    try { f = JSON.parse(data); } catch { return; }
+  await readFrames(ep, res, (f, whole) => {
     if (ttfb === null) ttfb = Date.now() - t0;
     if (f.usage) usage = f.usage;
+    const err = frameError(f, whole);
+    if (err) { streamError = err; return; }
     const c = f.choices?.[0];
     if (c?.finish_reason) finishReason = c.finish_reason;
     const text = c?.text ?? c?.delta?.content ?? f.content ?? "";
     if (text) emit(text);
-  };
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop();
-    lines.forEach(read);
-  }
-  if (buffer) read(buffer);
+  });
   const tail = think.flush();
   if (tail.reasoning && (sawThinking || tail.reasoning.trim())) { sawThinking = true; onReasoning?.(tail.reasoning); }
   if (tail.text) onToken(tail.text);
+  if (streamError) throw apiError({ status: errorStatus(streamError), headers: emptyHeaders }, { error: streamError }, errorFrom(ep, model));
   return {
-    finishReason, sawThinking, servedBy: null, ttft, ttfb, cost: null,
+    finishReason, sawThinking, servedBy: null, ttft, ttfb, cost: null, cached: cachedOf(usage),
     tokensIn: usage ? Number(usage.prompt_tokens || 0) : null,
     tokensOut: usage ? Number(usage.completion_tokens || 0) : null,
   };

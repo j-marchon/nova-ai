@@ -239,3 +239,10 @@ describe("who speaks in a reply", () => {
     expect(replySpeakers("")).toEqual([]);
   });
 });
+
+describe("names in a preset's tags", () => {
+  it("are not people", () => {
+    const m = msg('He nods. <div class="Panel Wide" title="see Panel">x</div> and <Subtext to Panel>.');
+    expect(findSideCharacters([m, m])).toEqual([]);
+  });
+});

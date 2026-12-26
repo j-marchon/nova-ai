@@ -12,8 +12,7 @@ export const useLoadedSkins = () => useSyncExternalStore(onSkinsLoaded, loadedRe
 
 /* The skin picked in Look (appearance.skin): loads it the first time, then
    puts it on (skins/skins.js). Returns its parts once it is worn, or null
-   for the looks that come with the app (Nova, Minimal: only their
-   stylesheet changes) or while it loads; if it cannot load, the standard
+   for the look that comes with the app (Nova) or while it loads; if it cannot load, the standard
    look stays. A new version of the worn skin is put on in its place. */
 export function useSkin(id) {
   useInstalledSkins();

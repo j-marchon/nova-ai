@@ -92,13 +92,13 @@ function ProfileStats({ a }) {
   const [stats, setStats] = useState(false);
   const rows = traitRows(a.traits, a.traitsFrom);
   return (
-    <div className="mx-4 my-5 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)]">
+    <div className="nv-phone-pane mx-4 my-5">
       <button
         type="button"
         onClick={() => setStats((x) => !x)}
         aria-expanded={stats}
         aria-controls="account-stats"
-        className="w-full flex items-center gap-2 px-3.5 min-h-[44px] text-left text-sm text-zinc-200"
+        className="w-full flex items-center gap-2 px-4 min-h-[48px] text-left text-[15px] text-zinc-200"
       >
         <span className="flex-1 min-w-0 truncate">Profile details</span>
         <ChevronRight size={16} aria-hidden className="text-zinc-500 shrink-0 nv-chevron" data-angle="90" data-open={stats ? "1" : "0"} />
@@ -106,19 +106,19 @@ function ProfileStats({ a }) {
       <Disclosure open={stats}>
         <div id="account-stats">
           {stats && (
-            <div className="px-3.5 pb-3" data-testid="account-traits">
+            <div className="px-4 pb-3" data-testid="account-traits">
               {rows.length ? (
-                <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 text-xs">
+                <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 text-[13px]">
                   {rows.map((r) => (
                     <div key={r.key} className="contents" data-trait={r.key}>
-                      <dt className="text-zinc-400 font-mono truncate">{r.key}</dt>
+                      <dt className="text-zinc-400 capitalize truncate">{r.key}</dt>
                       <dd className="text-zinc-100 break-words min-w-0">{r.value}</dd>
                       <dd className="text-zinc-500" data-source={r.from}>{r.from}</dd>
                     </div>
                   ))}
                 </dl>
               ) : (
-                <p className="text-xs text-zinc-500">No traits yet.</p>
+                <p className="text-[13px] text-zinc-500">No traits yet.</p>
               )}
             </div>
           )}
@@ -136,16 +136,16 @@ function EditAccount({ ctx, a, accountKey }) {
   const [open, setOpen] = useState(false);
   const set = (patch) => ctx.act((x) => setAccount(x, accountKey, patch));
   return (
-    <div className="mx-4 mb-5 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)]" data-testid="edit-account">
-      <button type="button" onClick={() => setOpen((x) => !x)} aria-expanded={open} className="w-full flex items-center gap-2 px-3.5 min-h-[44px] text-left text-sm text-zinc-200">
+    <div className="nv-phone-pane mx-4 mt-5" data-testid="edit-account">
+      <button type="button" onClick={() => setOpen((x) => !x)} aria-expanded={open} className="w-full flex items-center gap-2 px-4 min-h-[48px] text-left text-[15px] text-zinc-200">
         <span className="flex-1 min-w-0 truncate">Edit stats</span>
         <ChevronRight size={16} aria-hidden className="text-zinc-500 shrink-0 nv-chevron" data-angle="90" data-open={open ? "1" : "0"} />
       </button>
       {open && (
-        <div className="px-3.5 pb-3.5 space-y-3">
+        <div className="px-4 pb-4 space-y-3">
           <FollowersField label="Followers" value={a.followers} onCommit={(followers) => set({ followers })} />
           <div>
-            <p className="mb-1.5 px-1 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">How known</p>
+            <p className="nv-label mb-1.5 px-1">How known</p>
             <Segmented options={FAME_CHOICES} value={a.traits.fame ?? 0} onChange={(fame) => set({ fame })} />
           </div>
           <ToggleRow on={!!a.verified} title="Verified" onClick={() => set({ verified: !a.verified })} />
@@ -169,7 +169,7 @@ export function ProfilePage({ ctx, accountKey }) {
       <div aria-hidden className="h-24" style={{ backgroundImage: `linear-gradient(${120 + look.angle}deg, hsl(${look.hue} 45% 30%), hsl(${look.hue2} 50% 18%))` }} data-testid="profile-banner" />
       <header className="px-4 pb-3 border-b border-[var(--nv-line)]">
         <div className="flex items-end justify-between gap-3 min-w-0 -mt-9">
-          <span className="rounded-full p-1" style={{ background: "var(--nv-bg)" }}><PhoneAvatar src={ctx.avatarOf?.(accountKey)} name={a.name} size={72} /></span>
+          <span className="rounded-full p-1 bg-[var(--nv-s1)]"><PhoneAvatar src={ctx.avatarOf?.(accountKey)} name={a.name} size={72} /></span>
           {!a.you && (
             <Button
               type="button"
@@ -185,23 +185,23 @@ export function ProfilePage({ ctx, accountKey }) {
         </div>
         <div className="mt-3 min-w-0 leading-tight">
           <p className="flex items-center gap-1 min-w-0">
-            <span className="text-lg font-bold text-zinc-100 truncate">{a.name}</span>
-            {a.verified && <BadgeCheck size={17} className="shrink-0" style={{ color: "var(--acc, var(--nv-ink))" }} aria-label="Verified" role="img" />}
+            <span className="nv-wide text-lg text-zinc-100 truncate">{a.name}</span>
+            {a.verified && <BadgeCheck size={17} className="shrink-0" style={{ color: "var(--nv-key)" }} aria-label="Verified" role="img" />}
           </p>
-          <p className="text-sm text-zinc-500 truncate">@{a.handle}</p>
-          {a.role && a.role !== a.bio && <p className="mt-1 text-xs text-zinc-400 truncate" data-testid="account-role">{a.role}</p>}
+          <p className="text-[13px] text-zinc-500 truncate">@{a.handle}</p>
+          {a.role && a.role !== a.bio && <p className="mt-1 text-[13px] text-zinc-400 truncate" data-testid="account-role">{a.role}</p>}
         </div>
         {a.bio && <p className="mt-2 text-[15px] leading-snug text-zinc-200 whitespace-pre-wrap break-words">{a.bio}</p>}
-        <p className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm text-zinc-500" data-testid="account-counts">
+        <p className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px] text-zinc-500" data-testid="account-counts">
           <span><span className="font-bold text-zinc-100 tabular-nums">{compactCount(a.following)}</span> Following</span>
           <span data-testid="account-followers"><span className="font-bold text-zinc-100 tabular-nums">{compactCount(a.followers)}</span> Followers</span>
-          {a.gain > 0 && <span className="text-[13px] font-semibold tabular-nums" style={{ color: "var(--acc, var(--nv-ink))" }} data-testid="followers-gain">+{compactCount(a.gain)} new</span>}
+          {a.gain > 0 && <span className="text-[13px] font-semibold tabular-nums" style={{ color: "var(--nv-key)" }} data-testid="followers-gain">+{compactCount(a.gain)} new</span>}
           <span><span className="font-bold text-zinc-100 tabular-nums">{compactCount(posts)}</span> {posts === 1 ? "Post" : "Posts"}</span>
         </p>
       </header>
       {payments.length > 0 && (
         <section aria-label="Money between you" className="border-b border-[var(--nv-line)]" data-testid="profile-payments">
-          <p className="px-4 pt-2.5 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">Money between you</p>
+          <p className="nv-label px-4 pt-2.5">Money between you</p>
           <div role="list">{payments.map((t) => <TxRow key={t.id} ctx={ctx} tx={t} />)}</div>
         </section>
       )}
@@ -214,10 +214,10 @@ export function ProfilePage({ ctx, accountKey }) {
             aria-selected={tab === id}
             onClick={() => setTab(id)}
             data-tab={id}
-            className={`relative flex-1 h-11 text-sm ${tab === id ? "font-semibold text-zinc-100" : "text-zinc-500"}`}
+            className={`relative flex-1 h-11 text-[15px] ${tab === id ? "font-semibold text-zinc-100" : "text-zinc-500"}`}
           >
             {label}
-            {tab === id && <span aria-hidden className="absolute bottom-0 left-1/2 -translate-x-1/2 w-12 h-[3px] rounded-full" style={{ background: "var(--nv-ink)" }} />}
+            {tab === id && <span aria-hidden className="absolute bottom-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full bg-[var(--nv-key)]" />}
           </button>
         ))}
       </div>

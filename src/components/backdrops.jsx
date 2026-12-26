@@ -1,11 +1,10 @@
 import { MediaCrossfade } from "./motion/MediaCrossfade.jsx";
 import { motionMode, onMotionChange, stop, tween } from "./motion/runtime.js";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { bgFor, bgSize, bgsForScreen, useScreen } from "./theme.jsx";
 import { LoopVideo, Media } from "./media.jsx";
 import { isVideo } from "../lib/video.js";
-import { useAmbientField } from "./motion/ambient.js";
-import { skinOf, skinPlain, skinSurface } from "../skins/skins.js";
 
 /* An animated background, laid out live the way the editor framed it.
 
@@ -55,7 +54,36 @@ export function FramedImage({ src, scale = 1, nx = 0, ny = 0, start, end, active
    otherwise show a thin, blown-up strip of it. */
 const FIT_BEYOND = 1.5;
 
-export function ChatBackdrop({ list: all, seconds, desktopOnly = false }) {
+/* One still or cut video. A picture imported with a card is kept as it came,
+   whatever shape was noted for it, so a still goes by its own size; it is held
+   back until that is known, or it would jump from filled to whole. */
+function Picture({ b, vp, active }) {
+  const [own, setOwn] = useState(null); // { src, aspect }
+  const known = b.video || own?.src === b.image;
+  const ratio = (!b.video && known ? own.aspect : Number(b.aspect) || 0.64) / (vp.w / vp.h);
+  const fit = Math.max(ratio, 1 / ratio) > FIT_BEYOND;
+  const measure = (e) => {
+    const { naturalWidth: w, naturalHeight: h } = e.target;
+    if (w && h && !known) setOwn({ src: b.image, aspect: w / h });
+  };
+  return (
+    <div className="absolute inset-0" onLoadCapture={measure} style={known ? undefined : { visibility: "hidden" }}>
+      {/* a crop of another shape stands whole and sharp, fading into a wash of itself */}
+      {fit && !b.video && <Media src={b.image} active={false} lazy={false} className="nv-backdrop-wash" />}
+      <Media src={b.image} active={active} lazy={false} className={!fit ? "absolute inset-0 w-full h-full object-cover" : `nv-backdrop-whole ${ratio < 1 ? "nv-backdrop-tall" : ""}`} />
+    </div>
+  );
+}
+
+/* The left edge of the chat picture behind the sidebar, still and strongly blurred.
+   Not its small copy: that is a square cut from the middle. */
+function SideGlow({ src }) {
+  const [side, setSide] = useState(null);
+  useEffect(() => setSide(document.querySelector(".nv-side")), []);
+  return side && createPortal(<div className="nv-side-glow" aria-hidden><Media src={src} active={false} lazy={false} /></div>, side);
+}
+
+export function ChatBackdrop({ list: all, seconds, desktopOnly = false, ambient = false }) {
   const vp = useScreen();
   /* only the pictures framed for this screen's shape (theme.jsx) */
   const portrait = vp.w < vp.h;
@@ -85,29 +113,25 @@ export function ChatBackdrop({ list: all, seconds, desktopOnly = false }) {
 
   if (!list.length) return null;
   return (
-    <div ref={layers} className="absolute inset-0 -z-10 pointer-events-none">
+    <>
+    {ambient && <SideGlow src={bgFor(list[i] || list[0], vp).image} />}
+    {/* its own dark base: the picture looks the same in every skin and theme */}
+    <div ref={layers} className="nv-backdrop absolute inset-0 -z-10 overflow-hidden pointer-events-none">
       {list.map((b0, n) => {
         const on = list.length === 1 || n === i;
         const active = on || n === prev;
         /* this screen's own crop when one was made for it (theme.jsx) */
         const b = bgFor(b0, vp);
-        const ratio = (Number(b.aspect) || 0.64) / (vp.w / vp.h);
-        const fit = !b.animated && Math.max(ratio, 1 / ratio) > FIT_BEYOND;
         return <div key={n} data-backdrop-layer="" className="absolute inset-0" style={{ opacity: n === 0 ? b.opacity : 0 }}>
           <MediaCrossfade identity={b.image} className="absolute inset-0">
           {b.animated
             ? <FramedImage src={b.image} scale={b.scale} nx={b.nx} ny={b.ny} start={b.t0} end={b.t1} active={active} />
-            : fit
-              ? <>
-                  {/* the crop whole, over a soft wash of itself */}
-                  {!b.video && <Media src={b.image} active={false} lazy={false} className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-50" />}
-                  <Media src={b.image} active={active} lazy={false} className="absolute inset-0 w-full h-full object-contain" />
-                </>
-              : <Media src={b.image} active={active} lazy={false} className="absolute inset-0 w-full h-full object-cover" />}
+            : <Picture b={b} vp={vp} active={active} />}
           </MediaCrossfade>
         </div>;
       })}
     </div>
+    </>
   );
 }
 
@@ -121,39 +145,7 @@ export function ChatBackdrop({ list: all, seconds, desktopOnly = false }) {
    ("custom"). Nothing else ships with the app. */
 
 
-/* The measuring grid, its registration marks and a film grain: the
-   trailer's surface. Static, so it costs one paint. `ambient` adds the
-   living field behind the tabs (motion/ambient.js): a lamp drifting over
-   the grid, lighting its lines, and the odd mark flaring into a star. The
-   chat keeps the still surface; nothing moves behind a story. */
-export function Texture({ grid = true, ambient = false }) {
-  const ref = useRef(null);
-  const live = ambient && grid;
-  useAmbientField(ref, live);
-  return (
-    <div ref={ref} aria-hidden className="nv-texture">
-      {grid && <div className="nv-texture-grid" />}
-      {live && <div className="nv-texture-lamp"><div className="nv-texture-lamp-grid" /></div>}
-      <div className="nv-texture-grain" />
-    </div>
-  );
+/* Behind every tab: the page colour (a skin draws its own over it). */
+export function PageBackdrop() {
+  return <div aria-hidden className="nv-page-backdrop fixed inset-0 -z-10 pointer-events-none" style={{ background: "var(--nv-bg)" }} />;
 }
-
-/* Backdrop behind every tab: the page colour, and in the standard look its
-   grid and grain with the drifting light (a skin with a surface of its own
-   draws over it; Minimal keeps the page plain). */
-export function PageBackdrop({ appearance }) {
-  const skin = skinOf(appearance || {});
-  return (
-    <div aria-hidden className="nv-page-backdrop fixed inset-0 -z-10 pointer-events-none" style={{ background: "var(--nv-bg)" }}>
-      {!skinPlain(skin) && <Texture ambient={!skinSurface(skin)} />}
-    </div>
-  );
-}
-
-/* ---------- ambient light ----------
-
-   Slow pools of the accent drifting over black, and an optional film grain.
-   Gradients moved by transform only, so they cost next to nothing; Motion:
-   calm, a moving backdrop or the system's reduced-motion setting stills them. */
-export function FxLayer() { return null; }

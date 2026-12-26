@@ -10,9 +10,6 @@
 <body>
 <div class="frame">
   <div class="field" aria-hidden="true">
-    <!-- Nova: the measuring grid, a lamp drifting over it, the odd star -->
-    <div class="grid"></div>
-    <div class="lamp"><div class="lamp-grid"></div></div>
     <!-- Aero: sky, sun, clouds, the city on the shore, the lake, bubbles -->
     <div class="sky"></div>
     <img class="cloud c1" src="aero/cloud.svg" alt="">
@@ -20,13 +17,13 @@
     <img class="skyline" src="aero/skyline.svg" alt="">
     <div class="lake"></div>
     <div class="bubbles"></div>
-    <!-- Holo: strips of prism light over black (or polished) chrome, a band of spectrum crossing -->
+    <!-- Holo: strips of prism light over black (or polished) chrome, a band of spectrum that crosses once -->
     <img class="fold" src="holo/fold.svg" alt="">
     <div class="sweep"></div>
   </div>
 
   <header class="bar">
-    <img class="mark" src="../../public/icon-192.png" alt="">
+    <svg class="mark" viewBox="0 0 100 100" fill="currentColor" aria-hidden="true"><path id="n" d="M8 92V8C34 8 48 34 48 74C45 60 40 52 32 47V68A24 24 0 0 1 8 92Z"/><use href="#n" transform="rotate(180 50 50)"/></svg>
     <span class="title">Nova Bridge</span>
     <span class="grow"></span>
     <button class="win" id="minimize" aria-label="Minimize"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
@@ -34,43 +31,44 @@
   </header>
 
   <main>
-    <section class="card hero" id="hero" data-s="off">
-      <span class="light" aria-hidden="true"></span>
-      <div class="grow"><h1 id="state">Stopped</h1><p id="sub"></p></div>
-      <button class="btn primary" id="toggle">Start</button>
-    </section>
+    <section class="card hero" id="hero" data-s="off"><div class="box">
+      <div class="hero-top">
+        <span class="light" aria-hidden="true"></span>
+        <div class="grow"><h1 id="state">Stopped</h1><p id="sub"></p></div>
+        <button class="btn primary" id="toggle">Start</button>
+      </div>
+      <div class="stats">
+        <div class="stat"><span>Devices</span><b id="n-dev">0</b></div>
+        <div class="stat"><span>Subscriptions</span><b id="n-subs">0</b></div>
+        <div class="stat"><span id="l-req">Replies</span><b id="n-req">0</b></div>
+      </div>
+    </div></section>
 
     <p class="note" id="err" role="alert" hidden></p>
 
-    <section class="stats">
-      <div class="card stat"><b id="n-subs">0</b><span>Subscriptions</span></div>
-      <div class="card stat"><b id="n-dev">0</b><span>Devices</span></div>
-      <div class="card stat"><b id="n-req">0</b><span id="l-req">Replies</span></div>
-    </section>
+    <section class="card ask" id="pending-card" hidden><h2>New device</h2><div class="box" id="pending"></div></section>
 
-    <section class="card ask" id="pending-card" hidden><h2>New device</h2><div id="pending"></div></section>
-
-    <section class="card"><h2>Subscriptions</h2><div id="subs"></div>
+    <section class="card"><h2>Subscriptions</h2><div class="box"><div id="subs"></div>
+      <p class="note" id="sub-status" role="status" hidden></p>
       <div class="row" id="browser-row" hidden><label class="grow" for="browser">Open sign-ins in<small>The browser sign-in pages open in.</small></label>
-        <select class="btn sm" id="browser"><option value="">Default browser</option></select></div>
-    <p class="note" id="sub-status" role="status" hidden></p></section>
+        <select class="btn sm" id="browser"><option value="">Default browser</option></select></div></div></section>
 
-    <section class="card" id="wifi-card" hidden><h2>Phone not finding this computer?</h2>
-      <div class="row"><div class="grow"><b class="addr" id="wifi-addr"></b><small>Nova on a phone finds this computer by itself on the same Wi-Fi. If it does not, open Settings → Nova Bridge there, tap Enter address and type this.</small></div>
-        <button class="btn sm" id="wifi-copy">Copy</button></div></section>
+    <section class="card" id="wifi-card" hidden><h2>Phone not finding this computer?</h2><div class="box">
+      <div class="row"><div class="grow"><b class="addr" id="wifi-addr"></b><small>Nova on a phone finds this computer by itself on the same Wi-Fi. If it does not, open Settings → Connection there, tap Enter address and type this.</small></div>
+        <button class="btn sm" id="wifi-copy">Copy</button></div></div></section>
 
-    <section class="card" id="ts-card" hidden><h2>Away from home</h2>
+    <section class="card" id="ts-card" hidden><h2>Away from home</h2><div class="box">
       <div class="row"><div class="grow"><b class="addr" id="ts-addr"></b><small id="ts-note"></small></div>
-        <a class="btn sm" id="ts-get" href="https://tailscale.com/download" target="_blank" rel="noopener" style="text-decoration:none">Get Tailscale</a></div></section>
+        <a class="btn sm" id="ts-get" href="https://tailscale.com/download" target="_blank" rel="noopener">Get Tailscale</a></div></div></section>
 
-    <section class="card"><h2>Devices</h2><div id="sessions"></div><div id="blocked"></div></section>
+    <section class="card"><h2>Devices</h2><div class="box"><div id="sessions"></div><div id="blocked"></div></div></section>
 
-    <section class="card">
+    <section class="card"><h2>This window</h2><div class="box">
       <div class="row"><div class="grow" id="autostart-label">Start with this computer<small id="autostart-note">Off: the Bridge runs only while you have it open.</small></div>
         <button class="switch" id="autostart" role="switch" aria-checked="false" aria-labelledby="autostart-label"><span></span></button></div>
       <div class="row"><div class="grow" id="tray-label">Keep running in the tray<small id="tray-note"></small></div>
         <button class="switch" id="tray" role="switch" aria-checked="true" aria-labelledby="tray-label"><span></span></button></div>
-    </section>
+    </div></section>
   </main>
 </div>
 
@@ -80,7 +78,7 @@
   <div class="code" id="flow-code" hidden></div>
   <div class="actions">
     <button class="btn" id="flow-cancel">Hide</button>
-    <button class="btn" id="flow-open" hidden>Open page</button>
+    <button class="btn primary" id="flow-open" hidden>Open page</button>
     <button class="btn primary" id="flow-ok" hidden></button>
   </div>
 </dialog>

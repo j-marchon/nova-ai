@@ -1,0 +1,145 @@
+/* TOKENS: colour, corners, easings, type families, safe areas and the
+   keyboard's room. "Rim light": a graphite stage, and a light whose hue
+   (--nv-h) and strength (--nv-c) come from the character on it.
+
+   A custom property resolves where it is declared, so everything that reads
+   the light is declared on the root and again on each [data-lit] element,
+   which only has to set --nv-h and --nv-c. */
+:root { --nv-h: 260; --nv-c: 0; }
+
+/* Lightness steps are even in OKLCH; the page is graphite, never pure black. */
+:root, [data-theme="dark"], html:not([data-skin]) .nv-root[data-theme="dark"] [data-lit] {
+  --nv-bg: oklch(.162 calc(.004 + .04 * var(--nv-c)) var(--nv-h));
+  --nv-s1: oklch(.19 calc(.004 + .04 * var(--nv-c)) var(--nv-h));
+  --nv-s2: oklch(.23 calc(.005 + .055 * var(--nv-c)) var(--nv-h));
+  --nv-s3: oklch(.275 calc(.006 + .07 * var(--nv-c)) var(--nv-h));
+  --nv-ink: oklch(.955 .003 var(--nv-h));
+  --nv-muted: oklch(.8 .008 var(--nv-h));
+  --nv-faint: oklch(.68 .01 var(--nv-h));
+  --nv-key: oklch(calc(.955 - 1.2 * var(--nv-c)) var(--nv-c) var(--nv-h));
+  --nv-on-key: oklch(.18 calc(.01 + .3 * var(--nv-c)) var(--nv-h));
+  --nv-me: oklch(.335 calc(.006 + .42 * var(--nv-c)) var(--nv-h));
+  --nv-glow: oklch(.6 calc(1.1 * var(--nv-c)) var(--nv-h) / .26);
+  --nv-arc: conic-gradient(from 300deg at 50% 50%,
+    oklch(.86 calc(.03 + .9 * var(--nv-c)) calc(var(--nv-h) - 45)), oklch(.9 calc(.02 + .9 * var(--nv-c)) var(--nv-h)) 12%,
+    oklch(1 0 0 / .13) 26%, oklch(1 0 0 / .07) 46%, oklch(.8 calc(.02 + .8 * var(--nv-c)) calc(var(--nv-h) + 50) / .75) 60%,
+    oklch(1 0 0 / .07) 74%, oklch(1 0 0 / .13) 88%, oklch(.86 calc(.03 + .9 * var(--nv-c)) calc(var(--nv-h) - 45)));
+}
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --nv-line: oklch(1 0 0 / .085); --nv-line-strong: oklch(1 0 0 / .17);
+  --nv-rim: inset 0 1px 0 oklch(1 0 0 / .1), inset 0 0 0 1px oklch(1 0 0 / .05);
+  --nv-scrim: oklch(.08 .004 260 / .66);
+  /* deleting and errors, as text; the one colour that is not the light */
+  --nv-danger: oklch(.72 .17 25);
+  --nv-ok: oklch(.78 .16 150); --nv-on-ok: oklch(0 0 0); --nv-no: oklch(.72 .16 25); --nv-on-no: oklch(0 0 0);
+}
+[data-theme="light"], html:not([data-skin]) .nv-root[data-theme="light"] [data-lit] {
+  --nv-bg: oklch(.975 calc(.002 + .04 * var(--nv-c)) var(--nv-h));
+  --nv-s1: oklch(.955 calc(.003 + .04 * var(--nv-c)) var(--nv-h));
+  --nv-s2: oklch(.995 0 0);
+  --nv-s3: oklch(.905 calc(.005 + .07 * var(--nv-c)) var(--nv-h));
+  --nv-ink: oklch(.2 .01 var(--nv-h));
+  --nv-muted: oklch(.4 .012 var(--nv-h));
+  --nv-faint: oklch(.49 .012 var(--nv-h));
+  --nv-key: oklch(calc(.22 + 2.4 * var(--nv-c)) var(--nv-c) var(--nv-h));
+  --nv-on-key: oklch(.99 0 0);
+  --nv-me: oklch(.89 calc(.004 + .5 * var(--nv-c)) var(--nv-h));
+  --nv-glow: oklch(.8 calc(1.1 * var(--nv-c)) var(--nv-h) / .4);
+  --nv-arc: conic-gradient(from 300deg at 50% 50%,
+    oklch(.7 calc(.03 + 1.2 * var(--nv-c)) calc(var(--nv-h) - 45)), oklch(.62 calc(.02 + 1.2 * var(--nv-c)) var(--nv-h)) 12%,
+    oklch(0 0 0 / .13) 26%, oklch(0 0 0 / .09) 46%, oklch(.7 calc(.02 + 1.1 * var(--nv-c)) calc(var(--nv-h) + 50)) 60%,
+    oklch(0 0 0 / .09) 74%, oklch(0 0 0 / .13) 88%, oklch(.7 calc(.03 + 1.2 * var(--nv-c)) calc(var(--nv-h) - 45)));
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --nv-line: oklch(0 0 0 / .09); --nv-line-strong: oklch(0 0 0 / .2);
+  --nv-rim: inset 0 0 0 1px oklch(0 0 0 / .07), 0 1px 2px oklch(0 0 0 / .05);
+  --nv-scrim: oklch(.2 .01 260 / .34);
+  --nv-danger: oklch(.5 .19 27);
+  --nv-ok: oklch(.52 .14 150); --nv-on-ok: oklch(1 0 0); --nv-no: oklch(.52 .2 27); --nv-on-no: oklch(1 0 0);
+}
+
+/* Old names, kept for markup that is not rebuilt yet and for the skin packs,
+   which set them. Controls stay see-through so that one inside another still
+   steps up. Not on .nv-root under a pack: there the arrows point the other way
+   (next block), and both at once would be a cycle. */
+:root, html:not([data-skin]) .nv-root, html:not([data-skin]) .nv-root [data-lit] {
+  --acc: var(--nv-key); --acc-2: var(--nv-key); --acc-3: var(--nv-key); --on-acc: var(--nv-on-key);
+  --color-white: var(--nv-ink); --color-black: var(--nv-bg);
+  --nv-raised-base: var(--nv-s1); --nv-pane-base: var(--nv-s2); --nv-surface: var(--nv-s2);
+  --nv-bubble-ai: var(--nv-s2); --nv-bubble-user: var(--nv-me); --nv-user: var(--nv-me);
+  --nv-control-ink: var(--nv-muted);
+  /* the words on the chosen option's raised fill (Segmented, pill tabs) */
+  --nv-seg-ink: var(--nv-ink);
+  --nv-hairline: var(--nv-line); --nv-hairline-strong: var(--nv-line-strong); --nv-control-edge-base: var(--nv-line);
+  --nv-edge-ink: var(--nv-line-strong);
+}
+:root, [data-theme="dark"] { --nv-control-base: oklch(1 0 0 / .06); }
+[data-theme="light"] { --nv-control-base: oklch(0 0 0 / .045); }
+
+/* a skin pack sets the old names; the new ones follow it */
+:root[data-skin][data-skin] .nv-root {
+  --nv-s1: var(--nv-raised-base); --nv-s2: var(--nv-pane-base); --nv-s3: var(--nv-control-base);
+  --nv-seg-ink: var(--on-acc);
+  --nv-key: var(--acc); --nv-on-key: var(--on-acc); --nv-me: var(--nv-user);
+  --nv-line: var(--nv-hairline); --nv-line-strong: var(--nv-hairline-strong);
+  --nv-rim: inset 0 0 0 1px var(--nv-hairline); --nv-arc: linear-gradient(var(--nv-hairline-strong), var(--nv-hairline-strong));
+  --nv-glow: transparent;
+  --nv-bubble-ai: var(--nv-surface); --nv-bubble-user: var(--nv-user);
+}
+/* the packs' own faint is under 60% opaque, too weak for the text that is faint here; "html" puts this above the pack's file */
+html:root[data-skin][data-skin] .nv-root { --nv-faint: var(--nv-muted); }
+
+.nv-root {
+  --nv-control: var(--nv-control-base); --nv-control-edge: var(--nv-control-edge-base); --nv-pane: var(--nv-pane-base);
+  --color-zinc-700: var(--nv-control); --color-zinc-800: var(--nv-control); --color-zinc-900: var(--nv-control);
+}
+/* Tailwind's zinc, mapped to the three text tiers */
+.nv-root, html:not([data-skin]) .nv-root [data-lit] {
+  --color-zinc-50: var(--nv-ink); --color-zinc-100: var(--nv-ink); --color-zinc-200: var(--nv-ink); --color-zinc-300: var(--nv-ink);
+  --color-zinc-400: var(--nv-muted); --color-zinc-500: var(--nv-faint); --color-zinc-600: var(--nv-faint); --color-zinc-950: var(--nv-bg);
+}
+
+:root {
+  /* corners: controls, rows, cards and frames, the message box, dialogs */
+  --nv-r-control: 10px; --nv-r-row: 14px; --nv-r-card: 18px; --nv-r-composer: 22px; --nv-r-sheet: 24px;
+  --nv-r-block: var(--nv-r-card); --nv-r-panel: var(--nv-r-sheet);
+
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-in-out: cubic-bezier(.77, 0, .175, 1);
+  --ease-drawer: cubic-bezier(.32, .72, 0, 1);
+
+  --nv-system: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --nv-font: "Archivo", "Archivo Fallback", "Archivo Fallback Android", var(--nv-system);
+
+  /* buttons (Button in ui.jsx) */
+  --nv-btn-h-sm: 32px; --nv-btn-h-md: 36px; --nv-btn-h-lg: 44px;
+  --nv-btn-px: 14px; --nv-btn-gap: 8px; --nv-btn-r: var(--nv-r-control);
+  --nv-btn-icon: 16px; --nv-btn-weight: 550;
+
+  --nv-rail: 0px;
+  --nv-bar-h: 76px; /* the phone's bottom bar, without the safe area */
+
+  --nv-ui-scale: 1;
+  --sa-t: calc(max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)) / var(--nv-ui-scale));
+  --sa-r: calc(max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px)) / var(--nv-ui-scale));
+  --sa-b: calc(max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)) / var(--nv-ui-scale));
+  /* the same inset, never zeroed while the keyboard is up (the chat's dock) */
+  --sa-b0: calc(max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)) / var(--nv-ui-scale));
+  --sa-l: calc(max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px)) / var(--nv-ui-scale));
+
+  /* the keyboard's own curve (Android's 285ms PathInterpolator; KEYBOARD in motion/runtime.js) */
+  --nv-kb-ms: 285ms; --nv-kb-hide-ms: 220ms; --nv-kb-ease: cubic-bezier(.2, 0, 0, 1);
+}
+@media (min-width: 1024px) { :root { --nv-rail: 88px; } }
+html[data-kb="1"] { --sa-b: 0px; }
+
+/* what is read rather than operated: messages and stories */
+.nv-root { --nv-font-read: var(--nv-font); }
+.nv-root[data-reading="book"] { --nv-font-read: "Literata", Georgia, "Noto Serif", serif; }
+
+/* registered so that they can be animated */
+@property --nv-rail { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --nv-fade-l { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --nv-fade-r { syntax: "<length>"; inherits: false; initial-value: 0px; }

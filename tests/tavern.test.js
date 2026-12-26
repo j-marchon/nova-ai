@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { rollDice, runMacros, stripComments } from "../src/lib/macros.js";
-import { applyPromptRegex, applyRegex, readTavernPreset, regexFile, tavernRegex } from "../src/lib/tavern.js";
+import { applyPromptRegex, applyRegex, chatRegex, readTavernPreset, regexFile, stPresetOf, tavernRegex } from "../src/lib/tavern.js";
 import { parseStyleImport } from "../src/lib/styles.js";
 import { buildApiMessages } from "../src/lib/prompt.js";
 import { emptyData } from "../src/lib/data.js";
@@ -100,8 +100,8 @@ describe("SillyTavern preset import", () => {
     expect(st.post).not.toContain("Write as");
   });
 
-  it("keeps only enabled, prompt-only regex scripts that compile", () => {
-    expect(tavernRegex(preset.extensions.regex_scripts).map((r) => r.name)).toEqual(["Saver", "Tag"]);
+  it("keeps only prompt-only regex scripts that compile, a switched-off one still off", () => {
+    expect(tavernRegex(preset.extensions.regex_scripts).map((r) => [r.name, !!r.disabled])).toEqual([["Saver", false], ["Off", true], ["Tag", false]]);
   });
 
   it("is what parseStyleImport saves", () => {
@@ -109,7 +109,7 @@ describe("SillyTavern preset import", () => {
     expect(x.text).toContain("Main rules.");
     expect(x.post).toContain("Last-mile gate.");
     expect(x.inject).toHaveLength(1);
-    expect(x.regex.map((r) => r.name)).toEqual(["Saver", "Tag"]);
+    expect(x.regex.map((r) => r.name)).toEqual(["Saver", "Off", "Tag"]);
   });
 });
 
@@ -282,5 +282,23 @@ describe("a regex file exported from SillyTavern", () => {
     expect(regexFile(JSON.stringify([one, { ...one, scriptName: "p", markdownOnly: false, promptOnly: true }])).regex).toHaveLength(1);
     expect(regexFile(JSON.stringify({ prompts: [] }))).toBeNull();
     expect(regexFile("not json")).toBeNull();
+  });
+});
+
+describe("which order list and which scripts a preset import takes", () => {
+  const p = (identifier, content) => ({ identifier, name: identifier, role: "system", content });
+  const two = { prompts: [p("main", "Main."), p("a", "Old A."), p("b", "Old B.")], prompt_order: [
+    { character_id: 100000, order: ["main", "a", "b"].map((identifier) => ({ identifier, enabled: true })) },
+    { character_id: 100001, order: [{ identifier: "main", enabled: true }, { identifier: "a", enabled: false }] },
+  ] };
+  it("reads the list SillyTavern uses (100001), not the longest", () => {
+    expect(readTavernPreset(two).text).toBe("Main.");
+    expect(stPresetOf(two).blocks.map((b) => [b.id, b.on])).toEqual([["main", true], ["a", false], ["chatHistory", true]]);
+    expect(readTavernPreset({ ...two, prompt_order: two.prompt_order.slice(0, 1) }).text).toContain("Old B.");
+  });
+  it("keeps a switched-off script, switched off", () => {
+    const [off] = tavernRegex([{ scriptName: "Off", findRegex: "/x/g", replaceString: "", placement: [2], promptOnly: true, disabled: true }]);
+    expect(off).toMatchObject({ name: "Off", disabled: true });
+    expect(chatRegex({ regex: [off] }, null, "prompt")).toEqual([]);
   });
 });

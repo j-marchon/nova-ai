@@ -1,9 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { BadgeCheck, BarChart2, Heart, Image as ImageIcon, Link2, MessageCircle, Play, PenLine, Quote, Repeat2 } from "lucide-react";
 import { ActionMenu, Button, Skeleton } from "../ui.jsx";
-import { pop } from "../motion/runtime.js";
 import { compactCount } from "../../lib/phone.js";
-import { PhoneAvatar, hashOf, openAccount } from "./parts.jsx";
+import { PhoneAvatar, beat, hashOf, openAccount } from "./parts.jsx";
 import { canDevelop, develop, useDeveloping } from "./media.js";
 import { isVerified as verifiedIn } from "./social.js";
 
@@ -30,12 +29,12 @@ function Byline({ ctx, post, small = false }) {
   return (
     <div className="flex items-center gap-1 min-w-0 leading-tight">
       <button type="button" onClick={profile} className={`min-w-0 inline-flex items-center gap-1 ${small ? "" : "min-h-6"} text-left`} aria-label={`${name}, @${handle}`} data-profile={post.by}>
-        <span className={`truncate font-bold text-zinc-100 ${small ? "text-[13px]" : "text-[15px]"}`}>{name}</span>
+        <span className={`truncate font-semibold text-zinc-100 ${small ? "text-[13px]" : "text-[15px]"}`}>{name}</span>
         {isVerified(ctx, post.by) && <Verified />}
-        <span className={`truncate text-zinc-500 ${small ? "text-xs" : "text-[15px]"}`}>@{handle}</span>
+        <span className={`truncate text-zinc-500 ${small ? "text-xs" : "text-[13px]"}`}>@{handle}</span>
       </button>
-      <span className={`shrink-0 text-zinc-500 ${small ? "text-xs" : "text-[15px]"}`} aria-hidden>·</span>
-      <span className={`shrink-0 text-zinc-500 tabular-nums ${small ? "text-xs" : "text-[15px]"}`} data-age="">{ctx.ageLabel(post)}</span>
+      <span className={`shrink-0 text-zinc-500 ${small ? "text-xs" : "text-[13px]"}`} aria-hidden>·</span>
+      <span className={`shrink-0 text-zinc-500 tabular-nums ${small ? "text-xs" : "text-[13px]"}`} data-age="">{ctx.ageLabel(post)}</span>
     </div>
   );
 }
@@ -55,19 +54,18 @@ export function Photo({ ctx, post, compact = false }) {
   const can = !compact && canDevelop(ctx.settings);
   return (
     <div
-      className="mt-2 w-full max-w-full rounded-2xl px-4 py-3 border border-[var(--nv-line)]"
-      style={{ background: "color-mix(in srgb, var(--nv-ink) 7%, var(--nv-bg))" }}
+      className="mt-2 w-full max-w-full rounded-2xl px-4 py-3 bg-[var(--nv-control)]"
       data-described-photo=""
     >
       <div className="flex items-start gap-2">
         <ImageIcon size={15} className="mt-0.5 shrink-0 text-zinc-500" aria-hidden />
-        <p className={`flex-1 min-w-0 italic leading-relaxed text-zinc-300 break-words ${compact ? "text-xs line-clamp-3" : "text-sm"}`}>
+        <p className={`flex-1 min-w-0 italic leading-relaxed text-zinc-300 break-words ${compact ? "text-xs line-clamp-3" : "text-[15px]"}`}>
           <span className="sr-only">Photo: </span>{post.photo}
         </p>
       </div>
       {can && (
         <div className="mt-2 flex justify-end">
-          <Button type="button" icon={PenLine} onClick={() => develop(post, ctx)} className="px-3.5 text-xs [--nv-btn-icon:14px] border border-[var(--nv-line)]" data-develop="">
+          <Button type="button" variant="secondary" size="sm" icon={PenLine} onClick={() => develop(post, ctx)} data-develop="">
             Develop
           </Button>
         </div>
@@ -131,7 +129,7 @@ export function Media({ post, compact = false }) {
       <div className="mt-2 space-y-1.5" data-media="poll" role="group" aria-label={`Poll: ${text || options.join(", ")}`}>
         {options.map((o, i) => (
           <div key={i} className="relative flex items-center h-9 rounded-lg overflow-hidden" data-poll-option={pct[i]}>
-            <span aria-hidden className="absolute inset-y-0 left-0 rounded-lg" style={{ width: `${pct[i]}%`, background: pct[i] === top ? "color-mix(in srgb, var(--acc, #1d9bf0) 45%, transparent)" : "color-mix(in srgb, var(--nv-ink) 14%, transparent)" }} />
+            <span aria-hidden className="absolute inset-y-0 left-0 rounded-lg" style={{ width: `${pct[i]}%`, background: pct[i] === top ? "color-mix(in srgb, var(--nv-key) 45%, transparent)" : "color-mix(in srgb, var(--nv-ink) 14%, transparent)" }} />
             <span className={`relative flex-1 min-w-0 px-3 truncate text-[15px] ${pct[i] === top ? "font-bold text-zinc-100" : "text-zinc-200"}`}>{o}</span>
             <span className={`relative shrink-0 px-3 text-[15px] tabular-nums ${pct[i] === top ? "font-bold text-zinc-100" : "text-zinc-300"}`}>{pct[i]}%</span>
           </div>
@@ -242,11 +240,11 @@ export function Embed({ ctx, id }) {
   );
 }
 
-function ActionButton({ icon: Icon, count, label, on, onClick, filled, testid }) {
+function ActionButton({ icon: Icon, count, label, on, onClick, filled, accent, testid }) {
   const icon = useRef(null);
   const was = useRef(on);
   useLayoutEffect(() => {
-    if (on && !was.current) pop(icon.current);
+    if (on && !was.current) beat(icon.current);
     was.current = on;
   }, [on]);
   return (
@@ -256,10 +254,10 @@ function ActionButton({ icon: Icon, count, label, on, onClick, filled, testid })
       aria-label={label}
       {...(on === undefined ? {} : { "aria-pressed": !!on })}
       data-action={testid}
-      className="inline-flex items-center gap-1 h-9 min-w-10 px-2 rounded-full text-[13px] text-zinc-500 hover:text-zinc-100"
-      style={on ? { color: "var(--nv-ink)" } : undefined}
+      className="inline-flex items-center gap-1 h-10 min-w-10 px-2 rounded-full text-[13px] text-zinc-500 hover:text-zinc-100"
+      style={on ? { color: accent } : undefined}
     >
-      <span ref={icon} className="inline-flex"><Icon size={17} fill={filled && on ? "currentColor" : "none"} /></span>
+      <span ref={icon} className="inline-flex"><Icon size={18} fill={filled && on ? "currentColor" : "none"} /></span>
       <span className="tabular-nums" data-count="">{compactCount(count)}</span>
     </button>
   );
@@ -273,7 +271,7 @@ export function viewsOf(post, s) {
 /* Reply, Repost (a menu: Repost or Quote; a second tap undoes a repost),
    Like, and the views (a count, not a control). */
 export function ActionRow({ ctx, post, onReply }) {
-  const [menu, setMenu] = useState(false);
+  const [menu, setMenu] = useState(null);
   const s = ctx.statsOf(post);
   const plural = (n, one, many) => `${compactCount(n)} ${n === 1 ? one : many}`;
   return (
@@ -283,26 +281,29 @@ export function ActionRow({ ctx, post, onReply }) {
         icon={Repeat2}
         count={s.reposts}
         on={!!post.reposted}
+        accent="var(--nv-repost)"
         label={post.reposted ? `Undo repost, ${plural(s.reposts, "repost", "reposts")}` : `Repost, ${plural(s.reposts, "repost", "reposts")}`}
-        onClick={() => (post.reposted ? ctx.write.repost(post) : setMenu(true))}
+        onClick={(e) => (post.reposted ? ctx.write.repost(post) : setMenu(e.currentTarget))}
         testid="repost"
       />
       <ActionButton
         icon={Heart}
         count={s.likes}
         on={!!post.liked}
+        accent="var(--nv-like)"
         filled
         label={post.liked ? `Unlike, ${plural(s.likes, "like", "likes")}` : `Like, ${plural(s.likes, "like", "likes")}`}
         onClick={() => ctx.write.like(post)}
         testid="like"
       />
-      <span className="inline-flex items-center gap-1 h-9 px-2 text-[13px] text-zinc-500" aria-label={`${compactCount(viewsOf(post, s))} views`} data-views="">
-        <BarChart2 size={17} aria-hidden /><span className="tabular-nums" aria-hidden>{compactCount(viewsOf(post, s))}</span>
+      <span className="inline-flex items-center gap-1 h-10 px-2 text-[13px] text-zinc-500" aria-label={`${compactCount(viewsOf(post, s))} views`} data-views="">
+        <BarChart2 size={18} aria-hidden /><span className="tabular-nums" aria-hidden>{compactCount(viewsOf(post, s))}</span>
       </span>
       {menu && (
         <ActionMenu
           title="Repost"
-          onClose={() => setMenu(false)}
+          anchor={menu}
+          onClose={() => setMenu(null)}
           actions={[
             { icon: Repeat2, label: "Repost", run: () => ctx.write.repost(post) },
             { icon: Quote, label: "Quote", run: () => ctx.open({ app: "murmur", quote: post.id, focus: true }) },
@@ -422,10 +423,10 @@ export function PreviewCard({ ctx, item, story = false, reply = false, replyingT
       </div>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-1 min-w-0 min-h-6 leading-tight">
-          <span className="truncate text-[15px] font-bold text-zinc-100">{name}</span>
+          <span className="truncate text-[15px] font-semibold text-zinc-100">{name}</span>
           {verified && <Verified />}
-          {handle && <span className="truncate text-[15px] text-zinc-500">@{handle}</span>}
-          {story && <span className="shrink-0 text-[15px] text-zinc-500">· Story</span>}
+          {handle && <span className="truncate text-[13px] text-zinc-500">@{handle}</span>}
+          {story && <span className="shrink-0 text-[13px] text-zinc-500">· Story</span>}
         </div>
         {reply && replyingTo && (
           <p className="text-[13px] text-zinc-500 truncate">Replying to <span className="text-zinc-300">@{replyingTo}</span></p>
@@ -433,8 +434,8 @@ export function PreviewCard({ ctx, item, story = false, reply = false, replyingT
         {item.text && <p className="text-[15px] leading-snug text-zinc-100 whitespace-pre-wrap break-words">{item.text}</p>}
         {item.media && <Media post={{ id: String(item.id || item.text || name), media: item.media, stats: { likes: 10 } }} />}
         {item.photo && (
-          <div className="mt-2 w-full max-w-full rounded-2xl px-4 py-3 border border-[var(--nv-line)]" style={{ background: "color-mix(in srgb, var(--nv-ink) 7%, var(--nv-bg))" }} data-described-photo="">
-            <p className="flex items-start gap-2 text-sm italic leading-relaxed text-zinc-300 break-words">
+          <div className="mt-2 w-full max-w-full rounded-2xl px-4 py-3 bg-[var(--nv-control)]" data-described-photo="">
+            <p className="flex items-start gap-2 text-[15px] italic leading-relaxed text-zinc-300 break-words">
               <ImageIcon size={15} className="mt-0.5 shrink-0 text-zinc-500" aria-hidden />
               <span className="flex-1 min-w-0"><span className="sr-only">Photo: </span>{item.photo}</span>
             </p>
@@ -442,7 +443,7 @@ export function PreviewCard({ ctx, item, story = false, reply = false, replyingT
         )}
         {!story && (
           <div aria-hidden className="mt-0.5 -ml-2 flex items-center justify-between max-w-[340px] text-zinc-600" data-preview-actions="">
-            {[MessageCircle, Repeat2, Heart, BarChart2].map((Icon, i) => <span key={i} className="inline-flex items-center h-9 min-w-10 px-2"><Icon size={17} /></span>)}
+            {[MessageCircle, Repeat2, Heart, BarChart2].map((Icon, i) => <span key={i} className="inline-flex items-center h-10 min-w-10 px-2"><Icon size={18} /></span>)}
           </div>
         )}
       </div>

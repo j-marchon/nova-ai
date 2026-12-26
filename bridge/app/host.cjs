@@ -208,7 +208,8 @@ function createBridgeHost({
   async function snapshot() {
     const b = await lib();
     const { id, theme } = currentSkin();
-    return { ...b.bridgeInfo(), starting, problem: lastProblem, skin: id, theme, platform: process.platform };
+    const info = b.bridgeInfo();
+    return { ...info, starting, problem: lastProblem || info.problem, skin: id, theme, platform: process.platform };
   }
 
   /* compared as paths, not as URL text: Node and Chromium escape some
@@ -256,7 +257,7 @@ function createBridgeHost({
 
   function createWindow({ show = true } = {}) {
     const { id, theme } = currentSkin();
-    nativeTheme.themeSource = id === "aero" || (id === "holo" && theme === "light") ? "light" : "dark";
+    nativeTheme.themeSource = id === "aero" || (id !== "minimal" && theme === "light") ? "light" : "dark";
     Menu.setApplicationMenu(null);
     /* frameless and see-through: the window's rounded corners are its page's */
     win = new BrowserWindow({

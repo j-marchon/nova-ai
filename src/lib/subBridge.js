@@ -196,7 +196,8 @@ export function splitSystemAndTurns(messages = []) {
   let opening = true;
   for (const m of messages) {
     let text = textOfContent(m?.content).trim();
-    if (!text && (!m?.images || !m.images.length)) continue;
+    const images = [...(m?.images || []), ...(Array.isArray(m?.content) ? m.content.map((p) => p?.image_url?.url || p?.image_url).filter((x) => typeof x === "string") : [])];
+    if (!text && !images.length) continue;
     const system = m.role === "system" || m.role === "developer";
     if (system && opening) {
       sys.push(text);
@@ -206,10 +207,10 @@ export function splitSystemAndTurns(messages = []) {
     if (!system && text && m.name && !/^example_/.test(m.name) && !text.startsWith(`${m.name}: `)) text = `${m.name}: ${text}`;
     const role = m.role === "assistant" ? "assistant" : "user";
     const prev = turns[turns.length - 1];
-    if (prev && prev.role === role && !!prev.note === system && (!m.images || !m.images.length) && (!prev.images || !prev.images.length)) {
+    if (prev && prev.role === role && !!prev.note === system && !images.length && !prev.images) {
       prev.content += `\n\n${text}`;
     } else {
-      turns.push({ role, content: text, ...(system ? { note: true } : {}), ...(m.images?.length ? { images: m.images } : {}) });
+      turns.push({ role, content: text, ...(system ? { note: true } : {}), ...(images.length ? { images } : {}) });
     }
   }
   return {
@@ -385,12 +386,12 @@ export function toCodexResponsesPayload(messages = [], model = "gpt-5", params =
   const input = turns.map((t) => ({
     type: "message",
     role: t.role,
-    content: [
-      {
-        type: t.role === "assistant" ? "output_text" : "input_text",
-        text: t.content,
-      },
-    ],
+    content: t.role === "assistant"
+      ? [{ type: "output_text", text: t.content || "[Image]" }]
+      : [
+          ...(t.content ? [{ type: "input_text", text: t.content }] : []),
+          ...(t.images || []).map((img) => ({ type: "input_image", image_url: typeof img === "string" ? img : img.url })),
+        ],
   }));
   if (!input.some((m) => m.role === "user")) {
     input.push({
@@ -618,8 +619,9 @@ export function geminiWebError(code) {
    your request. Can I help you with something else instead?", "I cannot
    generate this type of content." with a policy link under it): one short
    line, never a story that happens to contain the words. Lines that are only
-   a link do not count. */
-const GEMINI_REFUSAL = /^(?:I'm (?:just )?a (?:large )?language model|I'm a text-based AI|I'm (?:having a hard time|not able to|unable to) (?:fulfill|help|generate|create|write)|I(?: can(?:'|no| no)t|'m unable to| am unable to| won't) (?:help|assist|generate|create|write|produce|fulfill|continue|provide)\b|As an? (?:AI|language model))[^\n]{0,240}$/i;
+   a link do not count. A plain "I can't" or "I won't" is what characters say:
+   it counts only when it is about a request or content, or is all there is. */
+const GEMINI_REFUSAL = /^(?:(?:I'm |I am )?sorry, (?:but )?)?(?:I'm (?:just )?a (?:large )?language model|I'm a text-based AI|I'm having a hard time fulfilling|As an? (?:AI|language model)|I(?: can(?:'|no| no)t|(?:'m| am) (?:unable|not able) to| won't) (?:(?:help|assist)(?: you)? with (?:that|this)(?=[.!]?$|[.!] (?:Is there|Can I|If you|Would you))|(?=[^\n]*\b(?:content|requests?|as an AI|language model|guidelines)\b)(?:help|assist|generate|create|write|produce|fulfill|continue|provide)\b))[^\n]{0,240}$/i;
 const LINK_LINE = /^[ \t]*(?:\S+:\/\/\S+|\[[^\]\n]*\]\(\S+\))[ \t]*$/gm;
 export const isGeminiRefusal = (text) => GEMINI_REFUSAL.test(String(text || "").replace(/’/g, "'").replace(LINK_LINE, "").trim());
 

@@ -13,9 +13,9 @@ process.env.NOVA_BRIDGE_HOME = TMP;
 process.env.XDG_CONFIG_HOME = TMP;
 delete process.env.HOPLITE_API_KEY;
 process.env.NOVA_BRIDGE_AUTH_FILE = path.join(TMP, "auth.json");
-process.env.NOVA_BRIDGE_AGY_BIN = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "fixtures", "fake-agy.mjs");
+process.env.NOVA_BRIDGE_AGY_BIN = path.join(import.meta.dirname, "fixtures", "fake-agy.mjs");
 process.env.FAKE_AGY_OUT = "1";
-process.env.NOVA_BRIDGE_HOPLITE_BIN = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "fixtures", "fake-hoplite.mjs");
+process.env.NOVA_BRIDGE_HOPLITE_BIN = path.join(import.meta.dirname, "fixtures", "fake-hoplite.mjs");
 process.env.FAKE_HOPLITE_LOG = path.join(TMP, "hoplite.log");
 const { server, hopliteDiscovered } = await import("../bridge/bridge.mjs");
 
@@ -194,7 +194,7 @@ it("keeps Nova's chat in one thread, archives the rest, and frees sandboxes at t
     const b = store().hoplite.threads.find((t) => t.chat === "chatB");
     await expect.poll(() => patched.some(([id, v]) => id === b.id && v === true)).toBe(true);
     /* chat A again: unarchived, then resumed */
-    await send([sys, { role: "user", content: "Morning" }, { role: "assistant", content: "Hello from Hoplite" }, { role: "user", content: "Tea?" }, { role: "assistant", content: "Hello from Hoplite" }, { role: "user", content: "Milk?" }], "chatA");
+    await send([sys, { role: "user", content: "Morning" }, { role: "assistant", content: "Hello from Hoplite <mood>calm</mood>" }, { role: "user", content: "Tea?" }, { role: "assistant", content: "Hello from Hoplite" }, { role: "user", content: "Milk?" }], "chatA");
     expect(patched).toContainEqual([a.id, false]);
     expect(asks().pop().args).toContain(`--resume=${a.id}`);
 
@@ -238,5 +238,22 @@ it("signed in to several workspaces, counts as signed in and uses the default wo
   } finally {
     delete process.env.FAKE_HOPLITE_ORGS;
     fs.writeFileSync(file, before);
+  }
+});
+
+it("archives the thread a stopped reply had opened", async () => {
+  process.env.FAKE_HOPLITE_FAIL = "hang";
+  try {
+    const before = runs().length;
+    const stop = new AbortController();
+    const reply = fetch(`${base}/v1/chat/completions`, { method: "POST", headers: H, signal: stop.signal, body: JSON.stringify({ model: "hoplite/default", stream: false, messages: [{ role: "user", content: "Stop me" }] }) }).catch(() => {});
+    await expect.poll(() => runs().slice(before).some((x) => /Stop me/.test(x.input)), { timeout: 5000 }).toBe(true);
+    await new Promise((r) => setTimeout(r, 300));
+    stop.abort();
+    await reply;
+    const id = `thr_${runs().length + 1}`;
+    await expect.poll(() => patched.some(([t, v]) => t === id && v === true), { timeout: 3000 }).toBe(true);
+  } finally {
+    delete process.env.FAKE_HOPLITE_FAIL;
   }
 });

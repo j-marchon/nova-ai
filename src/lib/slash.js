@@ -64,12 +64,12 @@ export const SLASH_COMMANDS = [
   {
     name: "imagine",
     syntax: "/imagine <prompt>",
-    description: "Generate scene artwork using image generation backends",
+    description: "Make a picture of what you describe",
   },
   {
     name: "visualize",
     syntax: "/visualize [prompt]",
-    description: "Visualize the current scene or character appearance",
+    description: "Picture this moment of the story",
   },
 ];
 

@@ -58,19 +58,32 @@ export function chatToJsonl(chat, { user = "You", char = "Character" } = {}) {
   return [head, ...lines].map((o) => JSON.stringify(o)).join("\n") + "\n";
 }
 
-/* A .jsonl read back: { characterName, userName, messages }. Throws with a
-   sentence a person can act on when the file is not a chat. */
+/* When a message was sent, in each way SillyTavern has written it: a number,
+   ISO, "June 19, 2023 2:20pm" (local) and "2024-7-12@01h31m37s123ms" (UTC).
+   NaN when it is none of them. */
+function sentAt(d) {
+  if (typeof d === "number" || /^\d+$/.test(d)) return Number(d);
+  const h = /^(\d{4})-(\d{1,2})-(\d{1,2}) ?@(\d{1,2})h ?(\d{1,2})m ?(\d{1,2})s(?: ?(\d{1,3})ms)?/.exec(d);
+  if (h) return Date.UTC(h[1], h[2] - 1, h[3], h[4], h[5], h[6], h[7] || 0);
+  return Date.parse(String(d).replace(/(\d)([ap]m)\b/i, "$1 $2"));
+}
+
+/* A .jsonl read back: { characterName, userName, messages, skipped }, where
+   `skipped` counts damaged lines left out. Throws with a sentence a person
+   can act on when the file is not a chat. */
 export function readChatJsonl(text) {
-  const rows = String(text || "")
+  let bad = 0, skipped = 0;
+  const lines = String(text || "")
     .replace(/^﻿/, "")
     .split(/\r?\n/)
-    .filter((l) => l.trim())
-    .map((l, i) => {
-      try { return JSON.parse(l); } catch { throw new Error(`Line ${i + 1} is not valid JSON. Is this a SillyTavern chat (.jsonl)?`); }
-    });
-  if (!rows.length) throw new Error("That file is empty.");
+    .filter((l) => l.trim());
+  if (!lines.length) throw new Error("That file is empty.");
+  const rows = lines.map((l, i) => {
+    try { return JSON.parse(l); } catch { bad ||= i + 1; skipped++; return null; }
+  }).filter((r) => r && typeof r === "object");
   const head = rows[0] && !("mes" in rows[0]) ? rows.shift() : {};
-  const msgs = rows.filter((r) => r && typeof r === "object" && "mes" in r);
+  const msgs = rows.filter((r) => "mes" in r);
+  if (!msgs.length && bad) throw new Error(`Line ${bad} is not valid JSON. Is this a SillyTavern chat (.jsonl)?`);
   if (!msgs.length) throw new Error("No messages found. Is this a SillyTavern chat (.jsonl)?");
   const characterName = String(head.character_name || msgs.find((r) => !r.is_user && !r.is_system)?.name || "").trim();
   const userName = String(head.user_name || msgs.find((r) => r.is_user)?.name || "").trim();
@@ -79,13 +92,14 @@ export function readChatJsonl(text) {
      files mark their narration so too (with type "narrator" since hidden
      messages came in, and with nothing before that) */
   const fromNova = !!head.chat_metadata?.nova;
+  let at = Date.now();
   const messages = msgs.map((r) => {
     const extra = r.extra && typeof r.extra === "object" ? r.extra : {};
     const role = r.is_user ? "user"
       : extra.type === "narrator" || (r.is_system && fromNova && !extra.nova_hidden) ? "system"
       : "assistant";
     const hidden = !!extra.nova_hidden || (!!r.is_system && !(fromNova && role === "system"));
-    const at = Date.parse(r.send_date) || Date.now();
+    at = sentAt(r.send_date) || at;
     const swipes = Array.isArray(r.swipes) ? r.swipes.filter((x) => typeof x === "string") : [];
     const idx = Number.isInteger(r.swipe_id) ? Math.max(0, Math.min(swipes.length - 1, r.swipe_id)) : swipes.length - 1;
     const content = String(swipes.length > 1 ? swipes[idx] : r.mes ?? "");
@@ -109,7 +123,7 @@ export function readChatJsonl(text) {
     };
   });
   const kind = head.chat_metadata?.nova?.kind === "group" ? "group" : "character";
-  return { characterName, userName, kind, title: head.chat_metadata?.nova?.title || "", messages };
+  return { characterName, userName, kind, title: head.chat_metadata?.nova?.title || "", messages, skipped };
 }
 
 /* A new chat for one of your characters from an imported file. The card is

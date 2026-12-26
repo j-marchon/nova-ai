@@ -307,14 +307,22 @@ async function writeIdb(state, replace = false) {
   const finished = done(tx);
   /* A replacement over data that could not be read: what is on disk is
      unknown, so it is cleared in the same transaction rather than diffed. */
-  if (replace) {
-    for (const store of [STATE, CHATS, IMAGES]) tx.objectStore(store).clear();
+  try {
+    if (replace) {
+      for (const store of [STATE, CHATS, IMAGES]) tx.objectStore(store).clear();
+    }
+    tx.objectStore(STATE).put(core, CORE_KEY);
+    for (const rec of puts) tx.objectStore(CHATS).put(rec, rec.id);
+    for (const id of saved.chats.keys()) if (!live.has(id)) tx.objectStore(CHATS).delete(id);
+    for (const [id, img] of found) if (!saved.images.has(id)) tx.objectStore(IMAGES).put(img, id);
+    for (const id of saved.images) if (!referenced.has(id)) tx.objectStore(IMAGES).delete(id);
+  } catch (e) {
+    /* a request that throws does not stop the transaction: what was asked
+       before it would still be written, half a library over a whole one */
+    finished.catch(() => {});
+    try { tx.abort(); } catch { /* already ended */ }
+    throw e;
   }
-  tx.objectStore(STATE).put(core, CORE_KEY);
-  for (const rec of puts) tx.objectStore(CHATS).put(rec, rec.id);
-  for (const id of saved.chats.keys()) if (!live.has(id)) tx.objectStore(CHATS).delete(id);
-  for (const [id, img] of found) if (!saved.images.has(id)) tx.objectStore(IMAGES).put(img, id);
-  for (const id of saved.images) if (!referenced.has(id)) tx.objectStore(IMAGES).delete(id);
   await finished;
 
   /* pictures nothing points at any more need not keep their ids */

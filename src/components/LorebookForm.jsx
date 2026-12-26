@@ -1,20 +1,23 @@
-import { MotionList } from "./motion/MotionList.jsx";
-import { Disclosure } from "./motion/Disclosure.jsx";
-import { useState } from "react";
-import { ChevronRight, Download, Plus, Trash2 } from "lucide-react";
-import { AccBtn, Button, Field, Modal, Segmented, TextArea, TextInput } from "./ui.jsx";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowUpDown, BookOpen, Check, Download, Ellipsis, Plus, Search, Upload, X } from "lucide-react";
+import { DeleteRow } from "./DeleteRow.jsx";
+import { EditorPage, TextField } from "./EditorPage.jsx";
+import { Fold, SelectRow } from "./SettingRows.jsx";
+import { ActionMenu, Block, Button, EmptyState, Modal, Segmented, TextInput, ToggleRow, useEdited } from "./ui.jsx";
 import { fileSafe, saveFile, utf8 } from "../lib/cards.js";
-import { entryLabel, newBook, newEntry, toWorldInfo } from "../lib/lore.js";
+import { entryLabel, lorePlace, loreRules, newBook, newEntry, parseLorebook, toWorldInfo } from "../lib/lore.js";
+import { showToast, undoToast } from "../lib/toast.js";
+import { useWide } from "../lib/wide.js";
 
 /* ---------- lorebook editor ----------
 
-   One sheet for both kinds of book: a standalone one from the Lorebooks tab,
-   and the one a character card carries. Entries are a list of collapsed rows;
-   one opens at a time.
+   One page for both kinds of book: a standalone one from the Lorebooks tab,
+   and the one a card carries. The entries and the open one stand side by
+   side on a desktop; on a phone the open one is a page over the list.
 
    Keys are typed as a comma-separated line. They are kept as that raw text
-   while the sheet is open — splitting on every keystroke would eat the comma
-   before the next key could be typed — and turned into lists on save. */
+   while the page is open (splitting on every keystroke would eat the comma
+   before the next key could be typed) and turned into lists on save. */
 
 const keyText = (list) => (list || []).join(", ");
 const keyList = (text) => String(text || "").split(",").map((k) => k.trim()).filter(Boolean);
@@ -32,81 +35,207 @@ const fromDraft = ({ keysText, secondaryText, ...e }) => {
   return { ...e, order, keys: keyList(keysText), secondaryKeys, selective: !!e.selective && secondaryKeys.length > 0 };
 };
 
-function Switch({ on, onClick, label, hint }) {
+/* An entry's place and budget rule live in what it was imported with
+   (lorePlace, loreRules), under both names the formats use. */
+const PLACES = [
+  ["before", "Before the character"], ["after", "After the character"],
+  ["emTop", "Before the example talk"], ["emBottom", "After the example talk"],
+  ["anTop", "Before the author's note"], ["anBottom", "After the author's note"],
+  ["depth", "Between messages"], ["outlet", "Where a prompt asks for it"],
+];
+const PLACE_NUMBER = { before: 0, after: 1, anTop: 2, anBottom: 3, depth: 4, emTop: 5, emBottom: 6, outlet: 7 };
+const ROLES = ["system", "user", "assistant"];
+export const placeEntry = (e, patch) => {
+  const x = e.imported || {};
+  const flat = {}, ext = {};
+  if ("where" in patch) flat.position = ext.position = PLACE_NUMBER[patch.where];
+  if ("depth" in patch) flat.depth = ext.depth = patch.depth;
+  if ("role" in patch) flat.role = ext.role = ROLES.indexOf(patch.role);
+  if ("ignoreBudget" in patch) flat.ignoreBudget = ext.ignore_budget = patch.ignoreBudget;
+  if ("outletName" in patch) flat.outletName = ext.outlet_name = patch.outletName;
+  return { imported: { ...x, ...flat, extensions: { ...x.extensions, ...ext } } };
+};
+
+const FILTERS = [{ id: "all", label: "All" }, { id: "on", label: "On" }, { id: "off", label: "Off" }, { id: "always", label: "Always on" }];
+const SORTS = [["added", "As added"], ["name", "By name"], ["priority", "By priority"]];
+const isOn = { all: () => true, on: (e) => e.enabled !== false, off: (e) => e.enabled === false, always: (e) => !!e.constant && e.enabled !== false };
+
+export function entriesShown(entries, { q, filter, sort }) {
+  const words = q.trim().toLowerCase();
+  const found = entries.filter((e) => isOn[filter](e) && (!words || `${e.comment}\n${e.keysText}\n${e.secondaryText}\n${e.content}`.toLowerCase().includes(words)));
+  if (sort === "name") {
+    const by = new Map(found.map((e) => [e, labelOf(e)]));
+    const { compare } = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+    return found.sort((a, b) => compare(by.get(a), by.get(b)));
+  }
+  if (sort === "priority") return found.sort((a, b) => (Number(b.order) || 0) - (Number(a.order) || 0));
+  return found;
+}
+const labelOf = (e) => entryLabel({ comment: e.comment, keys: keyList(e.keysText) });
+
+/* Rows of one height; over 60 only those in view (and a few around) are in
+   the page. `seek`: the row to bring into view. */
+const ROW = 60, FEW = 60, AROUND = 8;
+function EntryRows({ entries, openId, onOpen, seek }) {
+  const root = useRef(null);
+  const [from, setFrom] = useState(0);
+  const [fit, setFit] = useState(24);
+  const all = entries.length <= FEW;
+  const box = () => root.current?.closest(".nv-lore-scroll, .overflow-y-auto");
+  useEffect(() => {
+    const el = box();
+    if (all || !el) return;
+    const look = () => {
+      const above = el.getBoundingClientRect().top - root.current.getBoundingClientRect().top;
+      const scale = root.current.getBoundingClientRect().height / root.current.offsetHeight || 1;
+      setFrom(Math.max(0, Math.floor(above / scale / ROW) - AROUND));
+      setFit(Math.ceil((el.clientHeight || 800) / ROW) + AROUND * 2);
+    };
+    look();
+    el.addEventListener("scroll", look, { passive: true });
+    window.addEventListener("resize", look);
+    return () => { el.removeEventListener("scroll", look); window.removeEventListener("resize", look); };
+  }, [all, entries.length]);
+  useLayoutEffect(() => {
+    const el = box(), i = entries.findIndex((e) => e.id === seek);
+    if (!el || i < 0 || !el.clientHeight) return;
+    const top = root.current.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop + i * ROW;
+    if (top < el.scrollTop || top + ROW > el.scrollTop + el.clientHeight) el.scrollTop = top - el.clientHeight / 2;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seek]);
+  const first = all ? 0 : Math.min(from, Math.max(0, entries.length - fit));
+  const shown = all ? entries : entries.slice(first, first + fit);
   return (
-    <button type="button" role="switch" aria-checked={!!on} data-on={on ? "1" : undefined} onClick={onClick} className="flex items-start gap-2.5 text-left">
-      <span aria-hidden className="w-8 h-[18px] rounded-full shrink-0 mt-0.5 relative " style={{ background: on ? "var(--nv-ink)" : "color-mix(in srgb, var(--nv-ink) 16%, transparent)" }}>
-        <span className="absolute top-[2px] w-3.5 h-3.5 rounded-full" style={{ left: on ? "16px" : "2px", background: on ? "var(--nv-bg)" : "var(--nv-ink)" }} />
-      </span>
-      <span className="min-w-0">
-        <span className="block text-xs text-zinc-200">{label}</span>
-        {hint && <span className="block text-[10px] text-zinc-600 leading-snug">{hint}</span>}
-      </span>
-    </button>
+    <ul ref={root} className="nv-lore-rows" style={{ height: entries.length * ROW }}>
+      {shown.map((e, i) => {
+        const off = e.enabled === false;
+        return (
+          <li key={e.id} style={{ top: (first + i) * ROW }}>
+            <button type="button" className="nv-lore-row" data-off={off ? "1" : undefined} aria-current={openId === e.id ? "true" : undefined} onClick={() => onOpen(e.id)}>
+              <span className="nv-ed-item-text"><span>{labelOf(e)}</span><span>{e.content.slice(0, 120) || "No text yet"}</span></span>
+              {(off || e.constant) && <span className="nv-ed-note">{off ? "Off" : "Always on"}</span>}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
-/* SillyTavern's finer controls (see lore.js); blank keeps the default. */
-function EntryAdvanced({ e, set }) {
-  const number = (k, label, placeholder, extra) => (
-    <Field label={label}>
-      <TextInput
-        type="number"
-        min="0"
-        inputMode="numeric"
-        value={k === "probability" && e.useProbability === false ? "" : e[k] ?? ""}
-        placeholder={placeholder}
-        onChange={(ev) => set({ [k]: ev.target.value === "" ? "" : Number(ev.target.value), ...extra })}
-      />
-    </Field>
+/* One entry: its words and text, then when and where it goes in. */
+function EntryFields({ e, set, onDelete }) {
+  const place = lorePlace(e), rules = loreRules(e);
+  const number = (k, label, placeholder, hint, extra) => (
+    <TextField line label={label} type="number" min="0" inputMode="numeric" placeholder={placeholder} hint={hint}
+      value={k === "probability" && e.useProbability === false ? "" : e[k] ?? ""}
+      onChange={(v) => set({ [k]: v === "" ? "" : Number(v), ...extra })} />
   );
+  const chance = e.useProbability === false ? 100 : numOr(e.probability, 100);
+  const when = e.constant ? "Always" : [e.selective && "Two sets of words", chance < 100 && `${chance}% of the time`].filter(Boolean).join(", ") || "Its words come up";
   return (
-    <div className="pb-1 space-y-3">
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {number("probability", "Chance %", "100", { useProbability: true })}
-        {number("sticky", "Sticky", "0")}
-        {number("cooldown", "Cooldown", "0")}
-        {number("delay", "Delay", "0")}
-      </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="col-span-2">
-          <Field label="Group">
-            <TextInput value={e.group || ""} onChange={(ev) => set({ group: ev.target.value })} placeholder="Comma-separated" />
-          </Field>
-        </div>
-        {number("groupWeight", "Group weight", "100")}
-        {number("scanDepth", "Scan depth", "Default")}
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <Switch on={!!e.groupOverride} onClick={() => set({ groupOverride: !e.groupOverride })} label="Prioritize in group" />
-        <Switch on={!!e.useGroupScoring} onClick={() => set({ useGroupScoring: e.useGroupScoring ? null : true })} label="Group scoring" />
-        <Switch on={e.matchWholeWords !== false} onClick={() => set({ matchWholeWords: e.matchWholeWords === false ? null : false })} label="Whole words" />
-        <Switch on={!!e.excludeRecursion} onClick={() => set({ excludeRecursion: !e.excludeRecursion })} label="Not triggered by other entries" />
-        <Switch on={!!e.preventRecursion} onClick={() => set({ preventRecursion: !e.preventRecursion })} label="Doesn't trigger other entries" />
-        <Switch on={!!e.delayUntilRecursion} onClick={() => set({ delayUntilRecursion: e.delayUntilRecursion ? 0 : 1 })} label="Only triggered by other entries" />
-      </div>
+    <div className="nv-ed-fields">
+      <TextField line label="Title" value={e.comment} onChange={(v) => set({ comment: v })} placeholder="Only for you, not sent" />
+      <TextField line label="Keywords" value={e.keysText} onChange={(v) => set({ keysText: v })} placeholder="Vale, the valley, /val+ey/"
+        hint={e.constant ? "Always on, so it does not wait for these." : "Separated by commas. Any of them brings the entry in."} />
+      <TextField label="Text" rows={6} value={e.content} onChange={(v) => set({ content: v })} placeholder="What the model should know when this comes up" />
+      <Block>
+        <ToggleRow title="Enabled" on={e.enabled !== false} onClick={() => set({ enabled: e.enabled === false })} />
+        <ToggleRow title="Always on" sub="Sent with every reply, whatever is said" on={!!e.constant} onClick={() => set({ constant: !e.constant })} />
+      </Block>
+      <Block>
+        <Fold label="When" value={when}>
+          <div className="nv-ed-fields">
+            <div className="nv-ed-toggles">
+              <ToggleRow title="Match case" on={!!e.caseSensitive} onClick={() => set({ caseSensitive: !e.caseSensitive })} />
+              <ToggleRow title="Whole words" on={e.matchWholeWords !== false} onClick={() => set({ matchWholeWords: e.matchWholeWords === false ? null : false })} />
+              <ToggleRow title="Check second keywords" on={!!e.selective} onClick={() => set({ selective: !e.selective })} />
+            </div>
+            {e.selective && <>
+              <TextField line label="Second keywords" value={e.secondaryText} onChange={(v) => set({ secondaryText: v })} placeholder="Separated by commas" />
+              <div>
+                <p className="nv-label mb-1.5">Comes in when the second words are there</p>
+                <Segmented value={e.logic || "and_any"} onChange={(logic) => set({ logic })} options={[
+                  { id: "and_any", label: "Any" }, { id: "and_all", label: "All" }, { id: "not_any", label: "None" }, { id: "not_all", label: "Not all" },
+                ]} />
+              </div>
+            </>}
+            <div className="nv-ed-pair">
+              {number("probability", "Chance %", "100", "How often it comes in when it could", { useProbability: true })}
+              {number("scanDepth", "Messages to read", "Default", "How far back its words are looked for")}
+              {number("sticky", "Stays for", "0", "Messages it stays in after its words")}
+              {number("cooldown", "Rests for", "0", "Messages before it can come in again")}
+              {number("delay", "Waits for", "0", "Messages a chat needs before it can come in")}
+            </div>
+            <div className="nv-ed-toggles">
+              <ToggleRow title="Not triggered by other entries" on={!!e.excludeRecursion} onClick={() => set({ excludeRecursion: !e.excludeRecursion })} />
+              <ToggleRow title="Doesn't trigger other entries" on={!!e.preventRecursion} onClick={() => set({ preventRecursion: !e.preventRecursion })} />
+              <ToggleRow title="Only triggered by other entries" on={!!e.delayUntilRecursion} onClick={() => set({ delayUntilRecursion: e.delayUntilRecursion ? 0 : 1 })} />
+            </div>
+            <TextField line label="Group" value={e.group || ""} onChange={(v) => set({ group: v })} placeholder="None" hint="Of the entries that share a group, one comes in at a time." />
+            {e.group?.trim() && <>
+              {number("groupWeight", "Group weight", "100", "A higher number is picked more often")}
+              <div className="nv-ed-toggles">
+                <ToggleRow title="Prioritize in group" on={!!e.groupOverride} onClick={() => set({ groupOverride: !e.groupOverride })} />
+                <ToggleRow title="Group scoring" sub="The entry with the most words found wins" on={!!e.useGroupScoring} onClick={() => set({ useGroupScoring: e.useGroupScoring ? null : true })} />
+              </div>
+            </>}
+          </div>
+        </Fold>
+        <Fold label="Where" value={PLACES.find(([id]) => id === place.where)?.[1]}>
+          <div className="nv-ed-fields">
+            <div className="nv-ed-toggles">
+              <SelectRow label="Place" value={place.where} options={PLACES.map(([value, label]) => ({ value, label }))} onChange={(where) => set(placeEntry(e, { where }))} />
+              {place.where === "depth" && <SelectRow label="Written as" value={place.role} options={[{ value: "system", label: "System" }, { value: "user", label: "User" }, { value: "assistant", label: "Assistant" }]} onChange={(role) => set(placeEntry(e, { role }))} />}
+              <ToggleRow title="Keep over budget" sub="Sent even when the lorebooks are over their limit" on={rules.ignoreBudget} onClick={() => set(placeEntry(e, { ignoreBudget: !rules.ignoreBudget }))} />
+            </div>
+            <div className="nv-ed-pair">
+              {place.where === "depth" && <TextField line label="Messages from the end" type="number" min="0" inputMode="numeric" value={place.depth} onChange={(v) => set(placeEntry(e, { depth: Number(v) || 0 }))} />}
+              {place.where === "outlet" && <TextField line label="Outlet name" value={rules.outletName} onChange={(v) => set(placeEntry(e, { outletName: v }))} placeholder="For {{outlet::name}}" />}
+              <TextField line label="Priority" type="number" value={e.order} onChange={(v) => set({ order: v === "" ? "" : Number(v) })} hint="Higher goes in first and nearer the chat" />
+            </div>
+            {rules.characterFilter && <p className="nv-meta">The file it came from limits it to certain characters. That is kept.</p>}
+          </div>
+        </Fold>
+      </Block>
+      <DeleteRow label="Delete entry" onConfirm={onDelete} />
     </div>
   );
 }
 
 export function LorebookForm({ initial, title, onSave, onClose, embeddedIn }) {
+  const wide = useWide();
   const [book, setBook] = useState(() => {
     const b = initial || newBook();
     return { ...b, entries: (b.entries || []).map(toDraft) };
   });
+  const dirty = useEdited(book);
   const [openId, setOpenId] = useState(null);
-  const [advanced, setAdvanced] = useState(false);
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [sort, setSort] = useState("added");
+  const [menu, setMenu] = useState(null); // { at, what: "more" | "sort" }
   const [err, setErr] = useState(null);
-  const [exportedTo, setExportedTo] = useState(null);
+  const file = useRef(null);
+
+  const search = useDeferredValue(q);
+  const shown = useMemo(() => entriesShown(book.entries, { q: search, filter, sort }), [book.entries, search, filter, sort]);
+  const open = book.entries.find((e) => e.id === openId) || (wide ? shown[0] : null);
 
   const setEntry = (id, patch) =>
     setBook((b) => ({ ...b, entries: b.entries.map((e) => (e.id === id ? { ...e, ...patch } : e)) }));
   const addEntry = () => {
     const e = toDraft(newEntry());
     setBook((b) => ({ ...b, entries: [...b.entries, e] }));
+    setQ("");
+    setFilter("all");
     setOpenId(e.id);
   };
-  const dropEntry = (id) => setBook((b) => ({ ...b, entries: b.entries.filter((e) => e.id !== id) }));
+  const dropEntry = (e) => {
+    const i = book.entries.indexOf(e);
+    setOpenId(null);
+    setBook((b) => ({ ...b, entries: b.entries.filter((x) => x.id !== e.id) }));
+    undoToast("Entry deleted", () => setBook((b) => ({ ...b, entries: b.entries.toSpliced(i, 0, e) })));
+  };
 
   const finished = () => ({
     ...book,
@@ -116,168 +245,92 @@ export function LorebookForm({ initial, title, onSave, onClose, embeddedIn }) {
 
   const exportBook = async () => {
     setErr(null);
-    setExportedTo(null);
     try {
       const b = finished();
-      setExportedTo(await saveFile(`${fileSafe(b.name)}.json`, utf8.encode(JSON.stringify(toWorldInfo(b), null, 2)), "application/json"));
+      const where = await saveFile(`${fileSafe(b.name)}.json`, utf8.encode(JSON.stringify(toWorldInfo(b), null, 2)), "application/json");
+      if (where) showToast(`Saved to ${where}`);
     } catch {
       setErr("Could not export the lorebook.");
     }
   };
+  const importBook = async (f) => {
+    setErr(null);
+    try {
+      const got = parseLorebook(await f.text(), f.name.replace(/\.json$/i, ""));
+      setBook((b) => ({
+        ...b,
+        name: b.name.trim() ? b.name : got.name || "",
+        description: b.description?.trim() ? b.description : got.description || "",
+        entries: [...b.entries, ...got.entries.map(toDraft)],
+      }));
+      showToast(`${got.entries.length} ${got.entries.length === 1 ? "entry" : "entries"} added`);
+    } catch (x) {
+      setErr(x?.message || "That file could not be read.");
+    }
+  };
 
-  const sheet = (
-    <Modal title={title || (initial ? "Edit lorebook" : "New lorebook")} onClose={onClose} wide screen>
-      <div className="space-y-4">
-        {!embeddedIn && (
-          <>
-            <Field label="Name">
-              <TextInput value={book.name} onChange={(e) => setBook({ ...book, name: e.target.value })} placeholder="e.g. The Free Cities" />
-            </Field>
-            <Field label="Description">
-              <TextInput value={book.description} onChange={(e) => setBook({ ...book, description: e.target.value })} placeholder="What this book covers (not sent to the model)" />
-            </Field>
-          </>
-        )}
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium tracking-wide text-zinc-400 uppercase">Entries ({book.entries.length})</span>
-          </div>
-          <MotionList className="space-y-2">{book.entries.map((e) => {
-            const open = openId === e.id;
-            const keys = keyList(e.keysText);
-            return (
-              <div key={e.id} className="rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)]">
-                <button
-                  type="button"
-                  onClick={() => setOpenId(open ? null : e.id)}
-                  className="w-full flex items-center gap-3 px-3.5 py-2.5 text-left"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className={`text-sm truncate ${e.enabled === false ? "text-zinc-600 line-through" : "text-zinc-100"}`}>
-                      {entryLabel({ comment: e.comment, keys })}
-                    </p>
-                    <p className="text-[11px] text-zinc-600 truncate">
-                      {e.constant ? "always on" : keys.length ? keys.join(", ") : "no keywords yet"}
-                    </p>
-                  </div>
-                  <ChevronRight size={15} className="text-zinc-600 shrink-0 nv-chevron" data-angle="90" data-open={open ? "1" : "0"} />
-                </button>
-                {open && (
-                  <div className="nv-fade px-3.5 pb-3.5 space-y-3">
-                    <Field label="Title">
-                      <TextInput value={e.comment} onChange={(ev) => setEntry(e.id, { comment: ev.target.value })} placeholder="Only for you, not sent" />
-                    </Field>
-                    <Field label="Keywords">
-                      <TextInput
-                        value={e.keysText}
-                        onChange={(ev) => setEntry(e.id, { keysText: ev.target.value })}
-                        placeholder="Comma-separated, e.g. Vale, the valley, /val+ey/"
-                      />
-                    </Field>
-                    <Field label="Text">
-                      <TextArea
-                        rows={4}
-                        value={e.content}
-                        onChange={(ev) => setEntry(e.id, { content: ev.target.value })}
-                        placeholder="What the model should know when this comes up."
-                      />
-                    </Field>
-                    <div className="grid grid-cols-2 gap-3">
-                      <Switch on={e.enabled !== false} onClick={() => setEntry(e.id, { enabled: e.enabled === false })} label="Enabled" />
-                      <Switch on={!!e.constant} onClick={() => setEntry(e.id, { constant: !e.constant })} label="Always on" />
-                      <Switch on={!!e.selective} onClick={() => setEntry(e.id, { selective: !e.selective })} label="Check second keywords" />
-                      <Switch on={!!e.caseSensitive} onClick={() => setEntry(e.id, { caseSensitive: !e.caseSensitive })} label="Match case" />
-                    </div>
-                    {e.selective && (
-                      <>
-                        <Field label="Second keywords">
-                          <TextInput
-                            value={e.secondaryText}
-                            onChange={(ev) => setEntry(e.id, { secondaryText: ev.target.value })}
-                            placeholder="Comma-separated"
-                          />
-                        </Field>
-                        <Field label="Fires when">
-                          <Segmented
-                            value={e.logic || "and_any"}
-                            onChange={(logic) => setEntry(e.id, { logic })}
-                            options={[
-                              { id: "and_any", label: "Any" },
-                              { id: "and_all", label: "All" },
-                              { id: "not_any", label: "None" },
-                              { id: "not_all", label: "Not all" },
-                            ]}
-                          />
-                        </Field>
-                      </>
-                    )}
-                    <div className="border-t border-[var(--nv-line)]">
-                      <button
-                        type="button"
-                        onClick={() => setAdvanced(!advanced)}
-                        aria-expanded={advanced}
-                        className="w-full min-h-11 flex items-center justify-between gap-2 text-left"
-                      >
-                        <span className="text-xs text-zinc-200">Advanced</span>
-                        <ChevronRight size={14} className="text-zinc-600 shrink-0 nv-chevron" data-angle="90" data-open={advanced ? "1" : "0"} />
-                      </button>
-                      <Disclosure open={advanced}>
-                        <div>{advanced && <EntryAdvanced e={e} set={(patch) => setEntry(e.id, patch)} />}</div>
-                      </Disclosure>
-                    </div>
-                    <div className="flex items-end gap-3">
-                      <Field label="Priority">
-                        <TextInput
-                          type="number"
-                          value={e.order}
-                          onChange={(ev) => setEntry(e.id, { order: ev.target.value === "" ? "" : Number(ev.target.value) })}
-                          className="w-24"
-                        />
-                      </Field>
-                      <Button
-                        type="button"
-                        variant="icon"
-                        icon={Trash2}
-                        onClick={() => dropEntry(e.id)}
-                        aria-label="Delete entry"
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })}</MotionList>
-          <Button
-            type="button"
-            icon={Plus}
-            onClick={addEntry}
-            className="w-full text-xs text-zinc-500 hover:text-zinc-300"
-          >
-            Add an entry
-          </Button>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <AccBtn onClick={() => onSave(finished())} className="flex-1">
-            {embeddedIn ? "Done" : "Save lorebook"}
-          </AccBtn>
-          <Button
-            type="button"
-            icon={Download}
-            onClick={exportBook}
-            disabled={!book.entries.length}
-            title="Export as a SillyTavern World Info file"
-          >
-            Export
-          </Button>
-        </div>
-        {err && <p className="text-[11px] text-zinc-100">{err}</p>}
-        {exportedTo && <p className="text-[11px] text-zinc-500">Saved to {exportedTo}</p>}
+  const none = !book.entries.length;
+  const list = <>
+    {!embeddedIn && (
+      <div className="nv-lore-name">
+        <TextField line label="Name" value={book.name} onChange={(name) => setBook((b) => ({ ...b, name }))} placeholder="The Free Cities" />
+        <TextField line label="Description" value={book.description} onChange={(description) => setBook((b) => ({ ...b, description }))} placeholder="Only for you, not sent" />
       </div>
-    </Modal>
-  );
+    )}
+    {err && <p role="alert" className="nv-form-error">{err}</p>}
+    {!none && (
+      <div className="nv-lore-tools">
+        <div className="nv-lore-find">
+          <div className="nv-set-search">
+            <Search size={16} aria-hidden="true" />
+            <TextInput type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${book.entries.length} ${book.entries.length === 1 ? "entry" : "entries"}`} aria-label="Search entries" />
+            {q && <Button type="button" variant="icon" size="sm" icon={X} aria-label="Clear search" onClick={() => setQ("")} />}
+          </div>
+          <Button type="button" variant="icon" icon={ArrowUpDown} title="Sort" aria-label="Sort entries" aria-haspopup="menu" onClick={(e) => setMenu({ at: e.currentTarget, what: "sort" })} />
+        </div>
+        <Segmented value={filter} options={FILTERS} onChange={setFilter} />
+      </div>
+    )}
+    {none
+      ? <EmptyState icon={BookOpen} title="No entries yet" subtitle="An entry is a fact that is sent when its words come up in the chat." action={<Button type="button" icon={Plus} onClick={addEntry}>Add an entry</Button>} />
+      : shown.length
+        ? <div className={wide ? "nv-lore-scroll" : undefined}><EntryRows entries={shown} openId={wide ? open?.id : null} onOpen={setOpenId} seek={openId} /></div>
+        : <p className="nv-ed-empty">Nothing matches.</p>}
+  </>;
+  const fields = open && <EntryFields key={open.id} e={open} set={(patch) => setEntry(open.id, patch)} onDelete={() => dropEntry(open)} />;
 
-  /* opened from the character form, Modal lifts it over the form */
-  return sheet;
+  return (
+    <EditorPage
+      title={title || (!embeddedIn && book.name.trim()) || (initial ? "Edit lorebook" : "New lorebook")}
+      dirty={dirty}
+      onClose={onClose}
+      onSave={() => onSave(finished())}
+      saveLabel={embeddedIn ? "Done" : "Save"}
+      tools={<>
+        <Button type="button" icon={Plus} className="nv-ed-fill" onClick={addEntry}><span className="nv-ed-fill-label">New entry</span></Button>
+        <Button type="button" variant="icon" icon={Ellipsis} title="More" aria-label="More" aria-haspopup="menu" onClick={(e) => setMenu({ at: e.currentTarget, what: "more" })} />
+      </>}
+    >
+      <div className="nv-lore" data-none={none ? "1" : undefined}>
+        <div className="nv-lore-side">{list}</div>
+        {wide && !none && <div className="nv-lore-entry">{fields}</div>}
+      </div>
+      <input ref={file} type="file" accept=".json,application/json" className="hidden" aria-label="Lorebook file" onChange={(e) => {
+        const f = e.target.files?.[0];
+        e.target.value = "";
+        if (f) importBook(f);
+      }} />
+      {!wide && open && <Modal screen title={labelOf(open)} onClose={() => setOpenId(null)}><div className="nv-ed" data-plain="1">{fields}</div></Modal>}
+      {menu?.what === "more" && (
+        <ActionMenu title="Lorebook" anchor={menu.at} onClose={() => setMenu(null)} actions={[
+          { icon: Upload, label: "Import", sub: "Add the entries of a file", run: () => file.current?.click() },
+          ...(none ? [] : [{ icon: Download, label: "Export", sub: "A SillyTavern World Info file", run: exportBook }]),
+        ]} />
+      )}
+      {menu?.what === "sort" && (
+        <ActionMenu title="Sort" anchor={menu.at} onClose={() => setMenu(null)}
+          actions={SORTS.map(([id, label]) => ({ icon: sort === id ? Check : undefined, label, run: () => setSort(id) }))} />
+      )}
+    </EditorPage>
+  );
 }

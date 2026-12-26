@@ -47,6 +47,8 @@ const flush = async () => {
   });
 };
 
+import { estTokens } from "../src/lib/window.js";
+
 describe("Token Estimator (estimateTokens)", () => {
   it("returns 0 for empty or falsy inputs", () => {
     expect(estimateTokens("")).toBe(0);
@@ -362,20 +364,20 @@ describe("UI Integration: Token Pill and Breakdown Sheet in ChatPage", () => {
 
     await act(async () => host.querySelector("button[aria-label='Chat settings']").click());
     await flush();
-    const row = [...host.querySelectorAll("button")].find((b) => b.textContent === "Tokens");
+    const row = [...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Token use"));
     expect(row).toBeDefined();
     await act(async () => row.click());
     await flush();
 
-    expect(host.textContent).toContain("Each request, about");
-    expect(host.textContent).toContain("Instructions");
-    expect(host.textContent).toContain("Card");
-    expect(host.textContent).toContain("Conversation");
-    expect(host.textContent).toContain("of 8.0k");
-    expect(host.querySelector("div[aria-label='Token usage by part']")).not.toBeNull();
+    expect(document.body.textContent).toContain("Each request, about");
+    expect(document.body.textContent).toContain("Instructions");
+    expect(document.body.textContent).toContain("Card");
+    expect(document.body.textContent).toContain("Conversation");
+    expect(document.body.textContent).toContain("of 8.0k");
+    expect(document.querySelector("div[aria-label='Token usage by part']")).not.toBeNull();
   });
 
-  it("provides Tokens tab in Chat settings modal", async () => {
+  it("has a Token use page in the chat's panel", async () => {
     const data = {
       ...emptyData,
       characters: [mira],
@@ -394,8 +396,7 @@ describe("UI Integration: Token Pill and Breakdown Sheet in ChatPage", () => {
     );
     await flush();
 
-    // Open chat settings via cog
-    const cogBtn = host.querySelector("button[aria-label='Chat settings']");
+        const cogBtn = host.querySelector("button[aria-label='Chat settings']");
     expect(cogBtn).not.toBeNull();
 
     await act(async () => {
@@ -403,9 +404,8 @@ describe("UI Integration: Token Pill and Breakdown Sheet in ChatPage", () => {
     });
     await flush();
 
-    // Find the Tokens tab in Segmented
-    const tokensTab = [...host.querySelectorAll("button[aria-pressed]")].find((r) =>
-      r.textContent.includes("Tokens")
+        const tokensTab = [...document.querySelectorAll(".nv-chat-panel button")].find((r) =>
+      r.textContent.startsWith("Token use")
     );
     expect(tokensTab).toBeDefined();
 
@@ -414,8 +414,8 @@ describe("UI Integration: Token Pill and Breakdown Sheet in ChatPage", () => {
     });
     await flush();
 
-    expect(host.textContent).toContain("Each request, about");
-    expect(host.textContent).toContain("Instructions");
+    expect(document.body.textContent).toContain("Each request, about");
+    expect(document.body.textContent).toContain("Instructions");
   });
 });
 
@@ -538,3 +538,13 @@ describe("UI Integration: Per-message translation in ChatPage", () => {
    expect(breakdownTokens(options).totalTokens).toBe(messages.reduce((n, m) => n + estimateTokens(m.content) + MSG_OVERHEAD, 0));
    expect(options.vars).toEqual({ count: "1" });
  });
+
+describe("Chinese, Japanese and Korean text", () => {
+  it("costs about 0.65 token a character, the same in both estimates", () => {
+    for (const s of ["你".repeat(1000), "こ".repeat(1000), "한".repeat(1000)]) {
+      expect(estimateTokens(s)).toBe(650);
+      expect(estTokens(s)).toBe(650);
+    }
+    expect(estTokens("a".repeat(360))).toBe(100);
+  });
+});

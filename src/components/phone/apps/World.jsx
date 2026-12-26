@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Globe2 } from "lucide-react";
 import { MotionList } from "../../motion/MotionList.jsx";
 import { Button } from "../../ui.jsx";
 import { YOU } from "../../../lib/phone.js";
@@ -39,14 +38,10 @@ export function World({ ctx }) {
   };
   return (
     <div className="pb-6" data-testid="world-page">
-      <div className="flex items-center gap-2 px-4 pt-3 pb-1 min-w-0">
-        <Globe2 size={18} className="shrink-0 text-zinc-400" aria-hidden />
-        <h3 className="flex-1 min-w-0 text-lg font-bold text-zinc-100 truncate">World</h3>
-      </div>
-      <p className="px-4 pb-3 text-xs text-zinc-500">The story's world. Nothing here replies.</p>
+      <p className="nv-meta px-4 py-3">The story's world. Nothing here replies.</p>
 
       <section aria-labelledby="world-write" className="px-4 py-3 border-t border-[var(--nv-line)]">
-        <p id="world-write" className="mb-1.5 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">Write an event</p>
+        <p id="world-write" className="nv-label mb-1.5">Write an event</p>
         <textarea
           rows={3}
           value={text}
@@ -54,23 +49,23 @@ export function World({ ctx }) {
           placeholder="A storm hits the harbour…"
           aria-label="Event"
           aria-invalid={over || undefined}
-          className="block w-full resize-none rounded-2xl px-4 py-3 bg-[var(--nv-control)] border border-[var(--nv-line)] text-sm leading-relaxed text-zinc-100 placeholder-zinc-500 outline-none focus:border-[var(--nv-ink)]"
+          className="block w-full resize-none rounded-2xl px-4 py-3 bg-[var(--nv-control)] border border-[var(--nv-line)] text-[15px] leading-relaxed text-zinc-100 placeholder-zinc-500 outline-none focus:border-[var(--nv-key)]"
         />
         <div className="mt-2 flex items-center gap-2 min-w-0">
-          <span className="flex-1 min-w-0 text-[11px] text-zinc-500 truncate">{canWorld ? "Goes into the story's world log" : "Not available yet"}</span>
+          <span className="nv-meta flex-1 min-w-0 truncate">{canWorld ? "Goes into the story's world log" : "Not available yet"}</span>
           <CharCount n={body.length} max={EVENT_MAX} />
           <Button type="button" variant="primary" onClick={post} disabled={!can} className="px-5 shrink-0">
             Post
           </Button>
         </div>
-        <p className="mt-4 mb-1 text-[11px] font-medium tracking-wide text-zinc-400 uppercase">Events you wrote</p>
+        <p className="nv-label mt-5 mb-1.5">Events you wrote</p>
         {events.length ? (
-          <MotionList role="list" aria-label="Events you wrote" className="divide-y divide-[var(--nv-line)] rounded-2xl border border-[var(--nv-line)] overflow-hidden">
+          <MotionList role="list" aria-label="Events you wrote" className="nv-phone-pane divide-y divide-[var(--nv-line)] overflow-hidden">
             {events.map((e) => (
-              <div key={e.id} role="listitem" className="px-3.5 py-2.5 text-sm text-zinc-200 whitespace-pre-wrap break-words" data-event={e.id}>{e.text}</div>
+              <div key={e.id} role="listitem" className="px-4 py-3 text-[15px] text-zinc-200 whitespace-pre-wrap break-words" data-event={e.id}>{e.text}</div>
             ))}
           </MotionList>
-        ) : <p className="py-2 text-sm text-zinc-500">None yet.</p>}
+        ) : <p className="py-2 text-[15px] text-zinc-500">None yet.</p>}
       </section>
 
       {!canWorld && <EmptyLine>The world will open here soon.</EmptyLine>}

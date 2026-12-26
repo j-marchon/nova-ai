@@ -6,7 +6,7 @@ let trayOn = true;
 let browserExe = '';
 let state = { running:false, starting:false, skin:'nova', requests:0, active:0,
  subscriptions:[{id:'antigravity',name:'Google Antigravity',connected:false,reserves:0},{id:'claude',name:'Claude',connected:false},{id:'test',name:'Test subscription',connected:true},{id:'hoplite',name:'Hoplite',connected:false}],
- pending:[{id:'phone',name:'Nova mobile',code:'123456',address:'192.168.1.3',status:'pending'}], sessions:[], blocked:[] };
+ pending:[{id:'phone',name:'Nova mobile',code:'123456',address:'192.168.1.3',origin:'capacitor://localhost',status:'pending'},{id:'page',name:'Nova',code:'654321',address:'localhost',origin:'https://evil.example',status:'pending'}], sessions:[], blocked:[] };
 contextBridge.exposeInMainWorld('bridge', {
  info:async()=>state,
  start:async()=>{state={...state,running:true,startedAt:Date.now()};return state;},
@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('bridge', {
  device:async(id,action)=>{
   calls.push([action,id]);
   if(action==='approve'){const d=state.pending.find(p=>p.id===id);state.pending=state.pending.filter(p=>p.id!==id);state.sessions=[{id,name:d.name,address:d.address,active:true,requests:3,lastSeen:Date.now()}];}
+  if(action==='reject')state.pending=state.pending.filter(p=>p.id!==id);
   if(action==='block'){const d=state.sessions.find(p=>p.id===id);state.sessions=state.sessions.filter(p=>p.id!==id);state.blocked=[{id,name:d.name,address:d.address}];}
   if(action==='unblock')state.blocked=state.blocked.filter(p=>p.id!==id);
   return state;},

@@ -473,10 +473,11 @@ describe("Continue Infill Generation in ChatPage", () => {
     await mount(<ChatPage data={currentData} chatId="k1" update={update} onBack={() => {}} />);
     await flush();
 
-    // Verify Continue button is present on the latest message
-    const continueBtn = host.querySelector('button[aria-label="Continue this reply"]');
+    // the latest reply's ⋯ menu has it
+    const rows = host.querySelectorAll(".nv-msg");
+    await act(async () => rows[rows.length - 1].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })));
+    const continueBtn = [...document.querySelectorAll("button")].find((b) => b.textContent.includes("Continue this reply"));
     expect(continueBtn).toBeDefined();
-    expect(continueBtn).not.toBeNull();
 
     // Click Continue
     await act(async () => {

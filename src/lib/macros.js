@@ -262,12 +262,14 @@ function one(body, ctx, at, block) {
   const now = ctx.now || new Date();
   switch (name) {
     case "trim": return TRIM;
-    /* no world-info outlets in Nova: empty, as SillyTavern leaves one nothing fills */
-    case "noop": case "else": case "outlet": return "";
+    case "noop": case "else": return "";
+    /* the lorebook entries placed in an outlet of that name; empty when none are */
+    case "outlet": return expand(ctx.outlet?.(expand(rest, ctx).trim()) || "", { ...ctx, outlet: null });
     case "newline": return "\n";
     case "space": return " ";
     case "user": case "notchar": return m[2] ? `{{${body}}}` : ctx.user ?? `{{${body}}}`;
-    case "char": case "group": case "charifnotgroup": return m[2] ? `{{${body}}}` : ctx.char ?? `{{${body}}}`;
+    case "char": return m[2] ? `{{${body}}}` : ctx.char ?? `{{${body}}}`;
+    case "group": case "charifnotgroup": return m[2] ? `{{${body}}}` : ctx.group ?? ctx.char ?? `{{${body}}}`;
     case "time": return now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
     case "date": return now.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
     case "weekday": return now.toLocaleDateString("en-US", { weekday: "long" });
@@ -337,10 +339,10 @@ function one(body, ctx, at, block) {
   }
 }
 
-export function runMacros(text, { vars = {}, globals, user, char, fields, seed, now, random = Math.random } = {}) {
+export function runMacros(text, { vars = {}, globals, user, char, group, outlet, fields, seed, now, random = Math.random } = {}) {
   const s = String(text ?? "");
   if (!s.includes("{{")) return s;
-  return expand(s, { vars, globals, user, char, fields, seed, now, random }).replace(/(?:\r?\n)*\u0000trim\u0000(?:\r?\n)*/g, "");
+  return expand(s, { vars, globals, user, char, group, outlet, fields, seed, now, random }).replace(/(?:\r?\n)*\u0000trim\u0000(?:\r?\n)*/g, "");
 }
 
 /* Author's notes out, everything else untouched: what an import keeps, so

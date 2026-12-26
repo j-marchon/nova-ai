@@ -28,7 +28,7 @@ export function QuickRepliesStrip({
   if (!replies || replies.length === 0) return null;
 
   return (
-    <MotionList horizontal className="nv-fade-x flex items-center gap-1.5 overflow-x-auto nv-no-scrollbar py-1 px-1 min-w-0 select-none" data-noswipe data-wheel-x>
+    <MotionList horizontal className="nv-fade-x flex items-center gap-1.5 overflow-x-auto nv-no-scrollbar py-[5px] px-1 min-w-0 select-none" data-noswipe data-wheel-x>
       {replies.map((qr) => {
         const isAction = qr.mode === "action";
         const isImp = isAction && qr.action === "impersonate";
@@ -38,12 +38,12 @@ export function QuickRepliesStrip({
             type="button"
             onClick={() => onTrigger(qr)}
             disabled={disabled || (isImp && impersonating)}
-            className={`nv-chip inline-flex items-center gap-1 text-[12px] font-medium px-2.5 py-1 rounded-full  shrink-0  ${
+            className={`nv-quick inline-flex items-center gap-1 font-medium px-3 rounded-full shrink-0 ${
               isImp && impersonating
                 ? "bg-[var(--acc)]/25 text-[var(--acc)] border border-[var(--acc)]/50 nv-pulse"
                 : "bg-[var(--nv-control)] hover:bg-[var(--nv-control)] text-zinc-300 hover:text-white border border-[var(--nv-edge-ink)]"
             }`}
-            title={qr.text || qr.label}
+            data-tip={qr.text && qr.text !== qr.label ? qr.text : undefined}
           >
             {isImp && <Wand2 size={12} className={impersonating ? "nv-spin" : ""} />}
             <span>{qr.label}</span>
@@ -54,8 +54,8 @@ export function QuickRepliesStrip({
       <button
         type="button"
         onClick={onOpenManager}
-        className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[var(--nv-control)] hover:bg-[var(--nv-control)] text-zinc-400 hover:text-zinc-200 border border-[var(--nv-edge-ink)] shrink-0 "
-        title="Manage Quick Replies"
+        className="nv-quick nv-quick--more inline-flex items-center justify-center rounded-full bg-[var(--nv-control)] hover:bg-[var(--nv-control)] text-zinc-400 hover:text-zinc-200 border border-[var(--nv-edge-ink)] shrink-0"
+        data-tip="Edit quick replies"
         aria-label="Manage Quick Replies"
       >
         <Plus size={13} />
@@ -119,7 +119,7 @@ export function QuickRepliesManager({
   };
 
   return (
-    <Modal title="Quick Replies" onClose={onClose}>
+    <Modal title="Quick Replies" dirty={!!(newLabel.trim() || newText.trim())} onClose={onClose}>
       <div className="space-y-4">
         {/* Add new reply form */}
         <div className="p-3 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)] space-y-3">

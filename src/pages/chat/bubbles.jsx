@@ -4,43 +4,47 @@ import { Check, Plus, X } from "lucide-react";
 import { Avatar, Button, ZoomAvatar } from "../../components/ui.jsx";
 import { keyboardGlide } from "../../components/motion/runtime.js";
 import { layoutRect, layoutViewport, toLayout, uiScale } from "../../lib/uiScale.js";
+import { useLight } from "../../lib/keyLight.js";
 import { RP_SPAN, hideNotes, notesOf, tidyRP } from "../../lib/text.js";
 
-/* The speaker's name over a bubble. A character with no picture has only
-   this to tell them apart, so it is drawn larger and brighter; the user's
-   own name stays small either way. */
-export const SpeakerName = ({ bare, style, children }) => (
-  <span className={`nv-msg-label ${bare ? "text-zinc-100" : ""}`} style={{ ...style, ...(bare ? null : { color: "var(--nv-muted)" }) }}>
-    {children}
-  </span>
-);
+/* The speaker's name over a bubble, in the colour of their picture. */
+export function SpeakerName({ src, children }) {
+  const light = useLight(src);
+  return <span className="nv-msg-label" style={{ "--mh": light.h, "--mc": light.c }}>{children}</span>;
+}
 
-const NAME_STYLE = { background: "transparent", color: "var(--nv-ink)" };
-
-/* The head over one bubble: whoever says it, picture then name (the user's
-   own mirrored). `onPick`: someone without a picture who can be given one
-   (a cast member), tapping the initials. `children`: marks after the name. */
-export function VoiceHead({ src, name, label, mine = false, onPick, onOpen, children }) {
-  const SIZE = "w-8 h-8";
-  const said = <SpeakerName bare={!mine && !src} style={NAME_STYLE}>{label ?? name}</SpeakerName>;
-  /* the picture: tap to see it big; with none, the empty circle gives them one */
-  const pic = src ? <ZoomAvatar src={src} name={name} size={SIZE} />
+/* One voice: the picture at the left, the name and the bubble beside it (your
+   own at the right, without either). `head` false inside a run by the same
+   person: the column stays, the picture and name do not come again. `onPick`:
+   someone without a picture who can be given one, tapping the empty square.
+   `marks` stand after the name. */
+export function Voice({ src, name, label, mine = false, head = true, wide = false, onPick, onOpen, marks, children, ...rest }) {
+  const said = <SpeakerName src={src}>{label ?? name}</SpeakerName>;
+  const pic = src ? <ZoomAvatar src={src} name={name} size="nv-voice-size" />
     : onPick ? (
-      <button type="button" onClick={(e) => { e.stopPropagation(); onPick(); }} aria-label={`Add a picture for ${name}`} className="group/pic relative shrink-0 rounded-full after:absolute after:-inset-1.5 after:content-['']">
-        <Avatar src={null} name={name} size={SIZE} />
-        <Plus size={14} className="absolute inset-0 m-auto text-[var(--nv-muted)]" aria-hidden />
+      <button type="button" onClick={(e) => { e.stopPropagation(); onPick(); }} aria-label={`Add a picture for ${name}`} className="relative after:absolute after:-inset-1 after:content-['']">
+        <Avatar src={null} name={name} size="nv-voice-size" />
+        <Plus size={16} className="absolute inset-0 m-auto text-[var(--nv-muted)]" aria-hidden />
       </button>
     ) : null;
+  const named = head && (!mine || onOpen);
   return (
-    <div className={`nv-msg-head flex items-center gap-2.5 mb-1.5 px-0.5 w-full ${mine ? "flex-row-reverse" : ""}`}>
-      {pic}
-      {/* a played universe: the name opens their numbers, apart from the picture (a 44px target each) */}
-      {onOpen ? (
-        <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} aria-label={`${label ?? name}: stats`} className="relative min-w-0 rounded-full after:absolute after:-inset-y-2.5 after:-inset-x-2 after:content-['']" data-testid="voice-stats">
-          {said}
-        </button>
-      ) : said}
-      {children}
+    <div className="nv-voice" data-mine={mine ? "1" : undefined} data-wide={wide ? "1" : undefined} data-head={head ? "1" : undefined} {...rest}>
+      {!mine && <div className="nv-voice-pic">{head && pic}</div>}
+      <div className="nv-voice-body">
+        {(named || marks) && (
+          <div className="nv-msg-head">
+            {/* a played universe: the name opens their numbers, apart from the picture (a 44px target each) */}
+            {named && (onOpen ? (
+              <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(); }} aria-label={`${label ?? name}: stats`} className="relative min-w-0 rounded-full after:absolute after:-inset-y-3 after:-inset-x-2 after:content-['']" data-testid="voice-stats">
+                {said}
+              </button>
+            ) : said)}
+            {marks}
+          </div>
+        )}
+        {children}
+      </div>
     </div>
   );
 }
@@ -215,8 +219,16 @@ export function EditableBubble({ text, at, className = "", style, onSave, onCanc
     return () => window.removeEventListener("nova-kb", onKb);
   }, []);
 
+  /* closed any other way than Save or Cancel (another screen, a new reply), a changed message is still saved */
+  const ended = useRef(false);
+  const typed = useRef(initial);
+  const leave = useRef(null);
+  leave.current = () => { if (!ended.current && typed.current !== initial) save(); };
+  useEffect(() => () => leave.current(), []);
+  const cancel = () => { ended.current = true; onCancel(); };
   const save = () => {
-    const now = (ref.current?.value ?? value).replace(/\s+$/, "");
+    ended.current = true;
+    const now = (ref.current?.value ?? typed.current).replace(/\s+$/, "");
     /* hidden notes are not in the field, so they go back on unchanged */
     const notes = notesOf(text);
     onSave(notes ? `${now}\n\n${notes}` : now, now !== initial.replace(/\s+$/, ""));
@@ -289,9 +301,9 @@ export function EditableBubble({ text, at, className = "", style, onSave, onCanc
         aria-label="Edit message"
         spellCheck
         rows={1}
-        onChange={(e) => { setValue(e.target.value); fit(); }}
+        onChange={(e) => { typed.current = e.target.value; setValue(e.target.value); fit(); }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onCancel(); }
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); }
           if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
         }}
         style={{ color: "inherit" }}
@@ -303,7 +315,7 @@ export function EditableBubble({ text, at, className = "", style, onSave, onCanc
         </span>
         {!phone && (
           <>
-            <Button size="sm" variant="ghost" icon={X} onPointerDown={hold} onMouseDown={hold} onClick={onCancel} aria-label="Cancel edit">Cancel</Button>
+            <Button size="sm" variant="ghost" icon={X} onPointerDown={hold} onMouseDown={hold} onClick={cancel} aria-label="Cancel edit">Cancel</Button>
             <Button size="sm" variant="primary" icon={Check} onPointerDown={hold} onMouseDown={hold} onClick={save} aria-label="Save edit">Save</Button>
           </>
         )}
@@ -311,7 +323,7 @@ export function EditableBubble({ text, at, className = "", style, onSave, onCanc
       {phone && pos && root && createPortal(
         <div className="nv-edit-float nv-fade" style={{ top: pos.top, left: pos.left }} onClick={(e) => e.stopPropagation()}>
           <Button variant="icon" icon={Check} className="nv-edit-yes" onPointerDown={hold} onMouseDown={hold} onClick={save} aria-label="Save edit" />
-          <Button variant="icon" icon={X} className="nv-edit-no" onPointerDown={hold} onMouseDown={hold} onClick={onCancel} aria-label="Cancel edit" />
+          <Button variant="icon" icon={X} className="nv-edit-no" onPointerDown={hold} onMouseDown={hold} onClick={cancel} aria-label="Cancel edit" />
         </div>,
         root,
       )}

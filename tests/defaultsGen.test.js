@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULTS_GEN, emptyData, keepDeviceDefaults, normalizeData } from "../src/lib/data.js";
+import { DEFAULT_HISTORY_TOKENS } from "../src/lib/data.js";
+import { DEFAULT_LORE_BUDGET } from "../src/lib/lore.js";
 import { makeBackup, readBackup } from "../src/lib/backup.js";
 
 const old = () => {
@@ -24,10 +26,12 @@ describe("changed defaults", () => {
     expect(moved.settings.defaultsGen).toBe(DEFAULTS_GEN);
     expect(moved.settings.memoryOn).toBe(true);
     expect(moved.settings.historyTokens).toBe(0);
-    const chosen = { ...moved, settings: { ...moved.settings, updateCheck: false, memoryOn: false, historyTokens: 3000 }, appearance: { ...moved.appearance, skinInChat: true } };
+    expect(moved.appearance.bubbles).toBe("aligned");
+    const chosen = { ...moved, settings: { ...moved.settings, updateCheck: false, memoryOn: false, historyTokens: 3000 }, appearance: { ...moved.appearance, skinInChat: true, bubbles: "full" } };
     const again = normalizeData(chosen);
     expect(again.settings.updateCheck).toBe(false);
     expect(again.appearance.skinInChat).toBe(true);
+    expect(again.appearance.bubbles).toBe("full");
     expect(again.settings.memoryOn).toBe(false);
     expect(again.settings.historyTokens).toBe(3000);
   });
@@ -64,4 +68,11 @@ describe("changed defaults", () => {
     expect(gen).toBe(DEFAULTS_GEN);
     expect(keepDeviceDefaults(mine, state, gen).settings.updateCheck).toBe(true);
   });
+});
+
+it("Automatic sends about 8,000 tokens of chat, and untouched settings from the 3,000 days still move to it", () => {
+  expect(DEFAULT_HISTORY_TOKENS).toBe(8000);
+  expect(normalizeData({ settings: { historyTokens: 3000, defaultsGen: 1 } }).settings.historyTokens).toBe(0);
+  expect(normalizeData({ settings: { historyTokens: 8000, defaultsGen: 1 } }).settings.historyTokens).toBe(8000);
+  expect(normalizeData({}).settings.loreBudget).toBe(DEFAULT_LORE_BUDGET);
 });

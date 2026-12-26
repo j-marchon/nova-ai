@@ -4,14 +4,16 @@ import { Check, X } from "lucide-react";
 import "./activity.css";
 import { Disclosure } from "./motion/Disclosure.jsx";
 import { useSwipeAway } from "./motion/useSwipeAway.js";
-import { gsap, motionMode, pop, shake, set, stop, track, tween } from "./motion/runtime.js";
+import { MOTION, enter, gsap, motionMode, pop, shake, set, stop, track, tween } from "./motion/runtime.js";
 import { LINGER_MS, cancelActivity, dismissActivity, useActivity } from "../lib/activity.js";
+import { DotSign, signFor } from "./DotSign.jsx";
 import { Button } from "./ui.jsx";
 
 /* ---------- the activity island ----------
 
    A pill under the status bar that says what the app is doing in the
-   background: ring, percent, "Model · What". With several jobs it shows the
+   background: a dot sign for the kind of work, inside a ring once a percent
+   is known, and "Model · What". With several jobs it shows the
    newest and a "+N"; a tap opens the list. Each job can be cancelled; a
    job with an owner opens it. A finished job shows a check and leaves; a
    failed one stays until dismissed. Only replies and Card Studio show here
@@ -31,22 +33,15 @@ function Ring({ job }) {
     const strokeDashoffset = C * (1 - job.percent / 100);
     /* set keeps Calm and Off in step; only Full eases */
     if (first.current || motionMode() !== "full") set(arc.current, { strokeDashoffset });
-    else tween(arc.current, { strokeDashoffset, duration: .3, ease: "power2.out" });
+    else tween(arc.current, { strokeDashoffset, duration: .3, ease: MOTION.ease });
     first.current = false;
     return () => stop(el);
   }, [job.percent, known]);
-  if (!known) {
-    return (
-      <svg className="nv-spin" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <circle cx="12" cy="12" r={R} stroke="currentColor" strokeOpacity=".2" strokeWidth="2.5" />
-        <path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
-      </svg>
-    );
-  }
+  if (!known) return null;
   return (
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <circle cx="12" cy="12" r={R} stroke="currentColor" strokeOpacity=".2" strokeWidth="2.5" />
-      <circle ref={arc} cx="12" cy="12" r={R} stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"
+    <svg className="absolute inset-0" width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r={R} stroke="currentColor" strokeOpacity=".16" strokeWidth="1.75" />
+      <circle ref={arc} cx="12" cy="12" r={R} stroke="currentColor" strokeWidth="1.75" strokeLinecap="round"
         strokeDasharray={C} strokeDashoffset={C * (1 - job.percent / 100)} transform="rotate(-90 12 12)" />
     </svg>
   );
@@ -57,7 +52,7 @@ function Mark({ job, check }) {
     <span className="nv-activity-ring" data-motion-ghost="1">
       {job.status === "done" ? <span ref={check} className="inline-flex"><Check size={20} aria-hidden="true" /></span>
         : job.status === "error" ? <X size={20} aria-hidden="true" />
-        : <Ring job={job} />}
+        : <><DotSign kind={signFor(job.kind)} size={job.percent == null ? 20 : 12} /><Ring job={job} /></>}
     </span>
   );
 }
@@ -102,11 +97,11 @@ export function ActivityIsland({ onOpen, canOpen }) {
   const topId = top?.id, topStatus = top?.status;
   const hide = (id) => setGone((g) => new Set(g).add(id));
 
-  /* A swipe left, right or up (the top edge) puts the pill away: it hides
+  /* A swipe in any direction puts the pill away: it hides
      every job it lists, without cancelling any; a new job shows again. The
      X still cancels or dismisses. Not while a finished job plays out. */
   const swipe = useSwipeAway(card, {
-    left: true, right: true, up: true, down: false,
+    left: true, right: true, up: true, down: true,
     ignore: ".nv-activity-act",
     enabled: topStatus !== "done",
     onDismiss: () => {
@@ -119,6 +114,14 @@ export function ActivityIsland({ onOpen, canOpen }) {
 
   useEffect(() => { if (count < 2) setOpen(false); }, [count]);
 
+  const shown = count > 0;
+  useLayoutEffect(() => {
+    if (!shown) return;
+    const el = card.current;
+    enter(el, { y: -12, scale: .97 });
+    return () => stop(el);
+  }, [shown]);
+
   /* the shake for an error; the pill stays until it is dismissed */
   useEffect(() => {
     if (topStatus !== "error") return;
@@ -127,7 +130,7 @@ export function ActivityIsland({ onOpen, canOpen }) {
     return () => { animation?.kill(); set(el, { clearProps: "opacity,transform" }); };
   }, [topId, topStatus]);
 
-  /* completion: pop the check, settle the width, ease out */
+  /* completion: the check, a moment to read it, gone */
   useEffect(() => {
     if (topStatus !== "done") return;
     const el = card.current;
@@ -141,8 +144,8 @@ export function ActivityIsland({ onOpen, canOpen }) {
     const icon = check.current;
     const tl = track(gsap.timeline({ onComplete: () => hide(id) }));
     tl.call(() => pop(icon));
-    if (full) tl.fromTo(el, { scaleX: 1.05 }, { scaleX: 1, duration: .2, ease: "power2.out" }, 0);
-    tl.to(el, { opacity: 0, ...(full ? { y: -12, scale: .92 } : {}), duration: .45, ease: "power3.out" }, 1);
+    if (full) tl.fromTo(el, { scaleX: 1.03 }, { scaleX: 1, duration: .2, ease: MOTION.ease }, 0);
+    tl.to(el, { opacity: 0, ...(full ? { y: -8, scale: .96 } : {}), duration: MOTION.exit, ease: MOTION.leave }, 1.2);
     return () => { tl.kill(); tl.eventCallback("onInterrupt")?.(); stop(icon); set(el, { clearProps: "opacity,transform" }); };
   }, [topId, topStatus]);
 

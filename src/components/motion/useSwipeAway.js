@@ -79,9 +79,9 @@ export function useSwipeAway(ref, { left = true, right = true, up = false, down 
       if (ev.type !== "pointercancel" && g.allowed && sign && (Math.abs(g.d) > AWAY || fast)) {
         const direction = g.axis === "x" ? (sign < 0 ? "left" : "right") : (sign < 0 ? "up" : "down");
         const out = g.axis === "x" ? { x: sign * 360, rotation: sign * 12 } : { y: sign * 140 };
-        tween(el, { ...out, opacity: 0, duration: .24, ease: MOTION.leave, onComplete: () => onDismiss?.(direction) });
+        tween(el, { ...out, opacity: 0, duration: MOTION.exit, onComplete: () => onDismiss?.(direction) });
       } else {
-        tween(el, { x: 0, y: 0, rotation: 0, opacity: 1, duration: .55, ease: "expo.out", clearProps: "transform,opacity" });
+        tween(el, { x: 0, y: 0, rotation: 0, opacity: 1, duration: MOTION.transition, clearProps: "transform,opacity" });
         onHold?.(false);
       }
     };

@@ -100,7 +100,7 @@ class UpstreamError extends Error {
   }
 }
 
-const notConnected = (name) => new UpstreamError(`${name} is not connected. Connect it in Nova → Settings → Nova Bridge.`, 401);
+const notConnected = (name) => new UpstreamError(`${name} is not connected. Connect it in Nova → Settings → Connection.`, 401);
 
 /* ---------- Credential store ----------
 
@@ -108,11 +108,25 @@ const notConnected = (name) => new UpstreamError(`${name} is not connected. Conn
    `skipCli` lists providers signed out here, so their CLI sign-in is not
    picked up again straight away. */
 
+/* why the saved sign-ins are gone, for the Bridge window */
+let storeProblem = "";
+
 function loadStore() {
   let store = { antigravity: null, claude: null, openai: null, "gemini-web": null, hoplite: null, zed: null, opencode: null, kilo: null, skipCli: [] };
   try {
     if (fs.existsSync(AUTH_FILE)) {
-      const saved = JSON.parse(fs.readFileSync(AUTH_FILE, "utf8"));
+      const raw = fs.readFileSync(AUTH_FILE, "utf8");
+      let saved = {};
+      try {
+        saved = JSON.parse(raw);
+        if (!saved || typeof saved !== "object") throw new Error("not a store");
+      } catch {
+        /* only a damaged file is set aside: one that cannot be read right now still throws */
+        saved = {};
+        fs.renameSync(AUTH_FILE, `${AUTH_FILE}.broken`);
+        storeProblem = "The sign-in file was damaged and was set aside. Sign in to your services again.";
+        console.error(storeProblem);
+      }
       /* sign-ins of channels since removed (the Gemini CLI, kept as "gemini"
          and before that "google") */
       delete saved.gemini;
@@ -132,8 +146,10 @@ function loadStore() {
 
 function saveStore() {
   try {
-    fs.writeFileSync(AUTH_FILE, JSON.stringify(authStore, null, 2), { mode: 0o600 });
-    /* the mode above only applies to a new file; an older one may be looser */
+    /* written whole beside it, then swapped in: a crash or full disk never leaves half a file */
+    fs.writeFileSync(`${AUTH_FILE}.tmp`, JSON.stringify(authStore, null, 2), { mode: 0o600 });
+    fs.renameSync(`${AUTH_FILE}.tmp`, AUTH_FILE);
+    /* an older leftover .tmp may have a looser mode */
     try { fs.chmodSync(AUTH_FILE, 0o600); } catch {}
   } catch (e) {
     console.error("Failed to save auth store:", e.message);
@@ -206,7 +222,7 @@ const checkAgy = () => {
   agyLive.at = Date.now();
   agyCredential().then((c) => { agyLive.email = agyCredentialEmail(c); }, () => {});
 };
-const checkClaude = () => claudeStatus().then((s) => { claudeLive = s; return s; }, () => null);
+const checkClaude = () => claudeStatus().then((s) => { if (!s.unsure) claudeLive = s; return s; }, () => null);
 
 const isConnected = (id) => {
   const s = authStore[id];
@@ -277,6 +293,7 @@ const BUSY_WAIT_MS = 8000;
 
 /* ChatGPT tokens: our own sign-in lives in the store; a Codex CLI sign-in is
    read from (and refreshed back into) ~/.codex/auth.json. */
+const openAIRenewals = new Map();
 async function ensureOpenAIAuth(force = false) {
   const o = authStore.openai;
   if (!o) throw notConnected("ChatGPT");
@@ -286,31 +303,47 @@ async function ensureOpenAIAuth(force = false) {
   if (!tok.access_token && !tok.refresh_token) throw notConnected("ChatGPT");
   const expiresAt = tok.expires_at || jwtExpiry(tok.access_token);
   if ((force || !tok.access_token || expiring(expiresAt)) && tok.refresh_token) {
-    const res = await upstreamFetch("https://auth.openai.com/oauth/token", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ client_id: OPENAI_CLIENT_ID, grant_type: "refresh_token", refresh_token: tok.refresh_token, scope: "openid profile email" }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.access_token) {
-      throw new UpstreamError(`ChatGPT sign-in expired (${res.status}). Connect it again${linked ? " or run `codex login`" : ""}.`, 401);
+    /* a refresh token works once: requests that need a new sign-in at the same moment share one renewal */
+    const old = tok.refresh_token;
+    let renewal = openAIRenewals.get(old);
+    if (!renewal) {
+      renewal = renewOpenAI(tok, linked, file).finally(() => openAIRenewals.delete(old));
+      openAIRenewals.set(old, renewal);
     }
-    tok.access_token = data.access_token;
-    if (data.refresh_token) tok.refresh_token = data.refresh_token;
-    if (data.id_token) tok.id_token = data.id_token;
-    tok.account_id = tok.account_id || extractChatGptAccountId(data) || "";
-    if (linked) {
-      try {
-        fs.writeFileSync(CODEX_AUTH(), JSON.stringify({ ...file, tokens: { id_token: tok.id_token, access_token: tok.access_token, refresh_token: tok.refresh_token, account_id: tok.account_id }, last_refresh: new Date().toISOString() }, null, 2), { mode: 0o600 });
-      } catch (e) {
-        console.error("Could not update the Codex CLI sign-in:", e.message);
-      }
-    } else {
-      tok.expires_at = Date.now() + Number(data.expires_in || 3600) * 1000;
-      saveStore();
-    }
+    Object.assign(tok, await renewal);
   }
   return { access_token: tok.access_token, account_id: tok.account_id || extractChatGptAccountId(tok) || "" };
+}
+
+async function renewOpenAI(tok, linked, file) {
+  const res = await upstreamFetch("https://auth.openai.com/oauth/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ client_id: OPENAI_CLIENT_ID, grant_type: "refresh_token", refresh_token: tok.refresh_token, scope: "openid profile email" }),
+    signal: AbortSignal.timeout(30000),
+  }).catch(() => null);
+  const data = (await res?.json().catch(() => null)) || {};
+  if (!res?.ok || !data.access_token) {
+    if (res?.status === 400 || res?.status === 401) throw new UpstreamError(`ChatGPT sign-in expired (${res.status}). Connect it again${linked ? " or run `codex login`" : ""}.`, 401);
+    throw new UpstreamError("ChatGPT's sign-in server is not answering. Try again.", 502);
+  }
+  tok.access_token = data.access_token;
+  if (data.refresh_token) tok.refresh_token = data.refresh_token;
+  if (data.id_token) tok.id_token = data.id_token;
+  tok.account_id = tok.account_id || extractChatGptAccountId(data) || "";
+  if (linked) {
+    try {
+      const target = fs.realpathSync(CODEX_AUTH());
+      fs.writeFileSync(`${target}.tmp`, JSON.stringify({ ...file, tokens: { id_token: tok.id_token, access_token: tok.access_token, refresh_token: tok.refresh_token, account_id: tok.account_id }, last_refresh: new Date().toISOString() }, null, 2), { mode: 0o600 });
+      fs.renameSync(`${target}.tmp`, target);
+    } catch (e) {
+      console.error("Could not update the Codex CLI sign-in:", e.message);
+    }
+  } else {
+    tok.expires_at = Date.now() + Number(data.expires_in || 3600) * 1000;
+    saveStore();
+  }
+  return tok;
 }
 
 /* ---------- Model lists ----------
@@ -1065,22 +1098,29 @@ const chatCli = (kind) => async (payload, model, ctx) => {
   await inThread(kind, "session", payload, ask);
 };
 
+const unsure = (name) => new UpstreamError(`${name} did not answer on the Bridge's computer. Try again.`, 502);
+
 async function chatClaude(payload, model, ctx) {
   const s = await checkClaude();
+  if (!s || s.unsure) throw unsure("Claude Code");
   if (!s?.loggedIn) throw new UpstreamError(s?.installed === false ? "Claude Code is not installed on the Bridge's computer." : "Claude Code is signed out. Connect Claude again in the Bridge window.", 401);
   const { system, prompt } = toClaudeCodePrompt(notesInline(payload.messages));
   ctx.status("Starting Claude");
-  await claudeChat({ system, prompt, model, effort: ["low", "medium", "high"].includes(payload.reasoning_effort) ? payload.reasoning_effort : undefined, signal: ctx.signal, emit: ctx.emit, open: ctx.open });
+  await claudeChat({ system, prompt, model, effort: ["low", "medium", "high"].includes(payload.reasoning_effort) ? payload.reasoning_effort : undefined, signal: ctx.signal, emit: ctx.emit, open: ctx.open, alive: ctx.touch });
 }
 
 async function chatAgy(payload, model, ctx) {
   if (!isConnected("antigravity")) throw notConnected("Antigravity");
   const s = await agyStatus();
+  if (s.unsure) throw unsure("Antigravity");
   if (!s.loggedIn) throw new UpstreamError(s.installed === false ? "Antigravity (agy) is not installed on the Bridge's computer." : "Antigravity is signed out. Run agy once on the Bridge's computer, then connect it again.", 401);
   /* agy lists models for a suspended account too; only a reply says so. The
      Bridge window then shows why instead of a green dot. */
+  const working = () => ctx.status("Antigravity is working on the reply");
+  /* agy is silent until its reply is whole, so a long one is not a dead one (agyChat has its own limit) */
+  const alive = setInterval(working, Math.min(30000, IDLE_MS / 3));
   try {
-    ctx.status("Antigravity is working on the reply");
+    working();
     await inThread("antigravity", model, payload, async (prompt, thread) => {
       const r = await agyChat({ prompt, model, conversation: thread?.id, signal: ctx.signal, emit: ctx.emit, open: ctx.open });
       return { id: r.conversationId, answer: r.answer };
@@ -1089,6 +1129,8 @@ async function chatAgy(payload, model, ctx) {
   } catch (e) {
     if (e.status === 403 && authStore.antigravity) { authStore.antigravity.problem = e.message; saveStore(); }
     throw e;
+  } finally {
+    clearInterval(alive);
   }
 }
 
@@ -1114,6 +1156,7 @@ function tidyHoplite(account) {
 async function chatHoplite(payload, model, ctx) {
   if (!isConnected("hoplite")) throw notConnected("Hoplite");
   const s = await hopliteStatus();
+  if (s.unsure) throw unsure("Hoplite");
   if (!s.loggedIn) throw new UpstreamError(s.installed === false ? HOPLITE_INSTALL : "Hoplite is signed out. Run hoplite login on the Bridge's computer, then connect it again.", 401);
   ctx.status("Waiting for Hoplite's agent");
   const ask = async (prompt, thread) => {
@@ -1813,21 +1856,27 @@ const json = (res, code, body, headers) => {
 
 const errorBody = (status, message) => ({ error: { code: status, message } });
 
-function readBody(req, limit = 16 * 1024 * 1024) {
+const BODY_LIMIT = 16 * 1024 * 1024;
+function readBody(req, limit = BODY_LIMIT) {
   return new Promise((resolve, reject) => {
     let raw = "";
     let size = 0;
+    let refuse = null;
     req.setEncoding("utf8");
     req.on("data", (c) => {
       size += c.length;
+      if (refuse) return;
       if (size > limit) {
-        reject(new UpstreamError("Request too large.", 413));
-        req.destroy();
+        /* the rest is read and dropped (5 s at most): the sender reads the answer only once it has sent everything */
+        raw = "";
+        refuse = () => reject(new UpstreamError(limit === BODY_LIMIT ? "This chat's pictures are too large to send (over 16 MB). Remove some." : "Request too large.", 413));
+        setTimeout(refuse, 5000).unref();
         return;
       }
       raw += c;
     });
     req.on("end", () => {
+      if (refuse) return refuse();
       try { resolve(JSON.parse(raw || "{}")); } catch { reject(new UpstreamError("Invalid JSON.", 400)); }
     });
     req.on("error", reject);
@@ -1846,7 +1895,7 @@ async function handleChat(req, res) {
     requestedModel = (await activeModelsList())[0]?.id || "";
     if (!requestedModel) {
       const problems = connected.map((p) => authStore[p]?.problem).filter(Boolean);
-      throw new UpstreamError(problems[0] || "No subscription is connected. Connect one in Nova → Settings → Nova Bridge.", connected.length ? 403 : 401);
+      throw new UpstreamError(problems[0] || "No subscription is connected. Connect one in Nova → Settings → Connection.", connected.length ? 403 : 401);
     }
   }
   const route = resolveSubscriptionModel(requestedModel, connected);
@@ -1887,6 +1936,7 @@ async function handleChat(req, res) {
   let usage = null;
   const ctx = {
     signal: abort.signal,
+    touch,
     open() {
       if (opened) return;
       opened = true;
@@ -1900,8 +1950,8 @@ async function handleChat(req, res) {
        frame with its status code instead of as the HTTP status. Older Novas
        ignore the field: the frame's delta is empty. */
     status(text) {
-      if (!isStream || res.destroyed) return;
       touch();
+      if (!isStream || res.destroyed) return;
       ctx.open();
       res.write(`data: ${frame({}, null, undefined, String(text))}\n\n`);
     },
@@ -2051,7 +2101,7 @@ const header = (req, name, max = 200) => {
 function checkSyncBase(req) {
   const base = req.headers["x-nova-base-rev"];
   const rev = syncMeta().rev;
-  if (base != null && base !== "" && Number(base) !== rev) throw Object.assign(new UpstreamError("Another device synced since this one last did. Get its changes first.", 409), { rev });
+  if (rev && base != null && base !== "" && Number(base) !== rev) throw Object.assign(new UpstreamError("Another device synced since this one last did. Get its changes first.", 409), { rev });
 }
 
 async function receiveSync(req) {
@@ -2078,7 +2128,8 @@ async function receiveSync(req) {
     checkSyncBase(req); // again: another device may have finished sending meanwhile
     const prev = syncMeta();
     const meta = {
-      rev: (Number(prev.rev) || 0) + 1,
+      /* the clock, not a count: a new Bridge's copy never matches a revision seen on another */
+      rev: Math.max((Number(prev.rev) || 0) + 1, Date.now()),
       at: Date.now(),
       bytes: size,
       device: header(req, "x-nova-device", 60) || "Nova device",
@@ -2096,7 +2147,7 @@ async function receiveSync(req) {
 }
 
 async function handleSync(req, res, pathname) {
-  if (!req.isAdmin && !req.deviceId) return json(res, 403, errorBody(403, "Sync needs this device approved in the Bridge window. Request device access in Settings → Nova Bridge."));
+  if (!req.isAdmin && !req.deviceId) return json(res, 403, errorBody(403, "Sync needs this device approved in the Bridge window. Request device access in Settings → Connection."));
   const data = pathname.endsWith("/data");
   if (req.method === "GET" && !data) return json(res, 200, syncMeta());
   if (req.method === "GET") {
@@ -2225,7 +2276,7 @@ export const server = http.createServer(async (req, res) => {
   } catch (e) {
     stats.errors++;
     stats.last = { at: Date.now(), message: e.message };
-    json(res, e.status || 500, errorBody(e.status || 500, e.message));
+    json(res, e.status || 500, errorBody(e.status || 500, e.message), e.status === 413 ? { Connection: "close" } : undefined);
   }
 });
 /* one bad socket must never take the Bridge down */
@@ -2347,6 +2398,7 @@ export function bridgeInfo() {
   }).sort((a, b) => b.active - a.active || b.lastSeen - a.lastSeen);
   return {
     running: server.listening,
+    problem: storeProblem,
     port: PORT,
     local: `http://localhost:${PORT}/v1`,
     ...addresses(),
@@ -2418,6 +2470,7 @@ export async function bridgeModels() {
 export async function bridgeSignIn(provider, { consent = false, reserve = false } = {}) {
   if (!START[provider]) throw new Error(`Unknown provider: ${provider}`);
   if (reserve && (!RESERVES.has(provider) || !isConnected(provider))) throw new Error("Connect this service first, then add a reserve account.");
+  storeProblem = "";
   return START[provider]({ local: true, window: true, consent: consent === true, reserve: reserve === true });
 }
 
@@ -2432,7 +2485,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
    This computer:   http://localhost:${PORT}/v1
    Other devices:   ${LAN && ip ? `${ip} (same network, approved in the Bridge window)` : "disabled (this computer only)"}
    Tailscale:       ${!LAN ? "disabled" : tailnetIp() ? `${tailnetIp()} (your devices, from anywhere)` : "not found (install it to reach this computer away from home)"}
-   Connected:       ${active.length ? active.join(", ") : "nothing yet (Nova → Settings → Nova Bridge)"}
+   Connected:       ${active.length ? active.join(", ") : "nothing yet (Nova → Settings → Connection)"}
 `);
     if (process.platform === "win32") console.log("   If Windows asks whether Node.js may use the network, allow Private networks so your phone can reach it.\n");
   }, (e) => { console.error(`⚠️  ${e.message}`); process.exit(1); });

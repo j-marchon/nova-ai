@@ -1,7 +1,10 @@
 // One scale for px, rem, icons, sheets and portaled controls.
-/* The slider's 100%: the desktop app reads best a size up from the web's
-   (a phone keeps its own, as Android already sizes it for the hand). */
-export const UI_BASE = typeof window !== "undefined" && window.novaDesktop ? 1.25 : 1;
+/* The slider's 100%: a computer, in the desktop app or a browser, reads best a
+   size up from the web's (a phone keeps its own, as Android already sizes it
+   for the hand).
+   shortcut: read once at load, reload after moving a small browser window to full size */
+const onComputer = () => !!window.novaDesktop || (window.innerWidth >= 1280 && !!window.matchMedia?.("(hover: hover) and (pointer: fine)")?.matches);
+export const UI_BASE = typeof window !== "undefined" && onComputer() ? 1.25 : 1;
 export const UI_SCALE_MIN = .7;
 export const UI_SCALE_MAX = 1.3;
 const clampTo = (min, max) => value => {

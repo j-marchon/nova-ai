@@ -9,7 +9,8 @@ import { ChatPage } from "../src/pages/ChatPage.jsx";
 import { ChatDataSource } from "../src/pages/chat/appData.jsx";
 import { emptyData } from "../src/lib/data.js";
 import { activity, cancelWhere, clearActivity, dismissActivity, startActivity } from "../src/lib/activity.js";
-import { retryRecord, retryRun, startReply, waitForReply } from "../src/pages/chat/replyJob.js";
+import { draftOf, forgetUnfinished, keptReplies } from "../src/lib/drafts.js";
+import { putBackReplies, retryRecord, retryRun, startReply, waitForReply } from "../src/pages/chat/replyJob.js";
 
 const mocks = vi.hoisted(() => ({ streams: [], sides: [] }));
 vi.mock("../src/lib/api.js", async original => ({ ...await original(),
@@ -18,7 +19,7 @@ vi.mock("../src/lib/api.js", async original => ({ ...await original(),
     mocks.streams.push(request);
     args.signal.addEventListener("abort", () => reject(new DOMException("Stopped", "AbortError")), { once: true });
   })),
-  completeText: vi.fn(args => new Promise(resolve => mocks.sides.push({ ...args, finish: text => resolve({ text }) }))),
+  completeText: vi.fn(args => new Promise(resolve => mocks.sides.push({ ...args, finish: (text, more) => resolve({ text, ...more }) }))),
 }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -51,7 +52,152 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await act(async () => { cancelWhere(() => true); await Promise.all(data.chats.map(c => waitForReply(c.id))); root.unmount(); clearActivity(); });
-  host.remove(); vi.unstubAllGlobals();
+  host.remove(); vi.unstubAllGlobals(); forgetUnfinished(["a", "b"]);
+});
+
+describe("what was not finished when the chat or the app was left", () => {
+  const boxText = () => host.querySelector("textarea").value;
+  const closeApp = () => act(async () => { window.dispatchEvent(new Event("pagehide")); });
+
+  it("each chat keeps its own unsent text, and sending clears it", async () => {
+    await type("Half a thought"); await show("b");
+    expect(boxText()).toBe("");
+    await type("Another"); await show(null); await show("a");
+    expect(boxText()).toBe("Half a thought");
+    expect(localStorage.getItem("nova-draft:b")).toBe("Another");
+    expect(JSON.stringify(data)).not.toContain("Half a thought");
+    await click("Send"); await show(null); await show("a");
+    expect(boxText()).toBe("");
+    forgetUnfinished(["b"]);
+    expect(draftOf("b")).toEqual({ text: "", images: [] });
+  });
+
+  it("a picture waiting to be sent survives leaving the chat", async () => {
+    const input = host.querySelector('input[type="file"]');
+    Object.defineProperty(input, "files", { value: [new File(["x"], "cat.png", { type: "image/png" })] });
+    await act(async () => input.dispatchEvent(new Event("change", { bubbles: true }))); await wait(30);
+    await show(null); await show("a");
+    expect(draftOf("a").images).toHaveLength(1);
+    expect(host.querySelector('[data-chat-composer] img')).toBeTruthy();
+  });
+
+  /* the app is stopped mid-reply: what the chat was, and the note it left */
+  const killed = async (start, token) => {
+    const before = data;
+    await act(async () => { void start(); mocks.streams[0].onToken(token); }); await closeApp();
+    const [[id, note]] = keptReplies();
+    await act(async () => { cancelWhere(() => true); await waitForReply("a"); });
+    data = before;
+    localStorage.setItem(`nova-reply:${id}`, JSON.stringify(note));
+  };
+
+  it("puts back the part of a reply that had arrived, once", async () => {
+    await killed(() => run(), "She opens the");
+    await act(async () => putBackReplies(async fn => update(fn)));
+    expect(contents("a")).toEqual(["Hello a.", "Question a", "She opens the"]);
+    expect(keptReplies()).toEqual([]);
+    await act(async () => putBackReplies(async fn => update(fn)));
+    expect(contents("a")).toHaveLength(3);
+  });
+
+  it("puts back a further version and a continuation, and never over a chat that has them", async () => {
+    await killed(() => run("a", { kind: "continue", opts: { message: { id: "a-g" } } }), " And then");
+    const note = localStorage.getItem("nova-reply:a");
+    await act(async () => putBackReplies(async fn => update(fn)));
+    expect(contents("a")[0]).toBe("Hello a. And then");
+    localStorage.setItem("nova-reply:a", note);
+    await act(async () => putBackReplies(async fn => update(fn)));
+    expect(contents("a")[0]).toBe("Hello a. And then");
+
+    const version = { id: "k", swipeOf: "a-g", reply: { id: "r", role: "assistant", content: "Other" } };
+    for (let i = 0; i < 2; i++) {
+      localStorage.setItem("nova-reply:a", JSON.stringify(version));
+      await act(async () => putBackReplies(async fn => update(fn)));
+    }
+    expect(chatOf("a").messages[0].swipes.map(s => s.text)).toEqual(["Hello a. And then", "Other"]);
+  });
+
+  it("a reply that finished leaves no note behind", async () => {
+    vi.useFakeTimers();
+    try {
+      await act(async () => { void run(); mocks.streams[0].onToken("Done"); await vi.advanceTimersByTimeAsync(2100); });
+      expect(keptReplies()).toHaveLength(1);
+      await act(async () => { mocks.streams[0].finish("."); await vi.advanceTimersByTimeAsync(2100); });
+      expect(keptReplies()).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("what was written by hand while the chat was being worked on", () => {
+  const typeIn = async (el, text) => { await act(async () => { el.focus(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, text); el.dispatchEvent(new Event("input", { bubbles: true })); }); };
+  const sheetBoxes = () => [...document.querySelectorAll(".nv-chat-panel textarea")];
+  /* eight messages, so the memory has a part to write */
+  const longChat = async (more = {}) => {
+    patchChat("a", c => ({ ...c, messages: Array.from({ length: 8 }, (_, i) => ({ id: `m${i}`, role: i % 2 ? "user" : "assistant", content: `Line ${i}` })), ...more }));
+    await show("a");
+  };
+  const openMemory = async () => { await click("Chat settings"); await act(async () => [...document.querySelectorAll(".nv-chat-panel button")].find(b => b.textContent.startsWith("Memory")).click()); await flush(); };
+  const updateNow = async (i) => { await act(async () => [...document.querySelectorAll(".nv-chat-panel button")].filter(b => b.textContent.trim() === "Update now")[i].click()); await flush(); };
+
+  it.each([["memory", 1, "summary"], ["scene", 0, "text"]])("the %s typed during its update stays", async (kind, i, field) => {
+    await longChat(); await openMemory(); await updateNow(i);
+    expect(mocks.sides).toHaveLength(1);
+    await typeIn(sheetBoxes()[i], "Mine");
+    await act(async () => sheetBoxes()[i].blur()); await flush();
+    expect(chatOf("a")[kind][field]).toBe("Mine");
+    await act(async () => mocks.sides[0].finish("The model's")); await flush();
+    expect(chatOf("a")[kind][field]).toBe("Mine");
+  });
+
+  it("an update nothing interrupts is written, and covers what it read", async () => {
+    await longChat(); await openMemory(); await updateNow(1);
+    await act(async () => mocks.sides[0].finish("They met.")); await flush();
+    expect(chatOf("a").memory).toMatchObject({ summary: expect.stringContaining("They met."), lastId: "m3" });
+  });
+
+  it("a summary cut by the token cap loses its half line; one with nothing left changes nothing", async () => {
+    const memory = { summary: "They met.", lastId: "m0", at: 1 };
+    await longChat({ memory }); await openMemory(); await updateNow(1);
+    await act(async () => mocks.sides[0].finish("- They left the inn.\n- Mira took the", { finishReason: "length" })); await flush();
+    expect(chatOf("a").memory.summary).toContain("They left the inn.");
+    expect(chatOf("a").memory.summary).not.toContain("Mira took");
+
+    patchChat("a", c => ({ ...c, memory })); await show("a"); await updateNow(1);
+    await act(async () => mocks.sides[1].finish("<think>The story so far\nis long", { finishReason: "length" })); await flush();
+    expect(chatOf("a").memory).toMatchObject({ summary: "They met.", lastId: "m0", error: "The model ran out of room before it had written the summary." });
+  });
+
+  it("the memory box saves when the sheet or the chat is left", async () => {
+    await longChat(); await openMemory();
+    await typeIn(sheetBoxes()[1], "Mine"); await typeIn(sheetBoxes()[0], "Night");
+    await show(null);
+    expect(chatOf("a")).toMatchObject({ memory: { summary: "Mine" }, scene: { text: "Night" } });
+  });
+
+  it("a message being edited is saved when the chat is left, one only opened is not", async () => {
+    await click("Edit");
+    await show("b");
+    expect(contents("a")).toEqual(["Hello a.", "Question a"]);
+    await show("a"); await click("Edit");
+    const box = document.querySelector('textarea[aria-label="Edit message"]');
+    const before = contents("a").indexOf(box.value);
+    await typeIn(box, "Written over");
+    await show("b");
+    expect(contents("a")[before]).toBe("Written over");
+    expect(contents("b")).toEqual(["Hello b.", "Question b"]);
+  });
+
+  it("Regenerate from a menu opened before the reply began deletes nothing", async () => {
+    patchChat("a", c => ({ ...c, messages: [...c.messages, { id: "a-r", role: "assistant", content: "A reply" }, { id: "a-v", role: "user", content: "And then" }] }));
+    await show("a");
+    await act(async () => [...document.querySelectorAll(".nv-msg")].at(-2).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }))); await flush();
+    await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent.startsWith("Regenerate with a note")).click()); await flush();
+    await typeIn(document.querySelector(".nv-sheet-body textarea"), "Shorter");
+    await act(async () => { void run(); }); await flush();
+    await act(async () => [...document.querySelectorAll(".nv-sheet-body button")].find(b => b.textContent.trim() === "Regenerate").click()); await flush();
+    expect(contents("a")).toEqual(["Hello a.", "Question a", "A reply", "And then"]);
+    expect(mocks.streams).toHaveLength(1);
+  });
 });
 
 describe("navigate away and back during a stream", () => {

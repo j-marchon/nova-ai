@@ -15,6 +15,8 @@ function paint(id, html) {
 const ago = (t) => { const s = Math.max(0, (Date.now() - t) / 1000 | 0); return s < 60 ? "just now" : s < 3600 ? `${s / 60 | 0} min ago` : s < 86400 ? `${s / 3600 | 0} h ago` : `${s / 86400 | 0} d ago`; };
 const up = (t) => { const m = (Date.now() - t) / 60000 | 0; return m < 1 ? "under a minute" : m < 60 ? `${m} min` : `${m / 60 | 0} h ${m % 60} min`; };
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/* the website a device request came from; "" for Nova's own app, whose origin is this device */
+const site = (origin) => { try { const u = new URL(origin); return /^https?:$/.test(u.protocol) && !/^(localhost|127\.0\.0\.1)$/.test(u.hostname) ? u.host : ""; } catch { return ""; } };
 
 function render(i) {
   info = i;
@@ -63,7 +65,7 @@ function render(i) {
 
   $("pending-card").hidden = !i.pending.length;
   paint("pending", i.pending.map((d) => `
-    <div data-key="ask-${esc(d.id)}"><div class="row"><div class="grow">${esc(d.name)}<small>${esc(d.address)}</small></div></div>
+    <div class="ask-one" data-key="ask-${esc(d.id)}"><div class="row"><div class="grow">${esc(d.name)}<small>${esc(d.address)}${site(d.origin) ? `<br>Asked by the website ${esc(site(d.origin))}` : ""}</small></div></div>
       <div class="code">${esc(d.code)}</div>
       <div class="actions"><button class="btn primary" data-device="${esc(d.id)}" data-action="approve">Approve</button><button class="btn" data-device="${esc(d.id)}" data-action="reject">Reject</button></div></div>`).join(""));
 
@@ -76,7 +78,7 @@ function render(i) {
       <div class="grow">${esc(p.name)}<small>${esc(note)}</small></div>
       ${pending && p.flow?.url ? `<button class="btn sm" data-open="${esc(p.flow.url)}">Open</button>` : ""}
       ${p.connected && p.accounts?.length ? `<button class="btn sm icon" data-accounts="${esc(p.id)}" title="Show the accounts signed in" aria-label="Show the ${esc(p.name)} accounts (${p.accounts.length})">${PEOPLE}<span aria-hidden="true">${p.accounts.length}</span></button>` : ""}
-      ${p.connected ? `<button class="btn sm" data-out="${esc(p.id)}" ${p.reserves ? 'title="Remove this account; the next one takes over"' : ""}>Disconnect</button>` : p.unavailable ? "" : `<button class="btn sm primary" data-in="${esc(p.id)}" ${pending ? "disabled" : ""}>${pending ? "Signing in…" : "Sign in"}</button>`}
+      ${p.connected ? `<button class="btn sm" data-out="${esc(p.id)}" ${p.reserves ? 'title="Remove this account; the next one takes over"' : ""}>Disconnect</button>` : p.unavailable ? "" : `<button class="btn sm" data-in="${esc(p.id)}" ${pending ? "disabled" : ""}>${pending ? "Signing in…" : "Sign in"}</button>`}
       ${p.connected && p.reserves !== undefined ? `<button class="btn sm" data-add="${esc(p.id)}" title="Add a reserve account, used when this one runs out" aria-label="Add a reserve ${esc(p.name)} account" ${p.flow?.status === "pending" ? "disabled" : ""}>+</button>` : ""}</div>`;
   }).join(""));
 

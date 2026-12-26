@@ -31,6 +31,27 @@ describe("normalizeData with damaged entries", () => {
     expect(d.appearance.scheme).toBe("dark");
   });
 
+  it("rebuilds lorebooks and chats of the wrong shape without losing what is written in them", () => {
+    const entries = { 0: { uid: 0, key: "harbour, dock", content: "Salt air.", mine: 1 }, 1: { id: "e2", keys: ["a", 3], secondaryKeys: null, content: null, comment: 7 }, 2: null };
+    const d = normalizeData({
+      ...structuredClone(emptyData),
+      lorebooks: [{ id: "l1", name: "Lore", entries }, { id: "l2", name: "None" }],
+      characters: [{ id: "c1", name: "Mira", lorebook: { entries } }],
+      universes: [{ id: "u1", name: "Vale", lorebook: { entries } }],
+      chats: [{ kind: "character", messages: [{ id: "m1", role: "user", content: "Hi" }] }, { id: "y", kind: "character" }],
+    });
+    for (const list of [d.lorebooks[0].entries, d.characters[0].lorebook.entries, d.universes[0].lorebook.entries]) {
+      expect(list).toHaveLength(2);
+      expect(list[0]).toMatchObject({ id: expect.any(String), keys: ["harbour", "dock"], secondaryKeys: [], content: "Salt air.", mine: 1 });
+      expect(list[1]).toMatchObject({ id: "e2", content: "", comment: "7" });
+      expect(list[1].keys.every((k) => typeof k === "string")).toBe(true);
+    }
+    expect(d.lorebooks[1].entries).toEqual([]);
+    expect(d.chats[0]).toMatchObject({ id: expect.stringMatching(/./), messages: [{ content: "Hi" }] });
+    expect(d.chats[1].messages).toEqual([]);
+    expect(normalizeData(d)).toEqual(d);
+  });
+
   it("survives a store or backup that is not an object at all", () => {
     expect(normalizeData(null).characters).toEqual([]);
     expect(normalizeData("garbage").chats).toEqual([]);

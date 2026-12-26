@@ -1,0 +1,192 @@
+/* SHELL: what is around the pages. A phone has a bar of three tabs at the
+   bottom; a wide window (1024px, lib/wide.js) has the sidebar at the left and
+   opens everything at its right. Also the lists of chats, the command menu and
+   the first steps. */
+
+.nv-root { --nv-bar-h: 60px; }
+.nv-page-host { min-height: 100vh; }
+
+/* ---------- the phone's bar ---------- */
+.nv-nav { position: fixed; inset: auto 0 0; z-index: 30; }
+.nv-nav-dock { background: var(--nv-s1); }
+.nv-nav > .nv-nav-dock { padding: 0 var(--sa-r) var(--sa-b) var(--sa-l); border-top: 1px solid var(--nv-line); }
+.nv-nav-inner { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 560px; margin: 0 auto; }
+.nv-nav button { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: calc(var(--nv-bar-h) - 1px); color: var(--nv-faint); transition: color .12s ease-out; }
+.nv-nav button[aria-current="page"] { color: var(--nv-ink); }
+.nv-nav button span { font-size: 12px; line-height: 16px; font-weight: 550; }
+.nv-nav-marker { position: absolute; inset: 0 auto auto 0; pointer-events: none; }
+.nv-nav-marker::before { content: ""; position: absolute; left: 50%; top: 0; width: 88px; height: 34px; margin-left: -44px; background: radial-gradient(50% 100% at 50% 0, color-mix(in oklch, var(--nv-key) 16%, transparent), transparent); }
+.nv-nav-marker::after { content: ""; position: absolute; left: 50%; top: -1px; width: 44px; height: 2px; margin-left: -22px; border-radius: 0 0 2px 2px; background: var(--nv-key); }
+.nv-nav-badge { position: absolute; top: 9px; right: calc(50% - 17px); width: 7px; height: 7px; border-radius: 50%; background: var(--nv-key); }
+
+/* ---------- the sidebar ---------- */
+.nv-side { display: none; }
+@media (min-width: 1024px) {
+  .nv-root { --nv-rail: 284px; --nv-bar-h: 0px; }
+  .nv-root[data-side="closed"] { --nv-rail: 64px; }
+  .nv-page-host { padding-left: calc(var(--nv-rail) + var(--sa-l)); }
+  .nv-page-host .nv-topbar { padding-top: calc(var(--sa-t) + 18px); }
+  .nv-top { --nv-rail-offset: var(--nv-rail); }
+  .nv-root :is(.nv-chat-root, .nv-story) { left: calc(var(--nv-rail) + var(--sa-l)); }
+
+  .nv-side { position: fixed; inset: 0 auto 0 0; z-index: 30; display: block; width: calc(var(--nv-rail) + var(--sa-l)); }
+  .nv-side > .nv-nav-dock { height: 100%; display: flex; flex-direction: column; gap: 4px; padding: calc(var(--sa-t) + 12px) 0 calc(var(--sa-b) + 8px) var(--sa-l); border-right: 1px solid var(--nv-line); }
+  .nv-rail-brand { display: flex; align-items: center; gap: 2px; padding: 0 8px 0 0; margin-bottom: 14px; }
+  .nv-side-brand { display: grid; place-items: center; height: 48px; margin-right: auto; padding: 0 17px; cursor: pointer; }
+  .nv-side-item.nv-side-lib[aria-current="page"], .nv-side-item.nv-side-set[aria-current="page"] { background: color-mix(in oklch, var(--nv-key) 26%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--nv-key) 52%, transparent); }
+  .nv-side-set { background: color-mix(in oklch, var(--nv-key) 10%, transparent); }
+  .nv-side-fold, .nv-side-more { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--nv-r-control); color: var(--nv-muted); }
+  .nv-side-fold svg { width: 18px; height: 18px; stroke-width: 1.7; }
+  .nv-side-item { position: relative; flex: none; display: flex; align-items: center; gap: 12px; width: calc(100% - 16px); height: 38px; margin: 0 8px; padding: 0 10px; border-radius: var(--nv-r-control); font-size: 14px; font-weight: 500; text-align: left; color: var(--nv-muted); }
+  .nv-side-item > svg { flex: none; width: 18px; height: 18px; stroke-width: 1.7; }
+  .nv-side-label { flex: 1; }
+  .nv-side-item kbd { font: inherit; font-size: 12px; font-weight: 400; color: var(--nv-faint); }
+  .nv-side-item[aria-current="page"] { background: var(--nv-s3); color: var(--nv-ink); box-shadow: var(--nv-rim); }
+  .nv-side-head { flex: none; display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding: 8px 10px 0 18px; border-top: 1px solid var(--nv-line); }
+  .nv-side-head .nv-label { font-size: 14px; font-weight: 650; color: var(--nv-ink); }
+  .nv-side-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: transparent transparent; padding: 2px 0 8px 8px; }
+  .nv-side-list:is(:hover, :focus-within) { scrollbar-color: var(--nv-line-strong) transparent; }
+  .nv-side-list .nv-row--ui { width: 100%; margin-inline: 0; padding: 8px 10px; }
+  .nv-side-list .nv-row-main { gap: 11px; }
+  .nv-side-none { padding: 8px 10px; }
+  .nv-side-foot { flex: none; display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--nv-line); }
+  .nv-side-item.nv-side-set { height: 44px; font-weight: 600; color: var(--nv-ink); }
+
+  /* closed: icons, and the chats as pictures */
+  [data-side="closed"] .nv-rail-brand { display: contents; }
+  [data-side="closed"] .nv-side > .nv-nav-dock { gap: 10px; }
+  [data-side="closed"] .nv-side-brand { flex: none; align-self: center; margin: 0 0 14px; padding: 0; }
+  /* the opener stands after New chat and Search */
+  [data-side="closed"] .nv-side-fold { order: 1; align-self: center; }
+  [data-side="closed"] :is(.nv-side-head, .nv-side-list, .nv-side-foot) { order: 2; }
+  [data-side="closed"] :is(.nv-side-label, .nv-side-item kbd, .nv-side-head .nv-label, .nv-side-none) { display: none; }
+  [data-side="closed"] .nv-side .nv-side-item { width: 40px; margin: 0 auto; justify-content: center; }
+  [data-side="closed"] .nv-side .nv-side-set { width: 44px; }
+  [data-side="closed"] .nv-chats-day { height: 1px; margin: 6px 12px; padding: 0; background: var(--nv-line); }
+  [data-side="closed"] .nv-chats-day:first-child, [data-side="closed"] .nv-chats-day > span { display: none; }
+  [data-side="closed"] .nv-side-dot { position: absolute; top: 7px; right: 7px; }
+  [data-side="closed"] .nv-side-head { justify-content: center; padding: 4px 0 0; }
+  [data-side="closed"] .nv-side-list { padding: 2px 5px 8px; scrollbar-width: none; }
+  [data-side="closed"] .nv-side-list .nv-row--ui { padding: 4px; }
+  [data-side="closed"] .nv-side-list :is(.nv-row-text, .nv-chat-more) { display: none; }
+}
+@media (min-width: 1024px) and (hover: hover) {
+  :is(.nv-side-fold, .nv-side-more):hover, .nv-side-item:not([aria-current="page"]):hover { background: color-mix(in oklch, var(--nv-ink) 5%, transparent); color: var(--nv-ink); }
+}
+
+/* ---------- chats in a list ---------- */
+.nv-chat-row { min-height: 68px; }
+/* the day a run of chats was last used */
+.nv-chats-day { padding: 14px 10px 4px; }
+/* rows out of view are neither laid out nor painted */
+.nv-chat-cv { content-visibility: auto; contain-intrinsic-size: auto 68px; }
+.nv-chats .nv-chat-row { content-visibility: auto; contain-intrinsic-size: auto 68px; }
+.nv-chat-top { display: flex !important; align-items: center; gap: 8px; }
+.nv-chat-row .nv-row-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.nv-chat-time { flex: none; margin-left: auto; font-size: 12px; line-height: 20px; color: var(--nv-faint); font-variant-numeric: tabular-nums; }
+.nv-chat-row .nv-row-sub { padding-right: 40px; }
+.nv-root .nv-chat-more { position: absolute; right: 2px; bottom: 2px; width: 44px; height: 40px; display: grid; place-items: center end; padding: 0 6px 0 0; border-radius: var(--nv-r-control); color: var(--nv-faint); }
+.nv-chat-more svg { width: 18px; height: 18px; }
+.nv-chat-nopic { display: grid; place-items: center; width: 100%; height: 100%; color: var(--nv-faint); }
+@media (min-width: 1024px) {
+  .nv-chat-row, .nv-chat-cv { min-height: 60px; contain-intrinsic-size: auto 60px !important; }
+}
+@media (min-width: 1024px) and (hover: hover) {
+  .nv-chat-row .nv-row-sub { padding-right: 0; }
+  .nv-root .nv-chat-more { top: 13px; bottom: auto; right: 6px; width: 34px; height: 34px; padding: 0; place-items: center; opacity: 0; }
+  .nv-chat-row:is(:hover, :focus-within:has(:focus-visible)) :is(.nv-chat-time) { visibility: hidden; }
+  .nv-chat-row:is(:hover, :focus-within:has(:focus-visible)) .nv-chat-more { opacity: 1; color: var(--nv-ink); }
+  .nv-chat-row:is(:hover, :focus-within:has(:focus-visible)) .nv-row-text { padding-right: 34px; }
+}
+
+/* two people in one picture: the second in front, a gap between them */
+.nv-group-pic { position: relative; display: block; flex: none; aspect-ratio: 1; overflow: hidden; }
+.nv-group-pic > * { position: absolute; width: 68%; height: 68%; object-fit: cover; border-radius: 28%; }
+.nv-group-pic > :first-child { top: 0; left: 0; }
+.nv-group-pic > :nth-child(2) { right: 0; bottom: 0; box-shadow: 0 0 0 2px var(--nv-group-gap, var(--nv-bg)); }
+.nv-group-pic[data-n="1"] > * { width: 100%; height: 100%; }
+.nv-row-pic:has(> .nv-group-pic) { background: none; }
+.nv-side { --nv-group-gap: var(--nv-s1); }
+/* in a chat with a picture, its colours glow through the sidebar (SideGlow in backdrops.jsx) */
+.nv-side-glow { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background: oklch(.15 .005 270); }
+.nv-side-glow :is(img, video) { position: absolute; inset: -60px; width: calc(100% + 120px); height: calc(100% + 120px); max-width: none; object-fit: cover; object-position: left; filter: blur(26px) saturate(1.7) brightness(1.15); }
+.nv-root[data-theme="light"] .nv-side-glow :is(img, video) { filter: blur(26px) saturate(1.15); }
+:root .nv-root .nv-side:has(> .nv-side-glow) > .nv-nav-dock { background: color-mix(in oklab, var(--nv-s1) var(--nv-glow-tint, 46%), transparent); border-right-color: transparent; --nv-muted: color-mix(in oklab, var(--nv-ink) 84%, transparent); --nv-faint: color-mix(in oklab, var(--nv-ink) 72%, transparent); }
+
+/* the newest chat, big, on the phone's Chats page */
+.nv-continue { position: relative; height: 176px; margin: 0 -2px 10px; border-radius: 22px; overflow: hidden; cursor: pointer; isolation: isolate; background: var(--nv-s2); }
+.nv-continue-pic { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; }
+.nv-continue-pic > * { width: 100%; height: 100%; object-fit: cover; object-position: 50% 14%; }
+.nv-continue::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(to top, oklch(.14 calc(var(--nv-c, 0) * .4) var(--nv-h, 260) / .96), oklch(.14 calc(var(--nv-c, 0) * .4) var(--nv-h, 260) / .2) 60%, transparent); box-shadow: inset 0 1px 0 oklch(1 0 0 / .2), inset 0 0 0 1px oklch(1 0 0 / .09); }
+.nv-continue-main { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 3px; padding: 14px 54px 14px 16px; border-radius: inherit; text-align: left; color: oklch(.97 0 0); }
+.nv-continue-main:focus-visible { outline-offset: -4px; }
+.nv-continue-name { font-size: 21px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nv-continue-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; line-height: 1.45; color: oklch(.93 0 0); }
+.nv-continue-time { position: absolute; z-index: 1; right: 16px; bottom: 50px; font-size: 12px; color: oklch(.93 0 0); }
+.nv-root .nv-continue-more { position: absolute; z-index: 2; right: 5px; bottom: 5px; width: 44px; height: 44px; display: grid; place-items: center; color: oklch(.97 0 0); }
+
+/* icon buttons at the end of a page's title */
+.nv-head-btn { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin: -6px 0; border-radius: var(--nv-r-control); color: var(--nv-muted); }
+.nv-head-btn:last-child { margin-right: -10px; }
+@media (hover: hover) { .nv-head-btn:hover { color: var(--nv-ink); background: color-mix(in oklch, var(--nv-ink) 5%, transparent); } }
+
+/* ---------- the command menu ---------- */
+.nv-cmd-panel { position: absolute; top: min(calc(14dvh / var(--nv-ui-scale)), 120px); left: 50%; width: 620px; margin-left: -310px; max-height: min(560px, calc(72dvh / var(--nv-ui-scale))); display: flex; flex-direction: column; overflow: hidden; }
+.nv-cmd > .nv-scrim { background: var(--nv-scrim); }
+.nv-screen.nv-cmd { display: flex; flex-direction: column; }
+.nv-cmd-top { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px 6px 18px; }
+.nv-cmd-list { border-top: 1px solid var(--nv-line); }
+.nv-screen > .nv-cmd-top { padding: calc(var(--sa-t) + 8px) 6px 8px; }
+.nv-cmd-glass { flex: none; color: var(--nv-faint); }
+.nv-root .nv-cmd-top input { box-shadow: none; flex: 1; min-width: 0; height: 44px; padding: 0 8px; background: none; border: 0; outline: none; font-size: 16px; color: var(--nv-ink); }
+.nv-cmd-top input::placeholder { color: var(--nv-faint); }
+.nv-cmd-btn { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--nv-r-control); color: var(--nv-muted); }
+.nv-cmd-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 4px 8px 10px; }
+.nv-screen > .nv-cmd-list { padding-bottom: calc(16px + var(--sa-b)); }
+.nv-cmd-title { padding: 12px 10px 4px; }
+.nv-cmd-row { display: flex; align-items: center; border-radius: var(--nv-r-control); }
+.nv-cmd-row[data-on="1"] { background: var(--nv-s3); }
+.nv-cmd-item { flex: 1; min-width: 0; min-height: 52px; display: flex; align-items: center; gap: 12px; padding: 5px 10px; cursor: pointer; }
+.nv-cmd-item .nv-row-pic { width: 40px; height: 40px; border-radius: 11px; }
+.nv-cmd-icon { flex: none; width: 24px; display: grid; place-items: center; color: var(--nv-muted); }
+.nv-cmd-label { display: block; font-size: 16px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nv-row-pic + .nv-row-text > .nv-cmd-label { font-weight: 600; }
+.nv-cmd-sub { display: block; font-size: 14px; line-height: 1.35; color: var(--nv-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nv-cmd-sub mark { background: none; color: var(--nv-ink); font-weight: 600; }
+.nv-cmd-end { flex: none; font-size: 12px; color: var(--nv-faint); }
+.nv-cmd-none { padding: 28px 10px; text-align: center; }
+.nv-cmd-item kbd, .nv-keys kbd { flex: none; font: inherit; font-size: 12px; line-height: 16px; padding: 2px 7px; border-radius: 6px; color: var(--nv-muted); background: var(--nv-control); box-shadow: var(--nv-rim); }
+@media (min-width: 1024px) {
+  .nv-cmd-item { min-height: 40px; padding-block: 4px; }
+  .nv-cmd-item .nv-row-pic { width: 32px; height: 32px; border-radius: 9px; }
+  .nv-cmd-icon { width: 32px; }
+  .nv-cmd-label { font-size: 14px; }
+  .nv-cmd-sub { font-size: 13px; }
+  .nv-cmd-btn { width: 36px; height: 36px; }
+}
+
+.nv-screen .nv-cmd-item kbd { display: none; }
+
+/* the list of keys (Ctrl+/) */
+.nv-keys > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 34px; font-size: 14px; }
+.nv-keys > div + div { border-top: 1px solid var(--nv-line); }
+.nv-keys dd { display: flex; gap: 6px; }
+
+/* ---------- a new chat ---------- */
+.nv-new-head { padding: 14px 0 4px; }
+
+/* ---------- the first steps ---------- */
+.nv-first { max-width: 672px; padding-bottom: 0; }
+.nv-first > button { margin-left: -14px; }
+.nv-first:not([data-alone]) { padding-top: calc(var(--sa-t) + 16px); }
+.nv-first-frame { margin-bottom: 8px; border-radius: var(--nv-r-card); background: var(--nv-s1); box-shadow: var(--nv-rim); }
+.nv-first li { display: flex; align-items: center; gap: 14px; min-height: 76px; padding: 14px 16px; }
+.nv-first li + li { border-top: 1px solid var(--nv-line); }
+.nv-first-n { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font-size: 13px; font-weight: 600; background: var(--nv-control); color: var(--nv-muted); }
+.nv-first li[data-next] .nv-first-n { background: var(--nv-key); color: var(--nv-on-key); }
+.nv-first-title { font-size: 16px; font-weight: 600; }
+.nv-first li[data-done] .nv-first-title { color: var(--nv-muted); font-weight: 500; }
+@media (min-width: 1024px) {
+  .nv-first[data-alone] { padding-top: 12vh; }
+  .nv-first-title { font-size: 15px; }
+}

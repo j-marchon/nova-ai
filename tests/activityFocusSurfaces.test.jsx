@@ -25,7 +25,7 @@ it("focuses its own image request only, and keeps it quiet on the island", async
   vi.stubGlobal("fetch", vi.fn(() => new Promise(resolve => { complete = resolve; })));
   const ui = open => <><ImageGenModal open={open} onClose={() => {}} initialPrompt="A room" settings={{ imageGen: { provider: "openai", apiKey: "test-key" } }}/><ActivityIsland/></>;
   await render(ui(true));
-  const generate = [...host.querySelectorAll("button")].find(button => button.textContent.includes("Generate") && !button.textContent.includes("Regenerate"));
+  const generate = [...host.querySelectorAll("button")].find(button => button.textContent.includes("Make the picture"));
   await act(async () => generate.click());
   const imageJob = activity.get().find(j => j.kind === "image");
   expect(imageJob.focused).toBe(true);

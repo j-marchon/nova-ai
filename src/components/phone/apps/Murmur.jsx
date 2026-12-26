@@ -61,10 +61,10 @@ function Tabs({ ctx, tab, order, onOrder }) {
           role="tab"
           aria-selected={tab === id}
           onClick={() => tab !== id && ctx.replace({ app: "murmur", tab: id })}
-          className={`relative flex-1 h-11 text-sm ${tab === id ? "font-semibold text-zinc-100" : "text-zinc-500"}`}
+          className={`relative flex-1 h-11 text-[15px] ${tab === id ? "font-semibold text-zinc-100" : "text-zinc-500"}`}
         >
           {label}
-          {tab === id && <span aria-hidden className="absolute bottom-0 left-1/2 -translate-x-1/2 w-12 h-[3px] rounded-full" style={{ background: "var(--nv-ink)" }} />}
+          {tab === id && <span aria-hidden className="absolute bottom-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full bg-[var(--nv-key)]" />}
         </button>
       ))}
     </div>
@@ -100,7 +100,7 @@ function ErrorRow({ ctx }) {
     <div role="alert" className="flex items-center gap-3 pl-4 pr-3 py-2 border-b border-[var(--nv-line)] min-w-0" data-testid="phone-error">
       <AlertCircle size={16} className="shrink-0 text-zinc-400" aria-hidden />
       <p className="flex-1 min-w-0 text-[13px] text-zinc-300 truncate">Couldn't update</p>
-      <Button type="button" onClick={retry} disabled={ctx.busy} className="shrink-0 border border-[var(--nv-line)]">
+      <Button type="button" variant="secondary" size="sm" onClick={retry} disabled={ctx.busy} className="shrink-0">
         Retry
       </Button>
     </div>
@@ -112,7 +112,7 @@ function ErrorRow({ ctx }) {
 function MoreButton({ label, onClick, running, disabled, testid }) {
   return (
     <div className="px-4 py-4">
-      <Button type="button" onClick={onClick} disabled={disabled} aria-busy={running || undefined} data-testid={testid} className="w-full border border-[var(--nv-line)] text-zinc-200">
+      <Button type="button" variant="secondary" onClick={onClick} disabled={disabled} aria-busy={running || undefined} data-testid={testid} className="w-full">
         {running && <Loader2 size={15} className="nv-spin shrink-0" aria-hidden />}
         {label}
       </Button>
@@ -140,6 +140,8 @@ function feedIncoming(ctx, loadingMore, streamed) {
   return null;
 }
 
+const FEED_STEP = 20;
+
 function Feed({ ctx, order = "recent", following = false }) {
   const follows = following ? followingOf(ctx) : null;
   const feed = sortPosts(ctx, ctx.v.posts.filter((p) => p.kind !== "reply" && (!follows || follows.has(p.by))), order);
@@ -153,6 +155,17 @@ function Feed({ ctx, order = "recent", following = false }) {
   const arrived = useArrived(feed.map((p) => p.id), show);
   const list = useRef(null);
   useScrollAnchor(list);
+  /* a stored feed holds up to 200 posts (POST_CAP): drawn FEED_STEP at a time, the next ones as the end comes near */
+  const [count, setCount] = useState(() => (typeof IntersectionObserver === "function" ? ctx.prefs?.feedShown || FEED_STEP : Infinity));
+  const end = useRef(null);
+  const rest = feed.length > count;
+  useEffect(() => {
+    if (ctx.prefs) ctx.prefs.feedShown = count;
+    if (!end.current) return undefined;
+    const near = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) setCount((n) => n + FEED_STEP); }, { root: end.current.closest("[data-route]"), rootMargin: "900px" });
+    near.observe(end.current);
+    return () => near.disconnect();
+  }, [count, rest]);
   const more = () => {
     if (loadingMore || ctx.busy || !ctx.tick.more) return;
     setLoadingMore(true);
@@ -170,7 +183,7 @@ function Feed({ ctx, order = "recent", following = false }) {
         <div ref={list}>
           <MotionList role="list" aria-label="Murmur feed" className="divide-y divide-[var(--nv-line)]">
             {place === "top" && incoming}
-            {feed.map((p) => (
+            {feed.slice(0, count).map((p) => (
               <div key={p.id} role="listitem" data-post={p.id} {...(arrived.has(p.id) ? { "data-arrived": "" } : {})}>
                 <PostCard ctx={ctx} post={p} onOpen={() => ctx.open({ app: "murmur", post: p.id })} />
               </div>
@@ -179,7 +192,8 @@ function Feed({ ctx, order = "recent", following = false }) {
           </MotionList>
         </div>
       ) : <EmptyLine>{following ? "Nobody you follow has posted yet." : ctx.emptyText}</EmptyLine>}
-      {feed.length > 0 && !following && <MoreButton label="Load more" onClick={more} running={loadingMore} disabled={loadingMore || ctx.busy} />}
+      {rest && <div ref={end} className="h-px" />}
+      {feed.length > 0 && !rest && !following && <MoreButton label="Load more" onClick={more} running={loadingMore} disabled={loadingMore || ctx.busy} />}
     </div>
   );
 }
@@ -278,7 +292,7 @@ function DetailOf({ ctx, head, focus }) {
       <div className="flex-1">
         <PostCard ctx={ctx} post={head} big />
         <div className="flex items-center gap-2 pl-4 pr-2 h-12 border-t border-[var(--nv-line)] min-w-0">
-          <p className="flex-1 min-w-0 text-[15px] font-bold text-zinc-100 truncate">Replies{s.replies > 0 && <span className="ml-1.5 font-normal text-zinc-500 tabular-nums">{compactCount(s.replies)}</span>}</p>
+          <p className="flex-1 min-w-0 text-[15px] font-semibold text-zinc-100 truncate">Replies{s.replies > 0 && <span className="ml-1.5 font-normal text-zinc-500 tabular-nums">{compactCount(s.replies)}</span>}</p>
           <FilterMenu value={order} onChange={sortBy} label="Sort replies" />
         </div>
         <div ref={list} role="list" aria-label="Replies" className="divide-y divide-[var(--nv-line)] border-t border-[var(--nv-line)]">
@@ -290,7 +304,7 @@ function DetailOf({ ctx, head, focus }) {
         {!replies.length && !show && !(s.replies > 0 && more) && <EmptyLine>{s.replies > 0 ? "Replies didn't load." : "No replies yet."}</EmptyLine>}
         {more && !(loading && !replies.length) && <MoreButton label="Show more replies" testid="more-replies" onClick={loadMore} running={loading} disabled={loading} />}
       </div>
-      <div className="sticky bottom-0 px-4 py-3 border-t border-[var(--nv-line)]" style={{ background: "var(--nv-bg)" }}>
+      <div className="sticky bottom-0 px-4 py-3 border-t border-[var(--nv-line)] bg-[var(--nv-s1)]">
         <CountedInput placeholder="Post your reply" label="Reply" sendLabel="Send reply" max={TEXT_LIMITS.post} autoFocus={focus} onSend={(t) => ctx.write.reply(head, t)} />
       </div>
     </div>
@@ -326,7 +340,7 @@ function Activity({ ctx }) {
     <div>
       {counted.length > 0 && (
         <section aria-label="Likes and reposts" className="px-4 py-3 border-b border-[var(--nv-line)]" data-testid="activity-summary">
-          <p className="flex items-center gap-3 text-sm text-zinc-200">
+          <p className="flex items-center gap-3 text-[15px] text-zinc-200">
             <span className="inline-flex items-center gap-1"><Heart size={14} aria-hidden /> {compactCount(likes)} likes</span>
             <span className="inline-flex items-center gap-1"><Repeat2 size={14} aria-hidden /> {compactCount(reposts)} reposts</span>
             <span className="text-zinc-500">on your posts</span>
@@ -353,7 +367,7 @@ function Activity({ ctx }) {
           ) : (
             <div key={m.id} role="listitem" data-story-mention={st.id}>
               <button type="button" onClick={() => ctx.open({ app: "murmur", story: st.by })} className="w-full min-h-[56px] px-4 py-3 text-left">
-                <span className="block text-[13px] text-zinc-100">{ctx.accounts.nameOf(st.by)} mentioned you in a story</span>
+                <span className="block text-[15px] text-zinc-100">{ctx.accounts.nameOf(st.by)} mentioned you in a story</span>
                 <span className="block mt-0.5 text-xs text-zinc-500 truncate">{st.text || st.photo}</span>
               </button>
             </div>

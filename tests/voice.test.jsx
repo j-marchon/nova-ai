@@ -451,7 +451,7 @@ describe("ChatPage Voice Integration", () => {
     expect(host.querySelector("button[aria-label='Dictate']")).toBeNull();
   });
 
-  it("keeps voice settings in Settings → Replies, not in each chat", async () => {
+  it("keeps voice settings in Settings → Writing, not in each chat", async () => {
     let data = { ...emptyData, settings: { ...emptyData.settings, voice: { ...DEFAULT_VOICE_SETTINGS } } };
     function SettingsHost() {
       const [d, setD] = useState(data);
@@ -459,7 +459,7 @@ describe("ChatPage Voice Integration", () => {
     }
     await mount(<SettingsHost />);
     await flush();
-    const replies = Array.from(host.querySelectorAll("button")).find((b) => b.textContent.trim() === "Replies");
+    const replies = Array.from(host.querySelectorAll("button")).find((b) => b.textContent.startsWith("Writing"));
     await act(async () => replies.click());
     await flush();
 

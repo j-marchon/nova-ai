@@ -54,7 +54,7 @@ describe("toast countdown", () => {
     act(() => { clock.progress(.5); });
     expect(Number(arc().getAttribute("stroke-dashoffset"))).toBeCloseTo(Math.PI * 8, 3);
     expect(toasts.get()).toHaveLength(1);
-    expect(toastEl().parentElement.style.opacity).toBe(String(1 - .6 * .5));
+    expect(toastEl().parentElement.style.opacity).toBe("");
     act(() => { clock.progress(1); });
     expect(clocks()).toHaveLength(0);
     settle();
@@ -83,7 +83,6 @@ describe("toast countdown", () => {
     const [clock] = clocks();
     act(() => { clock.progress(.5); });
     expect(arc().getAttribute("stroke-dashoffset")).toBe("0");
-    expect(toastEl().parentElement.style.opacity).toBe("1");
     act(() => { clock.progress(1); });
     expect(toasts.get()).toHaveLength(0);
   });
@@ -121,6 +120,12 @@ describe("toast countdown", () => {
 });
 
 describe("the deck", () => {
+  it("is solid from its first frame", async () => {
+    await render(<Surface><Toasts /></Surface>);
+    await act(async () => { showToast("x"); showToast("y"); });
+    expect([...host.querySelectorAll(".nv-toast-layer, .nv-toast")].every((el) => !el.style.opacity)).toBe(true);
+  });
+
   const top = () => toastEl().querySelector("p").textContent;
   const under = () => [...host.querySelectorAll(".nv-toast-under")];
 
@@ -138,7 +143,7 @@ describe("the deck", () => {
     setMotionPreference("off");
     await render(<Surface mode="off"><Toasts /></Surface>);
     await act(async () => { showToast("x"); showToast("y"); });
-    gesture(toastEl(), [[200, 500], [200, 490], [202, 440], [204, 360]]);
+    gesture(toastEl(), [[200, 500], [200, 510], [202, 560], [204, 640]]);
     expect(top()).toBe("x");
     expect(under()).toHaveLength(0);
   });
@@ -176,7 +181,8 @@ describe("swiping a toast away", () => {
   it.each([
     ["left", [[200, 500], [190, 500], [150, 502], [60, 505]]],
     ["right", [[200, 500], [210, 500], [260, 502], [340, 505]]],
-    ["up", [[200, 500], [200, 490], [202, 440], [204, 360]]],
+    ["down", [[200, 500], [200, 510], [202, 560], [204, 640]]],
+    ["up", [[200, 500], [200, 490], [200, 400], [200, 260]]],
   ])("dismisses on a %s swipe", async (_dir, points) => {
     await render(<Surface mode="off"><Toasts /></Surface>);
     await act(async () => { showToast("Swipe me"); });
@@ -185,17 +191,17 @@ describe("swiping a toast away", () => {
     expect(clocks()).toHaveLength(0);
   });
 
-  it("sends an Undo offer away on a swipe up", async () => {
+  it("sends an Undo offer away on a swipe down", async () => {
     await render(<Surface mode="off"><Toasts /></Surface>);
     await act(async () => { undoToast("Undo me", () => {}); });
-    gesture(toastEl(), [[200, 500], [200, 490], [202, 440], [204, 360]]);
+    gesture(toastEl(), [[200, 500], [200, 510], [202, 560], [204, 640]]);
     expect(toasts.get()).toHaveLength(0);
   });
 
-  it("resists a downward drag, springs back, and resumes its clock", async () => {
+  it("springs back from a short drag and resumes its clock", async () => {
     await render(<Surface mode="off"><Toasts /></Surface>);
     await act(async () => { showToast("Stay put"); });
-    gesture(toastEl(), [[200, 500], [200, 510], [200, 600], [200, 740]]);
+    gesture(toastEl(), [[200, 500], [200, 510], [200, 514]]);
     expect(toasts.get()).toHaveLength(1);
     expect(toastEl().style.transform).toBe("");
     expect(clocks()[0].paused()).toBe(false);

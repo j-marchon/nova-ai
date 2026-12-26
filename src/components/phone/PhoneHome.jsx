@@ -40,8 +40,16 @@ function Icon({ a, n = 0, tile = true }) {
 }
 
 export function PhoneHome({ ctx }) {
+  /* "Friday night · the docks": the time large, the place under it */
+  const [when, ...where] = (ctx.sceneNow || "").split(" · ");
   return (
-    <div className="nv-ios-home flex flex-col min-h-full px-5 pt-4">
+    <div className="nv-ios-home flex flex-col min-h-full px-4 pt-1">
+      {when && (
+        <div data-testid="phone-scene" className="px-1 mb-6">
+          <span className="nv-wide text-[30px] leading-[1.15] line-clamp-2 break-words">{when}</span>
+          {where.length > 0 && <><span className="sr-only"> · </span><span className="block nv-sub truncate mt-1">{where.join(" · ")}</span></>}
+        </div>
+      )}
       {ctx.needsSetup && <div className="mb-6"><SetupCard ctx={ctx} compact /></div>}
       <div className="grid grid-cols-4 gap-x-2 gap-y-5" role="list" aria-label="Apps">
         {PHONE_APPS_UI.map((a) => {
@@ -55,7 +63,7 @@ export function PhoneHome({ ctx }) {
                 className="nv-ios-app flex flex-col items-center gap-1.5 min-w-0 max-w-full"
               >
                 <Icon a={a} n={n} />
-                <span className="text-[11px] text-zinc-200 truncate max-w-full">{a.label}</span>
+                <span className="text-[12px] truncate max-w-full">{a.label}</span>
               </button>
             </div>
           );
@@ -65,12 +73,12 @@ export function PhoneHome({ ctx }) {
       <NotificationCentre ctx={ctx} />
 
       <span className="flex-1 min-h-6" />
-      <div className="nv-ios-dock sticky bottom-3 mb-3 mx-auto flex items-center justify-center gap-6 px-6 py-3" role="list" aria-label="Dock">
+      <div className="nv-ios-dock sticky bottom-1 mb-1 mx-auto flex items-center justify-center gap-7 px-7 py-3" role="list" aria-label="Dock">
         {DOCK.map((a) => (
           <div key={a.id} role="listitem">
             <button type="button" onClick={() => ctx.open({ app: a.id })} aria-label={a.label} data-testid={a.testid} className="nv-ios-app flex flex-col items-center gap-1">
               <Icon a={a} tile={false} />
-              <span className="text-[10px] text-zinc-300">{a.label}</span>
+              <span className="text-[12px]">{a.label}</span>
             </button>
           </div>
         ))}

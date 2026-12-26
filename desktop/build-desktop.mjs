@@ -45,12 +45,12 @@ for (const f of ["host.cjs", "browsers.cjs", "preload.cjs", "renderer.js", "moti
 }
 await cp(path.join(ROOT, "bridge", "app", "aero"), path.join(STAGE, "bridge-app", "aero"), { recursive: true });
 await cp(path.join(ROOT, "bridge", "app", "holo"), path.join(STAGE, "bridge-app", "holo"), { recursive: true });
-await copyFile(path.join(ROOT, "src/assets/fonts/OverusedGroteskRoman-VF.woff2"), path.join(STAGE, "bridge-app/vendor/font.woff2"));
+await copyFile(path.join(ROOT, "src/assets/fonts/archivo-latin-normal.woff2"), path.join(STAGE, "bridge-app/vendor/font.woff2"));
 await copyFile(path.join(ROOT, "public/icon-192.png"), path.join(STAGE, "bridge-app/vendor/icon-192.png"));
 const page = (await readFile(path.join(ROOT, "bridge", "app", "index.html"), "utf8"))
   .replace("../../public/icon-192.png", "vendor/icon-192.png");
 const css = (await readFile(path.join(ROOT, "bridge", "app", "bridge.css"), "utf8"))
-  .replace("../../src/assets/fonts/OverusedGroteskRoman-VF.woff2", "vendor/font.woff2");
+  .replace("../../src/assets/fonts/archivo-latin-normal.woff2", "vendor/font.woff2");
 for (const [name, text] of [["index.html", page], ["bridge.css", css]]) {
   if (text.includes("../")) throw new Error(`bridge/app/${name} links a file outside the package: ` + text.match(/["(]\.\.\/[^")]+/)?.[0]);
   await writeFile(path.join(STAGE, "bridge-app", name), text);
@@ -61,7 +61,7 @@ await mkdir(path.join(STAGE, "titlebar"), { recursive: true });
 for (const f of ["index.html", "titlebar.css", "titlebar.js", "preload.cjs"]) {
   const text = (await readFile(path.join(ROOT, "desktop", "titlebar", f), "utf8"))
     .replace("../../public/icon-192.png", "../bridge-app/vendor/icon-192.png")
-    .replace("../../src/assets/fonts/OverusedGroteskRoman-VF.woff2", "../bridge-app/vendor/font.woff2")
+    .replace("../../src/assets/fonts/archivo-latin-normal.woff2", "../bridge-app/vendor/font.woff2")
     .replace("../../bridge/app/aero/", "../bridge-app/aero/");
   if (text.includes("../../")) throw new Error(`desktop/titlebar/${f} links a file outside the package: ` + text.match(/["(]\.\.\/\.\.\/[^")]+/)?.[0]);
   await writeFile(path.join(STAGE, "titlebar", f), text);
@@ -157,7 +157,7 @@ const config = {
   },
   win: {
     target: [...(canBuildInstaller ? [{ target: "nsis", arch: ["x64"] }] : []), { target: "portable", arch: ["x64"] }],
-    icon: path.join(ROOT, "public", "icon-512.png"),
+    icon: path.join(ROOT, "public", "icon.ico"),
     /* writes the icon and name into Nova.exe (rcedit, run on Windows or Wine; nothing is
        signed without a certificate). Without it Windows shows Electron's icon on the
        Start-menu entries, the taskbar and the Nova Bridge shortcut. */

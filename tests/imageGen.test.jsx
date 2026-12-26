@@ -127,6 +127,13 @@ describe("buildSceneVisualPrompt", () => {
     expect(prompt).toContain("soaking wet hooded cloak, clutching a wooden lute, shivering");
   });
 
+  it("reads scene notes in brackets, whatever is in the character's name", () => {
+    const prompt = buildSceneVisualPrompt({ character: { name: "Mira (night" }, scene: "[Time: past midnight]\n[Place: the attic room]\n[Mira (night: by the window]" });
+    expect(prompt).toContain("location: the attic room,");
+    expect(prompt).not.toContain("]");
+    expect(prompt).toContain("by the window");
+  });
+
   it("extracts universe details and narrative action in asterisks", () => {
     const universe = {
       name: "Aethelgard",
@@ -375,10 +382,10 @@ describe("ImageGenModal UI component", () => {
       />
     );
 
-    expect(document.body.textContent).toContain("Visualize Scene");
+    expect(document.body.textContent).toContain("Picture this");
     expect(host.textContent).toContain("Provider");
     expect(host.querySelector("select").value).toBe("ai_horde");
-    expect(host.textContent).toContain("Aspect Ratio");
+    expect(host.textContent).toContain("Shape");
 
     const textarea = host.querySelector("textarea");
     expect(textarea).toBeDefined();
@@ -415,7 +422,7 @@ describe("ImageGenModal UI component", () => {
 
     // Find Generate button
     const buttons = Array.from(host.querySelectorAll("button"));
-    const genBtn = buttons.find((b) => b.textContent.includes("Generate Art"));
+    const genBtn = buttons.find((b) => b.textContent.includes("Make the picture"));
     expect(genBtn).toBeDefined();
 
     await act(async () => {
@@ -425,13 +432,13 @@ describe("ImageGenModal UI component", () => {
     await flush();
 
     // Verify generated image preview rendered
-    const img = host.querySelector('img[alt="Generated scene"]');
+    const img = host.querySelector('img[alt="The picture that was made"]');
     expect(img).toBeDefined();
     expect(img.getAttribute("src")).toBe(mockImageUri);
 
     // Verify action buttons appear
     const sendBtn = Array.from(host.querySelectorAll("button")).find((b) =>
-      b.textContent.includes("Send to Chat")
+      b.textContent.includes("Send to chat")
     );
     expect(sendBtn).toBeDefined();
 
@@ -461,7 +468,7 @@ describe("ImageGenModal UI component", () => {
     );
 
     const buttons = Array.from(host.querySelectorAll("button"));
-    const genBtn = buttons.find((b) => b.textContent.includes("Generate Art"));
+    const genBtn = buttons.find((b) => b.textContent.includes("Make the picture"));
 
     await act(async () => {
       genBtn.click();
@@ -572,18 +579,18 @@ describe("ChatPage Image Generation Integration", () => {
     const chatImg = host.querySelector('img[src="data:image/png;base64,mockLibraryScene"]');
     expect(chatImg).toBeDefined();
 
-    // the composer's + menu, then Picture the scene
+    // the composer's + menu, then Picture this
     await act(async () => host.querySelector('button[aria-label="More options"]').click());
     await flush();
-    const vizRow = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Picture the scene"));
+    const vizRow = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Picture this"));
     expect(vizRow).toBeDefined();
     await act(async () => vizRow.click());
     await flush();
 
     // Verify modal is open and prefilled with extracted character appearance
-    expect(document.body.textContent).toContain("Visualize Scene");
-    expect(document.body.textContent).toContain("Scene Visual Prompt");
-    const promptInput = document.body.querySelector('textarea[placeholder*="Describe the character"]');
+    expect(document.body.textContent).toContain("Picture this");
+    expect(document.body.textContent).toContain("What to show");
+    const promptInput = document.body.querySelector('textarea[placeholder^="The character"]');
     expect(promptInput).toBeDefined();
     expect(promptInput.value).toContain("silver hair");
     expect(promptInput.value).toContain("emerald eyes");
@@ -631,7 +638,7 @@ describe("ChatPage Image Generation Integration", () => {
     await flush();
 
     // Verify modal opened with the custom prompt from /imagine
-    const modalPrompt = document.body.querySelector('textarea[placeholder*="Describe the character"]');
+    const modalPrompt = document.body.querySelector('textarea[placeholder^="The character"]');
     expect(modalPrompt).toBeDefined();
     expect(modalPrompt.value).toBe("magical clocktower in the clouds");
   });
@@ -641,11 +648,11 @@ describe("ChatPage Image Generation Integration", () => {
    const fetch = vi.fn(async () => new Response(JSON.stringify({ data: [{ b64_json: "AAAA" }] }), { status: 200 }));
    vi.stubGlobal("fetch", fetch);
    await mount(<ImageGenModal open onClose={() => {}} initialPrompt="A room" settings={{ providers: [{ preset: "openai", key: "saved-key" }], imageGen: { provider: "openai", model: "dall-e-3" } }} />);
-   await act(async () => Array.from(host.querySelectorAll("button")).find((b) => b.textContent.includes("Generate Art")).click());
+   await act(async () => Array.from(host.querySelectorAll("button")).find((b) => b.textContent.includes("Make the picture")).click());
    await flush();
    expect(fetch).toHaveBeenCalled();
    expect(fetch.mock.calls[0][1].headers.Authorization).toBe("Bearer saved-key");
    expect(JSON.parse(fetch.mock.calls[0][1].body).model).toBe("dall-e-3");
-   expect(host.querySelector('img[alt="Generated scene"]')).toBeTruthy();
+   expect(host.querySelector('img[alt="The picture that was made"]')).toBeTruthy();
    vi.unstubAllGlobals();
  });

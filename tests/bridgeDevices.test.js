@@ -60,3 +60,15 @@ it('lets an approved device come over the tailnet and home again, and nowhere el
   access.decide(away.id, 'approve');
   expect(access.authorize('c'.repeat(64), '', '192.168.1.0/24')).toBe(away.id);
 });
+
+it('limits how often one website on this computer may ask, not Nova or other origins', () => {
+  const { access, expire } = setup();
+  let n = 0;
+  const ask = (origin, opts) => access.request({ token: (++n).toString(16).padStart(64, '0') }, 'localhost', origin, opts);
+  for (let i = 0; i < 5; i++) ask('https://evil.example');
+  expect(() => ask('https://evil.example')).toThrow(/Too many/);
+  expect(ask('capacitor://localhost').origin).toBe('capacitor://localhost');
+  for (let i = 0; i < 8; i++) expect(ask('http://127.0.0.1:47615', { auto: true }).status).toBe('approved');
+  expire();
+  expect(ask('https://evil.example').status).toBe('pending');
+});

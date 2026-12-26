@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ImageIcon, MessageSquare, PenLine, Volume2 } from "lucide-react";
 import { ModelPicker } from "./models.jsx";
-import { Button, Modal, PickRow } from "./ui.jsx";
+import { Block, Button, Modal, PickRow, Row } from "./ui.jsx";
 import { useLocalServers } from "./LocalServer.jsx";
 import { activeModel, shownModel, writerModelOf, writerModelPatch } from "../lib/api.js";
 import { activeProvider } from "../lib/providers.js";
@@ -17,18 +17,6 @@ import { DEFAULT_IMAGE_GEN, DEFAULT_VOICE_SETTINGS } from "../lib/data.js";
    the same picker, with the same search, favourites and availability. What
    is not set follows the chat, or the device.
    ============================================================ */
-
-/* One line: icon, what it is for, its name, and the button to change it. */
-function Row({ icon: Icon, label, onOpen, children }) {
-  return (
-    <div className="flex items-center gap-2.5 min-h-10">
-      <Icon size={16} strokeWidth={1.6} className="shrink-0 text-zinc-400" aria-label={label} />
-      <span className="text-[11px] text-zinc-500 w-16 shrink-0">{label}</span>
-      <div className="min-w-0 flex-1 text-sm text-zinc-100 truncate">{children}</div>
-      {onOpen && <Button size="sm" variant="ghost" onClick={onOpen} aria-label={`Change ${label}`}>Change</Button>}
-    </div>
-  );
-}
 
 /* where pictures or voice come from: one list, like the model pickers */
 function SourcePicker({ title, choices, value, onPick, onClose }) {
@@ -64,18 +52,16 @@ export function ModelRoles({ settings, onChange }) {
   const close = () => setOpen(null);
 
   return (
-    <div className="space-y-1 p-4 sm:p-5 nv-block">
-      <h3 className="nv-label pb-1">Models used</h3>
-      <Row icon={MessageSquare} label="Chat" onOpen={() => setOpen("chat")}>{chat || "Not chosen"}</Row>
-      <Row icon={PenLine} label="Writer" onOpen={() => setOpen("writer")}>
-        {writerOwn ? <>{writer} <button className="text-[11px] text-zinc-500 underline underline-offset-2 ml-1" onClick={() => onChange(writerModelPatch(settings, ""))}>reset</button></> : "Same as chat"}
-      </Row>
-      <Row icon={ImageIcon} label="Pictures" onOpen={() => setOpen("image-source")}>
-        {imageChoice ? imageChoice.label + (imageSaved && image.model ? ` · ${image.model}` : "") : "Removed provider"}
-      </Row>
-      <Row icon={Volume2} label="Voice" onOpen={() => setOpen("speech-source")}>
-        {voiceChoices.some((c) => c.id === voiceSource) ? voiceChoices.find((c) => c.id === voiceSource).label + (voiceSaved && voice.model ? ` · ${voice.model}` : "") : "Removed provider"}
-      </Row>
+    <>
+      <Block title="Models used">
+        <Row icon={MessageSquare} label="Chat" value={chat || "Not chosen"} onClick={() => setOpen("chat")} />
+        <Row icon={PenLine} label="Writer" value={writerOwn ? writer : "Same as chat"} onClick={() => setOpen("writer")}
+          trailing={writerOwn && <Button size="sm" variant="ghost" onClick={() => onChange(writerModelPatch(settings, ""))}>Reset</Button>} />
+        <Row icon={ImageIcon} label="Pictures" onClick={() => setOpen("image-source")}
+          value={imageChoice ? imageChoice.label + (imageSaved && image.model ? ` · ${image.model}` : "") : "Removed provider"} />
+        <Row icon={Volume2} label="Voice" onClick={() => setOpen("speech-source")}
+          value={voiceChoices.some((c) => c.id === voiceSource) ? voiceChoices.find((c) => c.id === voiceSource).label + (voiceSaved && voice.model ? ` · ${voice.model}` : "") : "Removed provider"} />
+      </Block>
 
       {open === "image-source" && (
         <SourcePicker title="Pictures from" choices={imageChoices(settings)} value={image.provider} onClose={close}
@@ -111,6 +97,6 @@ export function ModelRoles({ settings, onChange }) {
           onPick={(id) => onChange({ voice: { ...voice, model: id } })}
         />
       )}
-    </div>
+    </>
   );
 }

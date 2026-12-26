@@ -1,9 +1,14 @@
 import { useEffect, useState } from "react";
 import { Volume2, VolumeX } from "lucide-react";
-import { AccBtn, Field, Slider, ToggleRow, TextInput, inputCls } from "./ui.jsx";
+import { Button, Field, ToggleRow, TextInput } from "./ui.jsx";
+import { SelectRow, StopsRow } from "./SettingRows.jsx";
 import { OPENAI_VOICES, getVoices, isSpeaking, loadVoices, sourceOfVoice, speak, speechChoices, speechOptions, speechProblem, stopSpeech } from "../lib/tts.js";
 import { DEFAULT_VOICE_SETTINGS } from "../lib/data.js";
 
+const RATES = [["0.5x", .5], ["Slow", .8], ["Normal", 1], ["Fast", 1.2], ["1.5x", 1.5], ["2x", 2]].map(([label, value]) => ({ label, value }));
+const PITCHES = [["Lowest", .5], ["Low", .8], ["Normal", 1], ["High", 1.2], ["Higher", 1.5], ["Highest", 2]].map(([label, value]) => ({ label, value }));
+
+/* Rows for a Block: where the voice comes from, which one, and how it reads */
 export function VoiceSection({ voiceSettings, providers = [], onChange }) {
   const vs = { ...DEFAULT_VOICE_SETTINGS, ...(voiceSettings || {}) };
   const source = sourceOfVoice(vs);
@@ -53,76 +58,36 @@ export function VoiceSection({ voiceSettings, providers = [], onChange }) {
     });
   };
 
+  const field = (label, key, props) => <Field label={label}><TextInput value={vs[key] || ""} onChange={(e) => onChange({ ...vs, [key]: e.target.value })} {...props} /></Field>;
   return (
-    <div className="space-y-3.5">
-      <div>
-        <select
-          aria-label="Voice from"
-          value={choices.some((c) => c.id === source) ? source : ""}
-          onChange={(e) => onChange({ ...vs, source: e.target.value, voice: "", model: "" })}
-          className={inputCls + " cursor-pointer"}
-        >
-          {!choices.some((c) => c.id === source) && <option value="">Removed provider</option>}
-          {choices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-        </select>
-      </div>
-      {source === "custom" && <><Field label="Speech address"><TextInput value={vs.endpoint || ""} onChange={(e) => onChange({ ...vs, endpoint: e.target.value })} placeholder="https://…/v1/audio/speech" /></Field><Field label="API key"><TextInput type="password" value={vs.apiKey || ""} onChange={(e) => onChange({ ...vs, apiKey: e.target.value })} /></Field><Field label="Model"><TextInput value={vs.model || ""} onChange={(e) => onChange({ ...vs, model: e.target.value })} placeholder="tts-1" /></Field><Field label="Voice"><TextInput value={vs.voice || ""} onChange={(e) => onChange({ ...vs, voice: e.target.value })} placeholder="alloy" /></Field></>}
-      {saved && <Field label="Voice">
-        <select value={vs.voice || "alloy"} onChange={(e) => onChange({ ...vs, voice: e.target.value })} className={inputCls + " cursor-pointer"}>
-          {OPENAI_VOICES.map((v) => <option key={v} value={v}>{v[0].toUpperCase() + v.slice(1)}</option>)}
-        </select>
-      </Field>}
-      {source === "system" && <Field label="Voice">
-        <select
-          value={vs.voice || ""}
-          onChange={(e) => onChange({ ...vs, voice: e.target.value })}
-          className={inputCls + " cursor-pointer"}
-        >
-          <option value="">Default system voice</option>
-          {shownVoices.map((v) => (
-            <option key={v.voiceURI || v.name} value={v.name}>
-              {v.name} {v.lang ? `(${v.lang})` : ""}
-            </option>
-          ))}
-        </select>
-      </Field>}
-
-      <Slider
-        label="Speech rate"
-        value={vs.rate ?? 1.0}
-        min={0.5}
-        max={2.0}
-        step={0.1}
-        onChange={(v) => onChange({ ...vs, rate: Math.round(v * 10) / 10 })}
-        fmt={(v) => `${Number(v).toFixed(1)}x`}
-      />
-
-      {source === "system" && <Slider
-        label="Speech pitch"
-        value={vs.pitch ?? 1.0}
-        min={0.5}
-        max={2.0}
-        step={0.1}
-        onChange={(v) => onChange({ ...vs, pitch: Math.round(v * 10) / 10 })}
-        fmt={(v) => `${Number(v).toFixed(1)}x`}
-      />}
-
+    <>
+      <SelectRow label="Voice from" value={choices.some((c) => c.id === source) ? source : ""} onChange={(id) => onChange({ ...vs, source: id, voice: "", model: "" })}
+        options={[...(choices.some((c) => c.id === source) ? [] : [{ value: "", label: "Removed provider" }]), ...choices.map((c) => ({ value: c.id, label: c.label }))]} />
+      {source === "custom" && (
+        <div className="nv-set-pad">
+          {field("Speech address", "endpoint", { placeholder: "https://…/v1/audio/speech" })}
+          {field("API key", "apiKey", { type: "password" })}
+          {field("Model", "model", { placeholder: "tts-1" })}
+          {field("Voice", "voice", { placeholder: "alloy" })}
+        </div>
+      )}
+      {saved && <SelectRow label="Voice" value={vs.voice || "alloy"} onChange={(voice) => onChange({ ...vs, voice })} options={OPENAI_VOICES.map((v) => ({ value: v, label: v[0].toUpperCase() + v.slice(1) }))} />}
+      {source === "system" && <SelectRow label="Voice" value={vs.voice || ""} onChange={(voice) => onChange({ ...vs, voice })}
+        options={[{ value: "", label: "Default system voice" }, ...shownVoices.map((v) => ({ value: v.name, label: `${v.name}${v.lang ? ` (${v.lang})` : ""}` }))]} />}
+      <StopsRow label="Speech rate" stops={RATES} value={vs.rate ?? 1} onChange={(rate) => onChange({ ...vs, rate })} />
+      {source === "system" && <StopsRow label="Speech pitch" stops={PITCHES} value={vs.pitch ?? 1} onChange={(pitch) => onChange({ ...vs, pitch })} />}
       <ToggleRow
         title="Dialogue only"
         sub="Skip narration"
         on={Boolean(vs.dialogueOnly)}
         onClick={() => onChange({ ...vs, dialogueOnly: !vs.dialogueOnly })}
       />
-
-      <AccBtn
-        type="button"
-        onClick={handleTest}
-        className="w-full"
-        icon={testing ? VolumeX : Volume2}
-      >
-        {testing ? "Stop preview" : "Test voice"}
-      </AccBtn>
-      {(problem || noEngine) && <p role="alert" className="text-[11px] text-red-400 leading-relaxed">{problem || speechProblem()}</p>}
-    </div>
+      <div className="nv-set-pad">
+        <div className="nv-set-actions">
+          <Button onClick={handleTest} icon={testing ? VolumeX : Volume2}>{testing ? "Stop preview" : "Test voice"}</Button>
+        </div>
+        {(problem || noEngine) && <p role="alert" className="nv-form-error">{problem || speechProblem()}</p>}
+      </div>
+    </>
   );
 }

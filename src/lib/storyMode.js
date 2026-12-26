@@ -34,7 +34,7 @@ export const STORY_AUTO = [
   { id: 3, label: "3" },
   { id: 5, label: "5" },
 ];
-export const DEFAULT_STORY_SETTINGS = Object.freeze({ length: 200, temperature: 0.9, autoContinue: 0, suggest: false, textSize: 16 });
+export const DEFAULT_STORY_SETTINGS = Object.freeze({ length: 200, temperature: 0.9, autoContinue: 0, suggest: false, textSize: 17 });
 export const STORY_TEXT_SIZE = Object.freeze({ min: 13, max: 26 });
 /* a suggestion is a few words, never a paragraph */
 export const SUGGEST_TOKENS = 30;

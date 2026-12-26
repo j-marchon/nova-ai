@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applySync, chatStamps, mergeLibrary, replaceLibrary, syncEndpoint, syncSettings } from "../src/lib/sync.js";
+import { applySync, chatStamps, mergeLibrary, replaceLibrary, syncEndpoint, syncNote, syncSettings } from "../src/lib/sync.js";
 import { backupParts, readBackup } from "../src/lib/backup.js";
 import { emptyData } from "../src/lib/data.js";
 import { newProvider } from "../src/lib/providers.js";
@@ -52,6 +52,48 @@ describe("syncing a library", () => {
     });
   });
 
+  describe("what only one device changed in a chat by hand", () => {
+    const synced = { id: "x", updatedAt: 50, messages: [{ id: "m1", role: "user", content: "first", at: 10 }], authorsNote: { text: "old note" }, memory: { summary: "old", at: 20 }, bookmarks: [] };
+    const seen = chatStamps([synced]);
+    const merge = (mine, theirs, s = seen) => mergeLibrary(lib({ chats: [mine] }), lib({ chats: [theirs] }), s).patch.chats?.[0];
+    const wrote = { ...synced, updatedAt: 70, messages: [...synced.messages, { id: "d", role: "assistant", content: "more", at: 70 }] };
+    const phone = { ...synced, authorsNote: { text: "new note" }, memory: { summary: "corrected", at: 60 }, bookmarks: [{ id: "b", messageId: "m1" }], personaId: "p2" };
+
+    it("the note, memory, bookmarks and persona survive a merge with a chat written in elsewhere", () => {
+      for (const out of [merge(phone, wrote), merge(wrote, phone)]) {
+        expect(out).toMatchObject({ authorsNote: { text: "new note" }, memory: { summary: "corrected" }, bookmarks: [{ id: "b" }], personaId: "p2", updatedAt: 70 });
+        expect(out.messages.map((m) => m.id)).toEqual(["m1", "d"]);
+      }
+    });
+
+    it("they reach the other device when nothing else changed, and Chats keeps its order", () => {
+      expect(merge(synced, phone)).toMatchObject({ authorsNote: { text: "new note" }, updatedAt: 50 });
+      expect(merge(phone, synced)).toBeUndefined();
+      /* cleared on one device: stays cleared */
+      const { personaId, ...cleared } = phone;
+      expect(merge(phone, cleared, chatStamps([phone]))).not.toHaveProperty("personaId");
+    });
+
+    it("changed on both: the newer memory, and the bookmarks of both", () => {
+      const other = { ...wrote, memory: { summary: "older one", at: 55 }, bookmarks: [{ id: "c", messageId: "d" }] };
+      const out = merge({ ...phone, updatedAt: 60 }, other);
+      expect(out.memory.summary).toBe("corrected");
+      expect(out.bookmarks.map((b) => b.id).sort()).toEqual(["b", "c"]);
+    });
+
+    it("an edited message: the edit shows; edited on both, the older wording is a version of it", () => {
+      const edited = (text, at, chatAt) => ({ ...synced, updatedAt: chatAt, messages: [{ ...synced.messages[0], content: text, editedAt: at }] });
+      const alone = merge(edited("by hand", 60, 60), wrote);
+      expect(alone.messages[0]).toMatchObject({ content: "by hand" });
+      expect(alone.messages[0]).not.toHaveProperty("swipes");
+      expect(alone.messages).toHaveLength(2);
+      const both = merge(edited("phone", 65, 65), edited("desktop", 60, 70));
+      expect(both.messages[0]).toMatchObject({ content: "phone", swipeIdx: 1 });
+      expect(both.messages[0].swipes.map((v) => v.text)).toEqual(["desktop", "phone"]);
+      expect(merge(edited("desktop", 60, 70), both, chatStamps([edited("desktop", 60, 70)]))).toEqual(both);
+    });
+  });
+
   it("keeps this device's copy when neither says when it changed", () => {
     const { patch } = mergeLibrary(lib({ personas: [{ id: "p", name: "Mine" }] }), lib({ personas: [{ id: "p", name: "Theirs" }] }));
     expect(patch).toEqual({});
@@ -79,7 +121,7 @@ describe("syncing settings", () => {
   it("takes the copy's settings and response styles, keeps this device's Bridge, UI size and switches", () => {
     const here = { ...structuredClone(emptyData), settings: { ...emptyData.settings, providers: [bridgeHere], activeProvider: "br-phone", syncRev: 4, dailyBackup: true, customStyles: [{ id: "s-mine", name: "Mine" }] }, appearance: { ...emptyData.appearance, uiScale: 1.2 } };
     const or = { ...newProvider("openrouter"), id: "or", key: "sk-sent", model: "x/y:free" };
-    const there = { ...structuredClone(emptyData), username: "Ana", settings: { ...emptyData.settings, providers: [or, bridgeThere], activeProvider: "br-pc", syncRev: 9, dailyBackup: false, stylePreset: "custom", customStyles: [{ id: "s-theirs", name: "Theirs" }], customStyleId: "s-theirs" }, appearance: { ...emptyData.appearance, skin: "minimal", uiScale: 0.9 } };
+    const there = { ...structuredClone(emptyData), username: "Ana", settings: { ...emptyData.settings, providers: [or, bridgeThere], activeProvider: "br-pc", syncRev: 9, dailyBackup: false, stylePreset: "custom", customStyles: [{ id: "s-theirs", name: "Theirs" }], customStyleId: "s-theirs" }, appearance: { ...emptyData.appearance, skin: "aero", uiScale: 0.9 } };
     const out = applySync(here, there, "merge");
     expect(out.settings.providers.map((p) => p.id)).toEqual(["or", "br-phone"]);
     expect(out.settings.providers.find((p) => p.id === "br-phone").key).toBe("phone-device-key");
@@ -89,9 +131,37 @@ describe("syncing settings", () => {
     expect(out.settings.dailyBackup).toBe(true);
     expect(out.settings.customStyles.map((x) => x.id)).toEqual(["s-theirs", "s-mine"]);
     expect(out.settings.customStyleId).toBe("s-theirs");
-    expect(out.appearance).toMatchObject({ skin: "minimal", uiScale: 1.2 });
+    expect(out.appearance).toMatchObject({ skin: "aero", uiScale: 1.2 });
     expect(out.username).toBe("Ana");
     expect(applySync(here, there, "replace").settings.customStyles.map((x) => x.id)).toEqual(["s-theirs"]);
+  });
+
+  it("keeps what was changed here since the last sync, through every merge until it is sent", () => {
+    const start = { ...structuredClone(emptyData), username: "Ana", settings: { ...emptyData.settings, bannedPhrases: "", temperature: 1, customStyles: [{ id: "s", name: "v1" }, { id: "t", name: "t1" }], quickReplies: [{ id: "q0" }] } };
+    const here = { ...start, settings: { ...start.settings, ...syncNote(start) } };
+    const set = (d, settings, more) => ({ ...d, ...more, settings: { ...d.settings, ...settings } });
+    const phone = set(here, { bannedPhrases: "ozone", customStyles: [{ id: "s", name: "v2" }, { id: "t", name: "t1" }], quickReplies: [{ id: "q0" }, { id: "q1" }], authorNotePresets: [{ id: "n", name: "N", text: "x" }] }, { appearance: { ...start.appearance, accent: "#123456" } });
+    const desktop = set(start, { temperature: 0.5, customStyles: [{ id: "s", name: "v1" }, { id: "t", name: "t2" }] });
+    const check = (out) => {
+      expect(out.settings).toMatchObject({ bannedPhrases: "ozone", temperature: 0.5 });
+      expect(out.settings.customStyles.map((x) => x.name)).toEqual(["v2", "t2"]);
+      expect(out.settings.quickReplies.map((x) => x.id)).toEqual(["q0", "q1"]);
+      expect(out.settings.authorNotePresets).toHaveLength(1);
+      expect(out.appearance.accent).toBe("#123456");
+    };
+    const once = { ...phone, ...applySync(phone, desktop, "merge") };
+    check(once);
+    check(applySync(once, desktop, "merge"));
+    /* sent: from then on the copy's newer value counts */
+    const sent = set(once, syncNote(once));
+    expect(applySync(sent, set(once, { bannedPhrases: "tapestry" }), "merge").settings.bannedPhrases).toBe("tapestry");
+    expect(applySync(phone, desktop, "replace").settings).toMatchObject({ bannedPhrases: "", temperature: 0.5 });
+    /* an entry saved later wins, whichever device it is on */
+    const styled = (updatedAt, name) => set(start, { customStyles: [{ id: "s", name, updatedAt }] });
+    expect(applySync(styled(5, "mine"), styled(3, "theirs")).settings.customStyles[0].name).toBe("mine");
+    expect(applySync(styled(3, "mine"), styled(5, "theirs")).settings.customStyles[0].name).toBe("theirs");
+    /* no key ends up in the note */
+    expect(JSON.stringify(syncNote(set(start, { providers: [{ id: "or", key: "sk-secret" }] })))).not.toContain("sk-secret");
   });
 
   it("never blanks a key the copy was sent without", () => {

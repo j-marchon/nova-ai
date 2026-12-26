@@ -231,6 +231,66 @@ export function characterFromCard(fields, avatar, source, background) {
   };
 }
 
+/* ---------- the same card again ----------
+
+   A newer copy of a card you have goes into the one you have: same id, so its
+   chats stay. The version it replaces is kept on it, in `versions`. */
+const CARD_OPTIONAL = ["tagline", "characterVersion", "lorebook", "depthPrompt", "regexScripts", "tags", "creator", "creatorNotes", "source"];
+const KEPT_VERSIONS = 3;
+const folded = (s) => String(s || "").trim().toLowerCase();
+
+/* The character a card was imported as before: the same Chub card, or the same
+   name with no sign of another maker. */
+export function earlierCard(characters, fresh) {
+  const path = (c) => (c.source?.kind === "chub" ? c.source.fullPath : null);
+  return (path(fresh) && characters.find((c) => path(c) === path(fresh)))
+    || characters.find((c) => c.importedAt && folded(c.name) === folded(fresh.name)
+      && (!c.creator || !fresh.creator || folded(c.creator) === folded(fresh.creator))
+      && !(path(c) && path(fresh)))
+    || null;
+}
+
+/* what a card says, without ids and without what is switched on or off here */
+const saysOf = (c) => JSON.stringify([
+  characterCardJson({ ...c, sprites: null, regexScripts: (c.regexScripts || []).map((x) => ({ ...x, id: "", disabled: false })) }),
+  c.avatar || "",
+]);
+export const sameCard = (a, b) => saysOf(a) === saysOf(b);
+
+/* a character as it stands, without its past and its own model */
+function snapshot(c) {
+  const { versions: _past, use: _use, ...card } = c;
+  return { at: Date.now(), card };
+}
+
+/* the picture an import put behind the chat, and nothing done to it since */
+const onlyImportedBg = (bgs) => bgs?.length === 1 && bgs[0].opacity === IMPORT_BG_OPACITY && bgs[0].scale === 1 && !bgs[0].nx && !bgs[0].ny;
+
+export function updateCard(old, fresh) {
+  const rest = Object.fromEntries(Object.entries(old).filter(([k]) => !CARD_OPTIONAL.includes(k)));
+  const mine = greetingsOf(old);
+  /* a chat remembers its opening by id */
+  const greetings = fresh.greetings.map((g) => { const was = mine.find((x) => x.text === g.text); return was ? { ...g, id: was.id } : g; });
+  return {
+    ...rest,
+    ...fresh,
+    id: old.id,
+    greetings,
+    ...(fresh.lorebook && old.lorebook?.id ? { lorebook: { ...fresh.lorebook, id: old.lorebook.id } } : {}),
+    avatar: fresh.avatar || old.avatar || "",
+    sprites: Object.keys(fresh.sprites || {}).length ? fresh.sprites : old.sprites || {},
+    theme: old.theme && fresh.theme?.bgs?.length && onlyImportedBg(old.theme.bgs) ? { ...old.theme, bgs: fresh.theme.bgs } : old.theme || fresh.theme,
+    versions: [snapshot(old), ...(old.versions || [])].slice(0, KEPT_VERSIONS),
+  };
+}
+
+/* An earlier version put back; the one it replaces takes its place among them. */
+export function restoreCard(c, i) {
+  const back = c.versions?.[i];
+  if (!back) return c;
+  return { ...back.card, id: c.id, ...(c.use ? { use: c.use } : {}), versions: [snapshot(c), ...c.versions.filter((_, k) => k !== i)] };
+}
+
 /* Avatars are stored larger for imports than for hand-made characters
    (220px), because the big card view shows them at close to full width. */
 export const CARD_AVATAR_PX = 640;

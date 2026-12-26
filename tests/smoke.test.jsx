@@ -9,7 +9,7 @@ import { IDBFactory } from "fake-indexeddb";
 import App from "../src/App.jsx";
 import { ChatPage } from "../src/pages/ChatPage.jsx";
 import { CreatePage } from "../src/pages/CreatePage.jsx";
-import { HistoryPage } from "../src/pages/HistoryPage.jsx";
+import { ChatsList } from "./chatsList.jsx";
 import { SettingsPage } from "../src/pages/SettingsPage.jsx";
 import { CharacterForm, PersonaForm, UniverseForm } from "../src/components/forms.jsx";
 import { LorebookForm } from "../src/components/LorebookForm.jsx";
@@ -118,9 +118,10 @@ const byLabel = (label) => host.querySelector(`[aria-label="${label}"]`);
 /* by label anywhere on the page: a sheet opened from a menu is drawn at
    the app root, outside the chat */
 const docLabel = (label) => document.querySelector(`[aria-label="${label}"]`);
-/* Nova Scope's button, in the composer's island */
+/* the cast sheet, from the composer's + menu */
 const openScope = async () => {
-  await click(byLabel("Nova Scope"));
+  await click(byLabel("More options"));
+  await click([...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Nova Scope")));
 };
 const click = async (el) => {
   expect(el, "element to click").toBeTruthy();
@@ -148,17 +149,16 @@ describe("chat", () => {
     messages: [{ id: "m0", role: "assistant", content: "Hello, Ana." }],
   });
 
-  it("consolidates chat tools and persona in settings", async () => {
+  it("keeps the chat's settings and persona in one box, a tab each", async () => {
     await mount(<Harness initial={seed([chat()])} render={chatPage("k1")} />);
-    expect(byLabel("More")).toBeFalsy();
     expect(byLabel("Change persona")).toBeFalsy();
     await click(byLabel("Chat settings"));
-    for (const label of ["Persona", "Look", "Memory", "Quick tweaks", "Bookmarks", "Tokens"]) {
+    for (const label of ["General", "Memory", "Lorebooks", "Instructions", "Look", "Bookmarks", "Token use", "Rename", "Export"]) {
       expect(row(label)).toBeTruthy();
     }
     expect(row("Author's note")).toBeFalsy();
     expect(textOf()).not.toContain("Visual novel view");
-    /* the Persona tab is the persona list itself, not a button to one */
+    /* the persona list itself, not a button to one */
     expect(row("Change persona")).toBeFalsy();
     expect(row("New persona")).toBeTruthy();
     expect(document.body.textContent).not.toContain("Play as");
@@ -234,17 +234,17 @@ describe("chat", () => {
     expect(byLabel("Continue the story")).toBeTruthy();
   });
 
-  it("writes scene notes in the background and shows them under Memory in the chat settings", async () => {
+  it("writes scene notes in the background and shows them under Memory in the chat's panel", async () => {
     await mount(<Harness initial={seed([chat()])} render={chatPage("k1")} />);
     await type(host.querySelector("textarea"), "Hi");
     await click(byLabel("Send"));
     await flush();
     expect(Harness.data.chats[0].scene?.text).toMatch(/^Note \d$/);
     await click(byLabel("Chat settings"));
-    expect(textOf()).toContain("No personas yet. You play as yourself: Ana.");
-    await click([...host.querySelectorAll('button[aria-pressed]')].find((b) => b.textContent === "Memory"));
-    expect(textOf()).toContain("Story so far");
-    const notes = [...host.querySelectorAll("textarea")].map((t) => t.value);
+    expect(document.body.textContent).toContain("No personas yet. You play as yourself: Ana.");
+    await click(row("Memory"));
+    expect(document.body.textContent).toContain("Story so far");
+    const notes = [...document.querySelectorAll("textarea")].map((t) => t.value);
     expect(notes).toContain(Harness.data.chats[0].scene.text);
   });
 
@@ -274,7 +274,7 @@ describe("several of your characters in one chat", () => {
   });
   const pressed = (name) => [...host.querySelectorAll("button[aria-pressed]")].find((b) => b.textContent.trim() === name);
 
-  it("starts from Create → Group chat as a character chat with Scope on and the others linked", async () => {
+  it("starts from a card's Group chat with… as a character chat with Scope on and the others linked", async () => {
     act(() => root.unmount());
     const { saveData, loadData, resetStorageForTests: reset } = await import("../src/lib/storage.js");
     const d = seed([]);
@@ -284,12 +284,12 @@ describe("several of your characters in one chat", () => {
     root = createRoot(host);
     await act(async () => root.render(<App />));
     await flush();
-    await click([...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Group chat"));
-    const pick = (name) => [...host.querySelectorAll("button")].find((b) => b.textContent.endsWith(name));
-    await type(host.querySelector('input[placeholder="Named after its members if left empty"]'), "The Crew");
-    await click(pick("Mira"));
-    await click(pick("Tom"));
-    await click([...host.querySelectorAll("button")].find((b) => b.textContent === "Start group chat"));
+    await click(host.querySelector('[aria-label="Card options"]'));
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Group chat with")));
+    await type(document.querySelector('input[aria-label="Group name"]'), "The Crew");
+    /* the card it was opened from is already in it */
+    await click([...document.querySelectorAll('[role="dialog"] button[aria-pressed="false"]')].find((b) => b.textContent.includes("Tom")));
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent === "Start with 2"));
     /* no persona: the name for this chat is asked first */
     await type(document.querySelector("input[aria-label='Your name']"), "Ana");
     await click([...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Use"));
@@ -361,11 +361,11 @@ describe("several of your characters in one chat", () => {
   });
 
   it("lists the chat under its title, or everyone's names, with no button that opens a list", async () => {
-    await mount(<Harness initial={seed([ensemble({ title: "The Crew" }), ensemble({ id: "g2" })])} render={(data, update) => <HistoryPage data={data} update={update} openChat={() => {}} />} />);
+    await mount(<Harness initial={seed([ensemble({ title: "The Crew" }), ensemble({ id: "g2" })])} render={(data, update) => <ChatsList data={data} update={update} />} />);
     expect(textOf()).toContain("The Crew");
     expect(textOf()).toContain("Mira, Tom");
     expect(host.querySelectorAll('button[aria-label*="more:"]')).toHaveLength(0);
-    expect(host.querySelectorAll('[data-scope="1"]')).toHaveLength(2);
+    expect(host.querySelectorAll(".nv-chat-row")).toHaveLength(2);
   });
 
   it("lets a universe's characters or its narration lead, with Scope off", async () => {
@@ -373,7 +373,8 @@ describe("several of your characters in one chat", () => {
     await mount(<Harness initial={seed([u])} render={chatPage("uu")} />);
     /* a universe has no strip: who leads is picked on the menu's World tab */
     const world = async () => {
-      await click(host.querySelector('[data-testid="hub-button"]'));
+      await click(byLabel("More options"));
+      await click(row("Stats and world"));
       await click(document.querySelector('[role="dialog"] [data-tab="world"]'));
     };
     await world();
@@ -398,7 +399,7 @@ describe("several of your characters in one chat", () => {
     };
     await mount(<Harness initial={seed([u])} render={chatPage("uu")} />);
     expect(host.querySelectorAll(".nv-msg")).toHaveLength(2);
-    expect([...host.querySelectorAll(".nv-voice")].map((v) => v.dataset.voice)).toEqual(["", "Elder"]);
+    expect([...host.querySelectorAll("[data-voice]")].map((v) => v.dataset.voice)).toEqual(["", "Elder"]);
     /* no strip of chips over the message box in a universe */
     expect(pressed("Rook")).toBeUndefined();
     expect(textOf()).not.toContain("**Elder:**");
@@ -465,49 +466,34 @@ describe("screens", () => {
   it("renders a universe chat", async () => {
     const u = { id: "uu", kind: "universe", universeId: "u1", personaId: "", createdAt: 1, updatedAt: 1, messages: [] };
     await mount(<Harness initial={seed([u])} render={chatPage("uu")} />);
-    expect(host.querySelector('[data-testid="hub-button"]')).toBeTruthy();
+    await click(byLabel("More options"));
+    expect(row("Stats and world")).toBeTruthy();
     expect(host.querySelector("textarea")).toBeTruthy();
-  });
-
-  it("starts a group from the Create page", async () => {
-    const started = [];
-    await mount(
-      <Harness
-        initial={seed([])}
-        render={(data, update) => (
-          <CreatePage data={data} update={update} onEdit={() => {}} startChat={() => {}} startGroupChat={(g) => started.push(g)} openChat={() => {}} />
-        )}
-      />
-    );
-    await click([...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Group chat"));
-    const pick = (name) => [...host.querySelectorAll("button")].find((b) => b.textContent.endsWith(name));
-    await click(pick("Mira"));
-    await click(pick("Tom"));
-    await click([...host.querySelectorAll("button")].find((b) => b.textContent === "Start group chat"));
-    await click([...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Cancel"));
-    expect(started[0].memberIds).toEqual(["c1", "c2"]);
   });
 
   it("renders Settings and the character form", async () => {
     await mount(<Harness initial={seed([])} render={(data, update) => <SettingsPage data={data} update={update} />} />);
-    await click([...host.querySelectorAll("button")].find((b) => b.textContent === "Memory"));
+    await click([...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Writing")));
     expect(textOf()).toContain("Story summary");
+    await click(byLabel("Back to Settings"));
+    await click([...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("About")));
     expect(textOf()).toContain(`Nova ${shortVersion(version)}`);
 
     await mount(<CharacterForm initial={mira} settings={emptyData.settings} onSave={() => {}} onSettings={() => {}} onClose={() => {}} />);
-    await click([...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Card instructions")));
-    expect([...host.querySelectorAll("textarea")].some((t) => t.value === "Run a heist.")).toBe(true);
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Instructions")));
+    expect([...document.querySelectorAll("textarea")].some((t) => t.value === "Run a heist.")).toBe(true);
   });
 
   it("boots the whole app from an empty database", async () => {
     await mount(<App />);
     await flush();
-    expect(textOf()).toContain("Create");
+    expect(textOf()).toContain("Library");
     expect(textOf()).toContain("Settings");
     expect(host.querySelector(".nv-nav-dock")).toBeTruthy();
     expect(host.querySelector(".nv-root").dataset.theme).toBe("dark");
     expect(host.querySelector(".nv-nav-brand")).toBeNull();
-    expect(host.querySelector('[aria-label="Browse Chub"]')).toBeTruthy();
+    await click([...document.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Add a character"));
+    expect(textOf()).toContain("Browse Chub");
   });
 });
 
@@ -523,16 +509,15 @@ describe("lorebooks", () => {
     messages: [{ id: "m0", role: "assistant", content: "Hello, Ana." }],
   });
 
-  it("attaches a book from the Memory sheet and sends a matched entry at the end only", async () => {
+  it("attaches a book from the Lorebooks page and sends a matched entry at the end only", async () => {
     const d = seed([chat()]);
     d.lorebooks = [worldBook];
     await mount(<Harness initial={d} render={chatPage("k1")} />);
     await click(byLabel("Chat settings"));
-    await click([...host.querySelectorAll('button[aria-pressed]')].find((b) => b.textContent === "Memory"));
-    expect(textOf()).toContain("Lorebooks");
-    await click([...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("World")));
+    await click(row("Lorebooks"));
+    await click([...document.querySelectorAll(".nv-chat-panel button")].find((b) => b.textContent.startsWith("World")));
     expect(Harness.data.chats[0].lorebookIds).toEqual(["lb1"]);
-    await click(byLabel("Close"));
+    await click(docLabel("Close"));
 
     await type(host.querySelector("textarea"), "Shall we go to the Vale?");
     await click(byLabel("Send"));
@@ -544,13 +529,13 @@ describe("lorebooks", () => {
   it("lets keywords be typed with commas and saves them as a list", async () => {
     let saved = null;
     await mount(<LorebookForm initial={null} onSave={(b) => { saved = b; }} onClose={() => {}} />);
-    await click([...document.querySelectorAll("button")].find((b) => b.textContent.includes("Add an entry")));
-    const keys = [...document.querySelectorAll("input")].find((i) => /Comma-separated/.test(i.placeholder));
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent === "New entry"));
+    const keys = [...document.querySelectorAll("input")].find((i) => i.placeholder.startsWith("Vale, "));
     await type(keys, "Vale, ");
     expect(keys.value).toBe("Vale, ");
     await type(keys, "Vale, the valley");
     await type([...document.querySelectorAll("textarea")][0], "Flooded.");
-    await click([...document.querySelectorAll("button")].find((b) => b.textContent === "Save lorebook"));
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent === "Save"));
     expect(saved.entries[0].keys).toEqual(["Vale", "the valley"]);
     expect(saved.name).toBe("Untitled lorebook");
   });
@@ -559,6 +544,7 @@ describe("lorebooks", () => {
     let closed = 0;
     await mount(<CharacterForm initial={mira} settings={emptyData.settings} onSave={() => {}} onSettings={() => {}} onClose={() => { closed += 1; }} />);
     await click([...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Lorebook")));
+    await click([...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("LorebookFacts")));
     expect(document.body.textContent).toContain("Mira lorebook");
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
     await flush();
@@ -578,9 +564,10 @@ describe("lorebooks", () => {
         )}
       />
     );
-    await click([...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Lorebooks")));
+    await click([...host.querySelectorAll("button")].find((b) => b.textContent === "Lorebooks"));
     expect(textOf()).toContain("1 entry");
-    expect(byLabel("Import lorebook")).toBeTruthy();
+    await click(byLabel("New lorebook"));
+    expect([...document.querySelectorAll("button")].some((b) => b.textContent === "Import a file")).toBe(true);
   });
 });
 
@@ -623,7 +610,16 @@ describe("video pictures", () => {
     expect(v.closest("[data-backdrop-layer]").style.opacity).toBe("0.4");
     /* cut for a screen of another shape (a phone's crop on a wide window): fitted in whole */
     await mount(<ChatBackdrop list={[{ image: vid, video: true, opacity: 0.4, aspect: here / 3 }]} seconds={20} />);
-    expect(host.querySelector("video").className).toContain("object-contain");
+    expect(host.querySelector("video").className).toContain("nv-backdrop-whole");
+
+    /* a still goes by its own shape, not the one noted for it, and is held back until that is known */
+    await mount(<ChatBackdrop list={[{ image: bg, opacity: 0.4, aspect: here }]} seconds={20} />);
+    const img = host.querySelector("img");
+    expect(img.parentElement.closest("[style*=hidden]")).toBeTruthy();
+    Object.defineProperty(img, "naturalWidth", { value: 100 }); Object.defineProperty(img, "naturalHeight", { value: 900 });
+    await act(async () => img.dispatchEvent(new Event("load")));
+    expect(host.querySelector(".nv-backdrop-tall")).toBeTruthy();
+    expect(host.querySelector(".nv-backdrop-wash")).toBeTruthy();
 
     await mount(<ChatBackdrop list={[{ image: vid, animated: true, t0: 1, t1: 3, opacity: 0.6, scale: 1, nx: 0, ny: 0 }]} seconds={20} />);
     v = host.querySelector("video");
@@ -649,10 +645,9 @@ describe("look and menus", () => {
 
   it("deletes a chat from its menu in the Chats list, with an undo", async () => {
     const c = { id: "k1", kind: "character", characterId: "c1", personaId: "", createdAt: 1, updatedAt: 1, messages: [] };
-    await mount(<Harness initial={seed([c])} render={(data, update) => <HistoryPage data={data} update={update} openChat={() => {}} />} />);
-    await click(byLabel("Chat options"));
-    expect(textOf()).toContain("Open chat");
-    await click([...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Delete chat")));
+    await mount(<Harness initial={seed([c])} render={(data, update) => <ChatsList data={data} update={update} />} />);
+    await click(byLabel("Options for Mira"));
+    await click([...document.querySelectorAll("[role='menuitem'], [role='dialog'] button, button")].find((b) => b.textContent.startsWith("Delete chat")));
     expect(Harness.data.chats).toHaveLength(0);
     const { toasts } = await import("../src/lib/toast.js");
     await act(async () => toasts.get().at(-1).undo());
@@ -712,12 +707,13 @@ describe("look and menus", () => {
 
   it("switches the whole app to light mode from Appearance", async () => {
     await mount(<Harness initial={seed([])} render={(data, update) => <SettingsPage data={data} update={update} />} />);
-    await click([...host.querySelectorAll("button")].find((b) => b.textContent === "Look"));
-    await click([...host.querySelectorAll('[role="radio"]')].find((b) => b.textContent === "Light"));
+    await click([...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Look")));
+    const choose = (label, value) => act(async () => { const el = byLabel(label); el.value = value; el.dispatchEvent(new Event("change", { bubbles: true })); });
+    await choose("Theme", "light");
     expect(Harness.data.appearance.scheme).toBe("light");
     expect(textOf()).not.toContain("Film grain");
     expect(textOf()).not.toContain("Accent");
-    await click([...host.querySelectorAll('[role="radio"]')].find((b) => b.textContent === "Off"));
+    await choose("Motion", "off");
     expect(Harness.data.appearance.motion).toBe("off");
     expect(textOf()).not.toContain("Typeface");
     expect(textOf()).not.toContain("Corners");
@@ -742,9 +738,10 @@ describe("who replies", () => {
 describe("chats", () => {
   it("clears every chat after a confirmation", async () => {
     const c = { id: "k1", kind: "character", characterId: "c1", personaId: "", createdAt: 1, updatedAt: 1, messages: [] };
-    await mount(<Harness initial={seed([c, { ...c, id: "k2" }])} render={(data, update) => <HistoryPage data={data} update={update} openChat={() => {}} />} />);
-    await click(byLabel("Clear all chats"));
-    await click([...host.querySelectorAll("button")].find((b) => b.textContent === "Delete all"));
+    await mount(<Harness initial={seed([c, { ...c, id: "k2" }])} render={(data, update) => <ChatsList data={data} update={update} />} />);
+    await click(byLabel("All chats"));
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent === "Clear all chats"));
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent === "Delete all"));
     expect(Harness.data.chats).toHaveLength(0);
   });
 });
@@ -765,8 +762,9 @@ describe("card studio", () => {
     return Promise.resolve(new Response(stream, { status: 200 }));
   };
   const all = () => [...document.querySelectorAll("button")].map((b) => Object.assign(b, { t: b.textContent.trim() }));
-  const studioRow = () => all().find((b) => b.t.startsWith("Card studio"));
-  const studioPanel = () => document.querySelector('section[aria-label^="Card studio · "]');
+  const studioRow = () => all().find((b) => b.t.startsWith("Fill with AI"));
+  const studioPanel = () => document.querySelector('section[aria-label^="Fill with AI · "]');
+  const closeStudio = () => click(studioPanel().closest('[role="dialog"]').querySelector('[aria-label="Close"]'));
   const openStudio = async () => { if (!studioPanel()) await click(studioRow()); };
   const fullCharacter = { name: "Edda", tagline: "Old tagline", description: "A keeper.", personality: "Protective.", scenario: "A storm.", greetings: [{ label: "", text: "*Fog.* Who's there?" }], exampleDialogs: "{{user}}: Hi\n{{char}}: No." };
   const fullUniverse = { name: "Vale", tagline: "A valley", story: "A valley.", rules: "None.", greetings: [{ label: "", text: "*Mist.*" }], characters: [{ name: "Elder", description: "Old.", personality: "Kind" }], locations: [{ name: "Mill", description: "Loud." }] };
@@ -877,13 +875,14 @@ describe("card studio", () => {
     let saved;
     const initial = { name: "Vale", characters: Array.from({ length: 12 }, (_, i) => ({ id: `c${i}`, name: `Person ${i}` })), locations: [], greetings: [] };
     await mount(<UniverseForm initial={initial} existingCharacters={[]} settings={studioSettings()} onSave={c => { saved = c; }} onSettings={() => {}} onClose={() => {}}/>);
-    await click(all().find(b => b.t === "Characters"));
+    await click(all().find(b => b.t.startsWith("People")));
+    const people = () => document.querySelectorAll('section[aria-label="People"] .nv-ed-item-main');
     expect(document.body.textContent).toContain("Every character and place is sent with every reply");
-    expect(document.querySelectorAll('[aria-label="Remove character"]')).toHaveLength(12);
+    expect(people()).toHaveLength(12);
     expect(document.querySelectorAll("button:disabled")).toHaveLength(0);
     for (const label of ["Save", "New"]) expect(all().find(b => b.t === label).disabled).toBe(false);
     await click(all().find(b => b.t === "New"));
-    expect(document.querySelectorAll('[aria-label="Remove character"]')).toHaveLength(13);
+    expect(people()).toHaveLength(13);
     await click(all().find(b => b.t === "Save"));
     expect(saved.characters).toHaveLength(12);
   });
@@ -964,20 +963,19 @@ describe("card studio", () => {
     expect(saved.name).toBe("Edda");
   });
 
-  it.each(["Characters", "Places", "Look"])("opens an island universe job from %s without losing the form draft", async step => {
+  it.each(["People", "Places", "Look"])("opens an island universe job from %s without losing the form draft", async step => {
     await mount(<UniverseForm initial={null} existingCharacters={[]} settings={studioSettings()} onSave={() => {}} onSettings={() => {}} onClose={() => {}} />);
-    await type([...document.querySelectorAll("input")].find(el => el.placeholder.includes("Overwatch")), "My unsaved world");
+    await type([...document.querySelectorAll("input")].find(el => el.placeholder === "The Drowned City"), "My unsaved world");
     await click(all().find(b => b.t === step));
     await act(async () => {
       startActivity({ kind: "Card Studio", owner: { cardKind: "universes" } }).done({ name: "Generated world", story: "A valley.", characters: [], locations: [], greetings: [] });
       window.dispatchEvent(new CustomEvent("nova-card-studio", { detail: "universes" }));
     });
     await flush();
-    expect(studioPanel().getAttribute("aria-label")).toBe("Card studio · universe");
+    expect(studioPanel().getAttribute("aria-label")).toBe("Fill with AI · universe");
     expect(all().some((b) => b.t === "Use it")).toBe(true);
-    await click(studioRow());
-    await click(all().find(b => b.t === "World"));
-    expect([...document.querySelectorAll("input")].find(el => el.placeholder.includes("Overwatch")).value).toBe("My unsaved world");
+    await closeStudio();
+    expect([...document.querySelectorAll("input")].find(el => el.placeholder === "The Drowned City").value).toBe("My unsaved world");
   });
 
   it.each(["characters", "personas", "universes"])("reopens the pending and completed %s studio from the island", async (kind) => {
@@ -988,14 +986,16 @@ describe("card studio", () => {
       const sel = '[aria-label="Open Studio navigation"]';
       if (!document.querySelector(sel)) await click(document.querySelector(".nv-activity [aria-expanded]"));
       await click(document.querySelector(sel));
-      expect(studioPanel()?.getAttribute("aria-label")).toBe(`Card studio · ${AI_SCHEMAS[kind].label}`);
+      expect(studioPanel()?.getAttribute("aria-label")).toBe(`Fill with AI · ${AI_SCHEMAS[kind].label}`);
     };
     await openFromIsland();
     expect(all().some((b) => b.t === "Stop")).toBe(true);
     /* collapsed, the running job is back in the pill */
-    await click(studioRow());
+    await closeStudio();
     await openFromIsland();
     expect(all().some((b) => b.t === "Stop")).toBe(true);
+    /* form closed too: the result waits instead of going straight in */
+    await closeStudio();
     await click([...document.querySelectorAll('[aria-label="Close"]')].at(-1));
     await act(async () => h.done({ name: "Recovered draft" }));
     await openFromIsland();
@@ -1035,7 +1035,6 @@ describe("Nova Scope", () => {
   it("is a plain chat when off: no cast strip and nothing extra in the prompt", async () => {
     vi.stubGlobal("fetch", vi.fn(scripted(["Hello."])));
     await mount(<Harness initial={seed([chat()])} render={chatPage("k1")} />);
-    expect(byLabel("Nova Scope")).toBeTruthy();
     expect(byLabel("Step in")).toBeNull();
     await type(host.querySelector("textarea"), "Hi");
     await click(byLabel("Send"));
@@ -1046,7 +1045,6 @@ describe("Nova Scope", () => {
   it("opens the sheet from the button and switches on", async () => {
     await mount(<Harness initial={seed([chat()])} render={chatPage("k1")} />);
     await openScope();
-    expect(document.body.textContent).toContain("Your story, with everyone in it.");
     await click([...document.querySelectorAll('[role="radio"]')].find((b) => b.textContent === "Auto"));
     expect(Harness.data.chats[0].scope.mode).toBe("auto");
   });
@@ -1066,7 +1064,7 @@ describe("Nova Scope", () => {
     expect(lastNote(streamed()[0])).toContain("Elena: The bartender.");
     expect(lastNote(streamed()[0])).toContain("keep going among themselves");
     /* the reply: the host's opening line, then a bubble per voice */
-    expect([...host.querySelectorAll(".nv-voice")].map((v) => v.dataset.voice)).toEqual(["", "Elena", "Mira", "Elena"]);
+    expect([...host.querySelectorAll("[data-voice]")].map((v) => v.dataset.voice)).toEqual(["", "Elena", "Mira", "Elena"]);
     expect([...host.querySelectorAll(".nv-msg")].some((b) => b.textContent.includes("Don't encourage her.") && !b.textContent.includes("Sure."))).toBe(true);
   });
 
@@ -1102,11 +1100,9 @@ describe("Nova Scope", () => {
  describe("optional settings integration", () => {
    it("persists retrieval and translation options from the settings screen", async () => {
      await mount(<Harness initial={seed([])} render={(data, update) => <SettingsPage data={data} update={update} />} />);
-     const button = (text) => [...host.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
-     await click(button("Memory"));
+     await click([...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Writing")));
      await click([...host.querySelectorAll("button")].find((b) => b.textContent.includes("Recall")));
      expect(Harness.data.settings.ragOn).toBe(true);
-     await click(button("Replies"));
      await click([...host.querySelectorAll("button")].find((b) => b.textContent.includes("Translate new replies")));
      expect(Harness.data.settings.translateReplies).toBe(true);
      const select = byLabel("Translation language");

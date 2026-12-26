@@ -143,10 +143,11 @@ describe("activity island", () => {
     expect(host.querySelector(".nv-activity").className).toContain("z-[70]");
   });
 
-  it("shows a spinner arc while the percent is unknown", async () => {
+  it("shows the sign for the kind of work while the percent is unknown", async () => {
     await render(<Surface><ActivityIsland /></Surface>);
     await act(async () => { startActivity(meta); });
-    expect(host.querySelector("svg.nv-spin")).not.toBeNull();
+    expect(host.querySelector('.nv-dots[data-kind="write"]').children).toHaveLength(9);
+    expect(host.querySelector("circle[stroke-dasharray]")).toBeNull();
     expect(host.textContent).not.toContain("%");
   });
 
@@ -359,12 +360,12 @@ describe("swiping the island away", () => {
     expect(activity.get()).toHaveLength(3);
   });
 
-  it("resists a downward drag, springs back, and swallows the click that follows it", async () => {
+  it("is put away by a downward swipe too; a short drag springs back and swallows the click after it", async () => {
     const onOpen = vi.fn();
     await act(async () => { startActivity(meta); });
     await render(<Surface mode="off"><ActivityIsland onOpen={onOpen} canOpen={canOpen} /></Surface>);
     const main = host.querySelector(".nv-activity-main");
-    gesture(main, [[100, 20], [100, 30], [100, 200]]);
+    gesture(main, [[100, 20], [100, 30], [100, 34]]);
     expect(host.querySelector(".nv-activity")).not.toBeNull();
     expect(card().style.transform).toBe("");
     act(() => main.click());
@@ -373,6 +374,8 @@ describe("swiping the island away", () => {
     gesture(main, [[100, 20], [101, 21]]);
     act(() => main.click());
     expect(onOpen).toHaveBeenCalledTimes(1);
+    gesture(card(), [[100, 20], [100, 30], [100, 200]]);
+    expect(host.querySelector(".nv-activity")).toBeNull();
   });
 
   it("keeps the X: a press on it is not a drag, and it still cancels", async () => {

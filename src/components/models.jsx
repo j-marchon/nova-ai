@@ -1,13 +1,17 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowDownUp, Ban, Check, ChevronRight, CircleAlert, CircleCheck, RefreshCw, Search, Star, X } from "lucide-react";
-import { AccBtn, Button, Modal, Segmented, Skeleton, TextInput, ToggleRow, selStyle } from "./ui.jsx";
+import { ArrowDown, ArrowDownUp, ArrowUp, ChevronRight, RefreshCw, Search, Star, X } from "lucide-react";
+import { AccBtn, Button, Modal, Popover, Row, Skeleton, inputCls } from "./ui.jsx";
 import { activeModel, fetchOpenAIModels, fetchProviderModels, priceLabel, providerOf, savedProviderModels, sourceOf } from "../lib/api.js";
-import { activeProvider, isLocalProvider, patchProvider } from "../lib/providers.js";
+import { LOCAL_PRESETS, activeProvider, isLocalProvider, patchProvider } from "../lib/providers.js";
 import { forgetHealth, healthRev, loadHealth, peekHealth, retirement, subscribeHealth } from "../lib/modelHealth.js";
-
+import { cleanModelName, fetchLocalServer, localName, localServerOf, subscribeLocal } from "../lib/localServer.js";
+import { findKobold } from "../lib/bridgeFind.js";
+import { withThinking } from "../lib/styles.js";
+import { isWide } from "../lib/wide.js";
 import { modelLabel } from "../lib/models.js";
 import { SERVICES, serviceOf } from "./serviceMarks.jsx";
-import { LocalServerCard } from "./LocalServer.jsx";
+import { useLocalServers } from "./LocalServer.jsx";
+import { ThinkingRow } from "./ThinkingRow.jsx";
 export { modelLabel };
 
 /* What is actually answering right now. A local server runs whatever it has
@@ -21,6 +25,8 @@ export function useEndpointLabel(settings) {
   const id = activeModel(settings);
   /* only a local server with nothing picked is asked what it has loaded */
   const ask = src === "local" ? p.base : "";
+  /* a server that comes back is asked again */
+  const online = useSyncExternalStore(subscribeLocal, () => (ask ? !!localServerOf(ask)?.online : false));
 
   useEffect(() => {
     if (!ask) { setLoaded(null); setStatus("loading"); return; }
@@ -30,15 +36,15 @@ export function useEndpointLabel(settings) {
     fetchOpenAIModels(ask, p.key)
       .then((l) => {
         if (!alive) return;
-        const raw = l?.[0]?.name || l?.[0]?.id || "";
+        /* LM Studio and Ollama list every model they have: the picked one is the one that answers */
+        const m = l?.find((x) => x.id === p.model) || l?.[0];
         /* KoboldCpp reports things like "koboldcpp/L3-8B-Stheno-v3.2.Q4_K_M" */
-        const clean = raw.split(/[\\/]/).pop().replace(/\.gguf$/i, "").trim();
-        setLoaded(clean || "Local server");
+        setLoaded(cleanModelName(m?.name || m?.id) || "Local server");
         setStatus("ok");
       })
       .catch(() => { if (alive) { setLoaded("Local server"); setStatus("fail"); } });
     return () => { alive = false; };
-  }, [ask, p.key]);
+  }, [ask, p.key, p.model, online]);
 
   const base = { isLocal: src === "local" || src === "nova-bridge", isGoogle: src === "google", provider: p.name, src };
   /* `picked`: a model is set (or a local server reports one loaded) */
@@ -50,15 +56,13 @@ export function useEndpointLabel(settings) {
    the model picker
    ============================================================
 
-   One picker for every provider: the provider's own live list, nothing
-   curated and no descriptions. Two tabs, Models and Favorites, with search
-   (every word must match), a price sort, a free filter and, on OpenRouter,
-   a real availability check: a row shows whether anything is serving the
-   model right now (asked per model as it scrolls into view, kept five
-   minutes), whether the key's account may use it, and whether it is being
-   retired. Sync asks for the list and every check again. Favourites, sort and
-   filters belong to the provider entry, so a star on OpenRouter shows only
-   when picking for OpenRouter.
+   One picker for every provider: its own live list, nothing curated and no
+   descriptions. Search (every word must match), a price sort, a free filter
+   and, on OpenRouter, a real availability check: a row shows whether
+   anything is serving the model right now (asked per model as it scrolls
+   into view, kept five minutes), whether the key's account may use it, and
+   whether it is being retired. Sync asks for the list and every check
+   again. Favourites, sort and filters belong to the provider entry.
 
    `current` and `onPick` let a caller pick for something other than the chat
    (the card writer, pictures, voice); `kind` ("text", "image", "speech")
@@ -97,7 +101,7 @@ function statusOf(m, health) {
   return null;
 }
 
-/* one model in the list; outside ModelList and memoised, so typing in the
+/* one model in the list; outside the list and memoised, so typing in the
    search or ticking a filter redraws only the rows that changed */
 const Item = memo(function Item({ m, on, fav, onPick, onToggleFav, priced, live, bridge }) {
   const ref = useRef(null);
@@ -114,132 +118,167 @@ const Item = memo(function Item({ m, on, fav, onPick, onToggleFav, priced, live,
   const health = useSyncExternalStore(live ? subscribeHealth : noop, () => (live ? peekHealth(m.id) : undefined));
   const status = statusOf(m, health);
   const price = priced ? (m.pricing ? priceLabel(m.pricing) : m.free ? "Free" : null) : null;
-  const Icon = status?.tone === "down" ? Ban : status?.tone === "warn" ? CircleAlert : CircleCheck;
-  /* a Bridge model wears its service: its mark, and a tint of its colour */
   const svc = bridge ? serviceOf(m.id) : null;
-  /* mixed in sRGB over transparent: OKLCH against the white-based control colour pulls every hue toward red */
-  const tint = svc && `color-mix(in srgb, ${svc.color} 12%, transparent)`;
-  const themed = svc && !on ? { background: `linear-gradient(${tint}, ${tint}), var(--nv-control)`, borderColor: `color-mix(in srgb, ${svc.color} 38%, transparent)` } : {};
+  const tone = status?.tone === "down" ? "var(--nv-danger)" : undefined;
   return (
-    <div
+    <Row
       ref={ref}
-      style={on ? selStyle(true) : { ...themed, ...(status?.tone === "down" ? { opacity: 0.6 } : {}) }}
-      className={`w-full flex items-center rounded-xl border ${on ? "" : "border-zinc-800 bg-[var(--nv-control)] hover:border-zinc-700"}`}
+      className="nv-pick-model"
+      pic={svc ? <svc.Mark size={18} /> : null}
+      label={m.name}
+      sub={price || status ? <>{price}{price && status && " · "}{status && <span style={{ color: tone }}>{status.label}</span>}</> : null}
+      data-on={on ? "1" : undefined}
       data-service={svc?.id}
-    >
-      {svc && <span className="pl-3.5 flex items-center"><svc.Mark size={18} /></span>}
-      <button onClick={() => onPick(m.id)} className={`min-w-0 flex-1 text-left ${svc ? "pl-2.5" : "pl-3.5"} py-2.5`} aria-label={`${m.name}${svc ? `, ${svc.name}` : ""}${status ? `, ${status.label}` : ""}`}>
-        <div className="flex items-center gap-1.5">
-          <p className="text-sm text-zinc-100 truncate">{m.name}</p>
-          {on && <Check size={14} style={{ color: "var(--acc)" }} className="shrink-0" />}
-        </div>
-        {(price || status) && (
-          <p className="text-[11px] mt-0.5 flex items-center gap-1.5 min-w-0" style={{ color: "var(--nv-ink)" }}>
-            {price && <span className="shrink-0">{price}</span>}
-            {status && (
-              <span className="flex items-center gap-1 min-w-0" style={{ color: on ? "inherit" : status.tone === "down" ? "var(--nv-danger)" : "var(--nv-muted)" }}>
-                <Icon size={11} className="shrink-0" />
-                <span className="truncate">{status.label}</span>
-              </span>
-            )}
-          </p>
-        )}
-      </button>
-      <Button
-        variant="icon"
-        onClick={() => onToggleFav(m.id)}
-        aria-pressed={fav}
-        aria-label={fav ? "Remove from favourites" : "Add to favourites"}
-        title={fav ? "Remove from favourites" : "Add to favourites"}
-      >
-        <Star size={16} style={fav ? { color: "var(--acc)", fill: "var(--acc)" } : {}} className={fav ? "" : "text-zinc-600 hover:text-zinc-300"} />
-      </Button>
-    </div>
+      data-down={status?.tone === "down" ? "1" : undefined}
+      onClick={() => onPick(m.id)}
+      aria-label={`${m.name}${svc ? `, ${svc.name}` : ""}${status ? `, ${status.label}` : ""}`}
+      aria-current={on || undefined}
+      trailing={(
+        <Button
+          variant="icon"
+          onClick={() => onToggleFav(m.id)}
+          aria-pressed={fav}
+          aria-label={fav ? "Remove from favourites" : "Add to favourites"}
+        >
+          <Star size={16} style={fav ? { color: "var(--nv-key)", fill: "var(--nv-key)" } : { color: "var(--nv-faint)" }} />
+        </Button>
+      )}
+    />
   );
 });
 
-export function ModelPicker({ settings, onChange, onClose, onProviders, current, onPick, kind, providerId, title }) {
-  return (
-    <Modal title={title || (kind === "image" ? "Choose a picture model" : kind === "speech" ? "Choose a voice model" : "Choose a model")} onClose={onClose} fixed>
-      <ModelList settings={settings} onChange={onChange} onDone={onClose} onProviders={onProviders} current={current} onPick={onPick} kind={kind} providerId={providerId} />
-    </Modal>
-  );
+/* The picker in its own window: at the button that opened it on a computer
+   (`anchor`), in the middle without one, a page of its own on a phone.
+   `bare` leaves the window out: the list fills its container and scrolls
+   by itself, for a panel that is already there. */
+export function ModelPicker({ settings, onChange, onClose, onProviders, current, onPick, kind, providerId, title, anchor, bare = false }) {
+  const list = <ModelList settings={settings} onChange={onChange} onDone={onClose} onProviders={onProviders} current={current} onPick={onPick} kind={kind} providerId={providerId} />;
+  const name = title || (kind === "image" ? "Choose a picture model" : kind === "speech" ? "Choose a voice model" : "Choose a model");
+  if (bare) return <div className="nv-picker-bare">{list}</div>;
+  return anchor && isWide()
+    ? <Popover anchor={anchor} title={name} width={380} onClose={onClose}>{list}</Popover>
+    : <Modal title={name} onClose={onClose} screen={!isWide()}>{list}</Modal>;
 }
 
-/* The picker itself, with no sheet around it, so the Model tab can be the
-   list. `onDone` runs after a pick (a sheet closes itself there). The
-   provider row is a dropdown that switches the active provider in place;
-   it is left out when picking for something other than the chat, because
-   that pick must not move the chat's own provider. */
-/* A server on your own machine has one model, the one it loaded: it gets
-   its server card in place of a list to pick from. */
-export function ModelList(props) {
-  const { settings, onChange, kind = "text", providerId } = props;
-  const providers = settings.providers || [];
-  const provider = (providerId && providers.find((p) => p.id === providerId)) || activeProvider(settings);
-  if (isLocalProvider(provider) && kind === "text" && !props.onPick) {
-    return <LocalServerCard provider={provider} bridgeLan={settings.bridgeLan} onChange={(patch) => onChange(patchProvider(settings, provider.id, patch))} />;
-  }
-  return <ProviderModelList {...props} />;
-}
-
-function ProviderModelList({ settings, onChange, onDone, onProviders, current, onPick, kind = "text", providerId }) {
-  const providers = settings.providers || [];
-  const provider = (providerId && providers.find((p) => p.id === providerId)) || activeProvider(settings);
-  const isOR = provider?.preset === "openrouter";
-  const [list, setList] = useState(null);
-  const [err, setErr] = useState(null);
-  const [syncing, setSyncing] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+/* The picker itself, with no window around it. Picking for the chat it shows
+   every provider as a group, the one in use first and open; a pick in
+   another group moves the chat to that provider. Picking for something else
+   (`onPick`, `providerId`) shows that one provider and moves nothing.
+   `onDone` runs after a pick (a window closes itself there). */
+export function ModelList({ settings, onChange, onDone, onProviders, current, onPick, kind = "text", providerId }) {
+  const all = settings.providers || [];
+  const forChat = !onPick && !providerId && kind === "text";
+  const [first] = useState(() => (providerId && all.find((p) => p.id === providerId)) || activeProvider(settings));
+  /* the order holds while the list is open: a pick must not move the rows under the finger */
+  const provider = all.find((p) => p.id === first?.id) || activeProvider(settings);
+  const providers = forChat ? [provider, ...all.filter((p) => p.id !== provider?.id)].filter(Boolean) : provider ? [provider] : [];
+  const active = activeProvider(settings);
   const [q, setQ] = useState("");
   const dq = useDeferredValue(q);
-  const [custom, setCustom] = useState("");
-  const [limit, setLimit] = useState(PAGE);
-  const [tab, setTab] = useState("models");
-  /* stars are kept per kind of model, so a picture model never lands among the chat ones */
-  const favKey = kind === "text" ? "favorites" : `favorites_${kind}`;
-  const favs = provider?.[favKey] || [];
-  const sort = provider?.sort || "default";
-  const bridge = provider?.preset === "nova-bridge";
-  /* the Bridge is subscriptions, not prices: its filter is the service */
-  const freeOnly = !bridge && !!provider?.freeOnly;
-  const service = bridge && SERVICES[provider?.service] ? provider.service : "all";
-  const availOnly = !!provider?.availableOnly;
-  const picked = current ?? (provider && kind === "text" ? activeModel(settings) : "");
-
+  const [open, setOpen] = useState(() => new Set([provider?.id]));
+  const body = useRef(null);
   /* Each change builds on the one before it, even two in the same frame: the
      settings in props only catch up on the next render. */
   const latest = useRef(settings);
   latest.current = settings;
-  const save = useCallback((patch) => {
-    const pid = provider?.id;
-    if (!pid) return;
-    const next = patchProvider(latest.current, pid, patch);
+  const save = useCallback((id, patch, more) => {
+    const next = { ...patchProvider(latest.current, id, patch), ...more };
     latest.current = { ...latest.current, ...next };
     onChange(next);
-  }, [provider?.id, onChange]);
-
-  const pickRef = useRef(null);
-  pickRef.current = (id) => {
+  }, [onChange]);
+  const pick = (id, patch, p) => {
     if (onPick) onPick(id);
-    else {
-      const ctx = list?.find((m) => m.id === id)?.ctx;
-      save({ model: id, ...(ctx ? { modelContexts: { ...provider.modelContexts, [id]: ctx } } : {}) });
-    }
+    else save(p.id, patch, forChat && active?.id !== p.id ? { activeProvider: p.id } : null);
     onDone?.();
   };
-  const pick = useCallback((id) => pickRef.current(id), []);
+
+  if (!provider) {
+    return (
+      <div className="py-6 text-center space-y-3">
+        <p className="text-sm text-zinc-300">No provider added yet.</p>
+        {onProviders && <AccBtn onClick={onProviders}>Add a provider</AccBtn>}
+      </div>
+    );
+  }
+  return (
+    <div className="nv-picker">
+      <div className="nv-picker-head">
+        <div className="relative">
+          <Search size={16} className="nv-picker-glass" aria-hidden="true" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && q.trim()) body.current.querySelector(".nv-pick-model button")?.click(); }}
+            placeholder="Search, or type a model id"
+            aria-label="Search models"
+            className={`${inputCls} w-full`}
+            style={{ paddingInline: 38 }}
+          />
+          {q && <Button variant="icon" icon={X} onClick={() => setQ("")} aria-label="Clear search" className="absolute right-0 top-1/2 -translate-y-1/2" />}
+        </div>
+      </div>
+      <div ref={body} className="nv-picker-body">
+        {forChat && !dq.trim() && <ThinkingRow settings={settings} onChange={(v) => onChange({ modelThinking: withThinking(latest.current, v).modelThinking })} />}
+        {providers.map((p) => (
+          <ProviderGroup
+            key={p.id}
+            provider={p}
+            kind={kind}
+            picked={current ?? (kind === "text" && (!forChat || p.id === active?.id) ? activeModel(settings) : "")}
+            lead={p.id === provider.id}
+            open={open.has(p.id)}
+            onToggle={providers.length > 1 ? () => setOpen((s) => { const n = new Set(s); if (!n.delete(p.id)) n.add(p.id); return n; }) : null}
+            query={dq.trim()}
+            latest={latest}
+            onSave={save}
+            onPick={pick}
+            onServer={!onPick ? (patch) => save(p.id, patch) : null}
+            onProviders={onProviders}
+            bridgeLan={settings.bridgeLan}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* what a model list for chatting leaves out: ids that only take jobs in bulk */
+const BATCH = /\(batch\)|[-:/]batch$/i;
+
+function ProviderGroup({ provider, kind, picked, lead, open, onToggle, query, latest, onSave, onPick, onServer, onProviders, bridgeLan }) {
+  "use no memo"; // a local server's details change without the props
+  useLocalServers();
+  const isOR = provider.preset === "openrouter";
+  const bridge = provider.preset === "nova-bridge";
+  const local = kind === "text" && isLocalProvider(provider);
+  const name = local ? localName(provider) : provider.name;
+  const wanted = open || !!query;
+  const [list, setList] = useState(() => savedProviderModels(provider, kind));
+  const [err, setErr] = useState(null);
+  const [syncing, setSyncing] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const [limit, setLimit] = useState(PAGE);
+  const [onlyFavs, setOnlyFavs] = useState(false);
+  useEffect(() => setLimit(PAGE), [query]);
+  /* stars are kept per kind of model, so a picture model never lands among the chat ones */
+  const favKey = kind === "text" ? "favorites" : `favorites_${kind}`;
+  const favs = provider[favKey] || EMPTY;
+  const sort = provider.sort || "default";
+  /* the Bridge is subscriptions, not prices: its filter is the service */
+  const freeOnly = !bridge && !!provider.freeOnly;
+  const service = bridge && SERVICES[provider.service] ? provider.service : "all";
+  const availOnly = !!provider.availableOnly;
+  const save = useCallback((patch) => onSave(provider.id, patch), [onSave, provider.id]);
 
   /* asked again whenever the provider, its address or its key changes */
-  const listKey = provider ? `${provider.id}|${provider.base}|${provider.key}|${provider.protocol}|${kind}|${(provider.models || []).join(",")}` : "";
+  const listKey = `${provider.id}|${provider.base}|${provider.key}|${provider.protocol}|${kind}|${(provider.models || []).join(",")}`;
   const load = useCallback((fresh) => {
-    if (!provider) return () => {};
     let alive = true;
     setErr(null);
-    /* the list this provider gave last time shows straight away, marked as syncing until the new one is in */
-    const saved = fresh ? null : savedProviderModels(provider, kind);
-    if (fresh || saved) setSyncing(true);
-    if (!fresh) setList(saved);
+    setSyncing(true);
+    /* the list this provider gave last time shows straight away, until the new one is in */
+    if (!fresh) setList(savedProviderModels(provider, kind));
+    if (local) fetchLocalServer(provider.base, provider.key, { fresh });
     fetchProviderModels(provider, { fresh, kind })
       .then((l) => { if (alive) { setList(l); setNow(Date.now()); } })
       .catch((e) => { if (alive) setErr(e.message); })
@@ -247,31 +286,33 @@ function ProviderModelList({ settings, onChange, onDone, onProviders, current, o
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listKey]);
-  useEffect(() => load(false), [load]);
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
+  useEffect(() => (wanted ? load(false) : undefined), [load, wanted]);
+  useEffect(() => { if (!open) return; const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, [open]);
   const sync = () => { forgetHealth(); load(true); };
 
   /* only OpenRouter can be asked who serves a model */
   const live = isOR && (kind === "text" || kind === "image");
   const rev = useSyncExternalStore(live && availOnly ? subscribeHealth : noop, () => (live && availOnly ? healthRev() : 0));
 
+  /* lower-cased once per list, not once per keystroke */
+  const hay = useMemo(() => (list || []).filter((m) => kind !== "text" || !BATCH.test(m.name) && !BATCH.test(m.id)).map((m) => ({ m, h: `${m.name} ${m.id}`.toLowerCase() })), [list, kind]);
   const byId = useMemo(() => new Map((list || []).map((m) => [m.id, m])), [list]);
   const hasPrices = useMemo(() => !bridge && !!list?.some((m) => m.pricing), [list, bridge]);
   const canFilterFree = !bridge && (hasPrices || !!list?.some((m) => m.free));
   /* the services the Bridge offers right now, in its own order */
   const services = useMemo(() => (bridge ? [...new Set((list || []).map((m) => serviceOf(m.id)?.id).filter(Boolean))] : []), [list, bridge]);
-  /* lower-cased once per list, not once per keystroke */
-  const hay = useMemo(() => (list || []).map((m) => ({ m, h: `${m.name} ${m.id}`.toLowerCase() })), [list]);
+  /* a local server with no model picked runs the one it loaded */
+  const inUse = local && picked === "local" ? hay[0]?.m.id || "" : picked;
 
   const rows = useMemo(() => {
     const listed = !!list?.length;
     const info = (id) => byId.get(id) || { id, name: id, ctx: null, pricing: null, free: id.endsWith(":free"), missing: listed };
-    let r = tab === "favorites" ? favs.map(info) : hay.map((x) => x.m);
+    let r = onlyFavs ? favs.map(info) : hay.map((x) => x.m);
     if (freeOnly && canFilterFree) r = r.filter((m) => m.free);
     if (live && availOnly) r = r.filter((m) => statusOf(m, peekHealth(m.id))?.tone !== "down");
     /* a saved service the list lacks right now filters nothing: it would empty the list and hide its own switch */
     if (service !== "all" && services.includes(service)) r = r.filter((m) => serviceOf(m.id)?.id === service);
-    const terms = dq.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (terms.length) {
       const text = new Map(hay.map((x) => [x.m.id, x.h]));
       const phrase = terms.join(" ");
@@ -286,161 +327,142 @@ function ProviderModelList({ settings, onChange, onDone, onProviders, current, o
       r = [...r].sort((a, b) => (!a.pricing - !b.pricing) || (a.pricing && b.pricing ? dir * (turnCost(a) - turnCost(b)) : 0));
     }
     /* the model in use always leads the list */
-    if (picked) {
-      const at = r.findIndex((m) => m.id === picked);
+    if (inUse) {
+      const at = r.findIndex((m) => m.id === inUse);
       if (at > 0) r = [r[at], ...r.slice(0, at), ...r.slice(at + 1)];
-      else if (at < 0 && !terms.length && (tab === "models" ? list : true)) r = [info(picked), ...r];
+      else if (at < 0 && !terms.length && inUse !== "local" && list) r = [info(inUse), ...r];
     }
     return r;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hay, byId, list, tab, favs, freeOnly, canFilterFree, availOnly, live, dq, sort, hasPrices, picked, rev, service, services]);
+  }, [hay, byId, list, onlyFavs, favs, freeOnly, canFilterFree, availOnly, live, query, sort, hasPrices, inUse, rev, service, services]);
 
   const shown = rows.slice(0, limit);
 
-  /* with "hide unavailable" on, the first screens of the result are checked
+  /* with "available" on, the first screens of the result are checked
      without waiting for each row to scroll into view */
-  const watch = live && availOnly ? rows.slice(0, 80).map((m) => m.id).join("\n") : "";
+  const watch = wanted && live && availOnly ? rows.slice(0, 80).map((m) => m.id).join("\n") : "";
   useEffect(() => { if (watch) watch.split("\n").forEach((id) => loadHealth(id)); }, [watch]);
 
   const toggleFav = useCallback((id) => {
-    const cur = latest.current.providers?.find((p) => p.id === provider?.id)?.[favKey] || [];
+    const cur = latest.current.providers?.find((p) => p.id === provider.id)?.[favKey] || [];
     save({ [favKey]: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id] });
-  }, [save, provider?.id, favKey]);
+  }, [save, latest, provider.id, favKey]);
 
-  if (!provider) {
-    return (
-      <div className="py-6 text-center space-y-3">
-        <p className="text-sm text-zinc-300">No provider added yet.</p>
-        {onProviders && <AccBtn onClick={onProviders}>Add a provider</AccBtn>}
-      </div>
-    );
-  }
+  const pickRef = useRef(null);
+  pickRef.current = (id) => {
+    const ctx = byId.get(id)?.ctx;
+    /* KoboldCpp and llama.cpp answer with whatever they loaded: naming today's file would be wrong tomorrow */
+    const one = local && ["koboldcpp", "llama.cpp"].includes(localServerOf(provider.base)?.kind);
+    onPick(id, { model: one ? "" : id, ...(ctx ? { modelContexts: { ...provider.modelContexts, [id]: ctx } } : {}) }, provider);
+  };
+  const pick = useCallback((id) => pickRef.current(id), []);
 
-  const TABS = [
-    { id: "models", label: "Models" },
-    { id: "favorites", label: "Favorites", icon: Star },
-  ];
-  const sortLabel = SORTS.find((x) => x.id === sort)?.label || "Default";
-  const priced = provider.preset !== "nova-bridge";
-  const total = tab === "favorites" ? favs.length : list?.length || 0;
-  const filtered = rows.length !== total && !!list;
-
+  /* while searching, only groups with something to show */
+  if (query && !rows.length && !lead) return null;
+  const total = hay.length;
+  const filtered = rows.length !== total;
+  const state = err ? (local ? "Not answering" : "No answer")
+    : !list ? (wanted ? "Loading" : "")
+    : `${query || (open && filtered) ? `${rows.length} of ${total}` : total} model${total === 1 ? "" : "s"}`;
+  const many = services.length > 1 || total > 7 || favs.length > 0 || freeOnly || availOnly || service !== "all";
+  const Head = onToggle && !query ? "button" : "div";
+  const flat = query || open;
   return (
-    <div className="space-y-3">
-      {/* which provider this list belongs to; a dropdown to pick another */}
-      <div className="relative flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-[var(--nv-control)] border border-[var(--nv-line)]">
-        <p className="text-xs text-zinc-500 shrink-0">Provider</p>
-        {!onPick && !providerId && providers.length > 1 ? (
-          <>
-            <select
-              aria-label="Provider"
-              value={provider.id}
-              onChange={(e) => { onChange({ activeProvider: e.target.value }); setQ(""); setLimit(PAGE); }}
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-            >
-              {providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-            <p className="text-sm text-zinc-100 truncate flex-1">{provider.name}</p>
-            <ChevronRight size={14} className="rotate-90 text-zinc-500 shrink-0 pointer-events-none" />
-          </>
-        ) : (
-          <p className="text-sm text-zinc-100 truncate flex-1">{provider.name}</p>
-        )}
-      </div>
-
-      <Segmented value={tab} onChange={(id) => { setTab(id); setLimit(PAGE); }} options={TABS} />
-
-      <div className="flex items-center gap-2">
-        <div className="relative flex-1 min-w-0">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-600 pointer-events-none" />
-          <input
-            value={q}
-            onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }}
-            placeholder={tab === "favorites" ? "Search favourites" : "Search by name or id"}
-            aria-label="Search models"
-            className="w-full rounded-lg bg-zinc-900 border border-zinc-800 pl-9 pr-8 py-2 text-sm text-zinc-100 placeholder-zinc-600 outline-none  focus:border-[var(--nv-edge-ink)]"
-          />
-          {q && (
-            <button onClick={() => { setQ(""); setLimit(PAGE); }} aria-label="Clear search" className="absolute right-1.5 top-1/2 -translate-y-1/2 w-7 h-7 flex items-center justify-center text-zinc-500 hover:text-zinc-200">
-              <X size={14} />
-            </button>
-          )}
-        </div>
-        {hasPrices && (
-          <Button
-            size="sm"
-            icon={ArrowDownUp}
-            onClick={() => save({ sort: SORTS[(SORTS.findIndex((x) => x.id === sort) + 1) % SORTS.length].id })}
-            className="shrink-0"
-            title="Sort by price"
-          >
-            {sortLabel}
+    <section className="nv-pick-group" aria-label={name}>
+      <div className="nv-pick-head">
+        <Head {...(Head === "button" ? { type: "button", onClick: onToggle, "aria-expanded": open } : {})} className="nv-pick-name">
+          {Head === "button" && <ChevronRight size={14} aria-hidden="true" data-open={open ? "1" : undefined} />}
+          <span className="truncate">{name}</span>
+          <span className="nv-pick-count" role="status">{state}</span>
+        </Head>
+        {flat && !err && (
+          <Button variant="icon" onClick={sync} disabled={syncing} aria-label={`Sync ${name}'s models`} data-tip={list?.syncedAt ? `Synced ${ago(list.syncedAt, now)}` : "Sync"}>
+            <RefreshCw size={14} />
           </Button>
         )}
       </div>
+      {flat && (
+        <>
+          {many && !err && (
+            <div className="nv-pick-filters">
+              {services.length > 1 && [["all", "All"], ...services.map((id) => [id])].map(([id, label]) => {
+                const Mark = SERVICES[id]?.Mark;
+                return <Button key={id} size="sm" selected={service === id} aria-pressed={service === id} aria-label={label ? "All services" : `${SERVICES[id].name} only`} onClick={() => { save({ service: id }); setLimit(PAGE); }}>{label || <Mark size={15} />}</Button>;
+              })}
+              {(favs.length > 0 || onlyFavs) && <Button size="sm" selected={onlyFavs} aria-pressed={onlyFavs} icon={Star} aria-label="Favourites only" onClick={() => { setOnlyFavs(!onlyFavs); setLimit(PAGE); }} />}
+              {canFilterFree && <Button size="sm" selected={freeOnly} aria-pressed={freeOnly} aria-label="Free only" onClick={() => { save({ freeOnly: !freeOnly }); setLimit(PAGE); }}>Free</Button>}
+              {live && <Button size="sm" selected={availOnly} aria-pressed={availOnly} aria-label="Hide unavailable" data-tip="Checked as you scroll" onClick={() => { save({ availableOnly: !availOnly }); setLimit(PAGE); }}>Available</Button>}
+              {hasPrices && (
+                <Button
+                  size="sm" selected={sort !== "default"}
+                  icon={sort === "price-asc" ? ArrowUp : sort === "price-desc" ? ArrowDown : ArrowDownUp}
+                  aria-label={`Sort by price, now ${SORTS.find((x) => x.id === sort)?.label.toLowerCase()}`}
+                  onClick={() => save({ sort: SORTS[(SORTS.findIndex((x) => x.id === sort) + 1) % SORTS.length].id })}
+                >Price</Button>
+              )}
+            </div>
+          )}
 
-      {/* on a phone the marks alone: five names do not fit */}
-      {services.length > 1 && (
-        <Segmented
-          value={service}
-          onChange={(id) => { save({ service: id }); setLimit(PAGE); }}
-          options={[{ id: "all", label: "All" }, ...services.map((id) => ({ id, label: <span className="hidden sm:inline">{SERVICES[id].name}</span>, icon: SERVICES[id].Mark, aria: `${SERVICES[id].name} only` }))]}
-        />
+          {!list && !err && (
+            <div className="space-y-1.5 py-1" aria-busy="true" aria-label={`Loading ${name}'s models`}>
+              {[0, 1, 2].map((i) => <Skeleton key={i} className="h-[44px] w-full rounded-xl" />)}
+            </div>
+          )}
+          {err && !query && (local
+            ? <NoServer provider={provider} name={name} busy={syncing} onRetry={sync} bridgeLan={bridgeLan} onFound={onServer} />
+            : (
+              <div className="nv-pick-note">
+                <p>{err}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" icon={RefreshCw} onClick={sync} disabled={syncing}>Try again</Button>
+                  {onProviders && <Button size="sm" onClick={onProviders}>Open providers</Button>}
+                </div>
+              </div>
+            ))}
+
+          {/* a server that is off keeps no list worth picking from */}
+          {!(err && local) && shown.map((m) => <Item key={m.id} m={m} on={inUse === m.id} fav={favs.includes(m.id)} onPick={pick} onToggleFav={toggleFav} priced={!bridge} live={live} bridge={bridge} />)}
+          {rows.length > shown.length && (
+            <Button size="sm" variant="ghost" onClick={() => setLimit((n) => n + 100)} className="w-full">Show {Math.min(100, rows.length - shown.length)} more</Button>
+          )}
+          {!rows.length && !query && list && !err && (
+            <p className="nv-pick-note">{onlyFavs && !favs.length ? "Nothing starred yet." : total ? "Nothing matched. A filter is on." : "This provider gives no list. Type a model id in the search."}</p>
+          )}
+          {/* any id the list does not show: a brand-new model, or a server that does not publish its list */}
+          {query && lead && !byId.has(query) && !/\s/.test(query) && (
+            <Row className="nv-pick-model" label={`Use "${query}"`} sub={`As a model id on ${name}`} onClick={() => pick(query.replace(/^models\//, ""))} chevron={false} />
+          )}
+          {query && !rows.length && /\s/.test(query) && <p className="nv-pick-note">Nothing matched.</p>}
+        </>
       )}
+    </section>
+  );
+}
 
-      {(canFilterFree || live) && (
-        <div className="grid gap-2 sm:grid-cols-2">
-          {canFilterFree && <ToggleRow on={freeOnly} onClick={() => { save({ freeOnly: !freeOnly }); setLimit(PAGE); }} title="Free only" />}
-          {live && <ToggleRow on={availOnly} onClick={() => { save({ availableOnly: !availOnly }); setLimit(PAGE); }} title="Hide unavailable" sub="Checked as you scroll" />}
-        </div>
-      )}
+const EMPTY = [];
 
-      {/* how many, and how fresh: what the status of each row rests on */}
-      <div className="flex items-center gap-2 min-h-[32px]" role="status" aria-live="polite">
-        <p className="text-[11px] text-zinc-500 flex-1 min-w-0 truncate">
-          {err ? "Could not load the list" : !list ? "Loading models…" : syncing ? "Syncing…" : `${filtered ? `${rows.length} of ${total}` : total} model${total === 1 ? "" : "s"}${list.syncedAt ? ` · synced ${ago(list.syncedAt, now)}` : ""}`}
-        </p>
-        <Button size="sm" icon={RefreshCw} onClick={sync} disabled={syncing || (!list && !err)} className="shrink-0" title="Ask the provider again, and check availability again">
-          {syncing ? "Syncing" : "Sync"}
-        </Button>
-      </div>
-
-      {!list && !err && (
-        <div className="space-y-1.5" aria-busy="true" aria-label={`Loading ${provider.name}'s models`}>
-          {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-[54px] w-full rounded-xl" />)}
-        </div>
-      )}
-      {err && <p className="text-[11px] text-zinc-100 leading-relaxed">{err}</p>}
-
-      {tab === "favorites" && favs.length === 0 && (
-        <p className="text-xs text-zinc-500 py-4 text-center leading-relaxed">
-          Nothing starred yet. Tap the star on any model in Models to keep it here.
-        </p>
-      )}
-
-      <div className="space-y-1.5">
-        {shown.map((m) => <Item key={m.id} m={m} on={picked === m.id} fav={favs.includes(m.id)} onPick={pick} onToggleFav={toggleFav} priced={priced} live={live} bridge={bridge} />)}
-      </div>
-      {rows.length > shown.length && (
-        <Button onClick={() => setLimit((n) => n + 100)} className="w-full text-xs text-zinc-400">
-          Show more ({rows.length - shown.length} left)
-        </Button>
-      )}
-      {rows.length === 0 && (tab === "models" ? list : favs.length > 0) && (
-        <p className="text-xs text-zinc-600 py-3 text-center">
-          {availOnly || freeOnly || service !== "all" ? "Nothing matched. A filter is on." : "Nothing matched."}
-        </p>
-      )}
-
-      {/* any id the list does not show: a brand-new model, or a server
-          that does not publish its list */}
-      <div className="pt-1 border-t border-[var(--nv-edge-ink)]">
-        <div className="flex items-center gap-2 pt-3">
-          <TextInput value={custom} onChange={(e) => setCustom(e.target.value)} placeholder={isOR ? "Any model id, e.g. author/model" : "Any model id"} />
-          <AccBtn disabled={!custom.trim()} onClick={() => pick(custom.trim().replace(/^models\//, ""))} className="shrink-0">
-            Use
-          </AccBtn>
-        </div>
+/* A local server that is off: what was asked, what to look at, and again. */
+function NoServer({ provider, name, busy, onRetry, bridgeLan, onFound }) {
+  const [looking, setLooking] = useState(false);
+  const app = name === "Local server" || !LOCAL_PRESETS.some((p) => p.name === name) ? "the server" : name;
+  const search = async () => {
+    setLooking(true);
+    try {
+      const hit = await findKobold({ saved: provider.base, bridgeLan });
+      if (hit) onFound({ base: hit.base });
+    } finally { setLooking(false); }
+  };
+  return (
+    <div className="nv-pick-note" role="alert">
+      <p>Asked <span className="nv-pick-address">{provider.base || "no address"}</span> and got no answer.</p>
+      <ul>
+        <li>Is {app} running, with a model loaded?</li>
+        <li>Is this device on the same network?</li>
+        <li>Is the address still right?</li>
+      </ul>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" icon={RefreshCw} onClick={onRetry} disabled={busy}>{busy ? "Asking" : "Try again"}</Button>
+        {name === "KoboldCpp" && onFound && <Button size="sm" icon={Search} onClick={search} disabled={looking}>{looking ? "Looking" : "Find on Wi-Fi"}</Button>}
       </div>
     </div>
   );

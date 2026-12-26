@@ -72,8 +72,7 @@ describe("Stories", () => {
   it("Blank story opens an empty editor; Generate streams the continuation onto the end; Undo takes it back", async () => {
     await mount();
     await openStoriesTab();
-    expect(q('[data-testid="blank-story"]').textContent).toContain("Blank story");
-    await click(q('[data-testid="blank-story"]'));
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Blank story")));
     expect(q('[data-testid="story-page"]')).toBeTruthy();
     const field = q('[data-testid="story-text"]');
     expect(field.value).toBe("");
@@ -94,13 +93,27 @@ describe("Stories", () => {
     expect(Harness.data.stories[0].text).toBe("She closed the book");
   });
 
+  it("a direction goes out with the next continuation only", async () => {
+    await mount();
+    await openStoriesTab();
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Blank story")));
+    const type = (el, text) => act(async () => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, text); el.dispatchEvent(new Event("input", { bubbles: true })); });
+    await type(q('[data-testid="story-text"]'), "She closed the book");
+    await type(q('[data-testid="story-direction"]'), "The lights go out.");
+    await click(q('[data-testid="story-generate"]'));
+    expect(JSON.stringify(mocks.calls[0])).toContain("The lights go out.");
+    expect(q('[data-testid="story-direction"]').value).toBe("");
+    await click(q('[data-testid="story-generate"]'));
+    expect(JSON.stringify(mocks.calls[1])).not.toContain("The lights go out.");
+  });
+
   it("a story card opens its own document; its premise goes to the model", async () => {
     const d = seed();
     d.stories = [normalizeStory({ id: "s1", name: "The Lisbon job", premise: "A 1940s noir.", opening: "Rui waited." })];
     await mount(d);
     await openStoriesTab();
     expect(document.body.textContent).toContain("The Lisbon job");
-    await click(q('[aria-label="Open story"]'));
+    await click(q('.lib-main'));
     expect(q('[data-testid="story-text"]').value).toBe("Rui waited.");
     await click(q('[data-testid="story-generate"]'));
     expect(mocks.calls[0].system).toContain("A 1940s noir.");
@@ -111,8 +124,8 @@ describe("Stories", () => {
     d.stories = [normalizeStory({ id: "s1", name: "X", text: "Hi." })];
     await mount(d);
     await openStoriesTab();
-    await click(q('[aria-label="Open story"]'));
-    await click(q('[aria-label="Story settings"]'));
+    await click(q('.lib-main'));
+    await click(q('[aria-label="Notes and settings"]')); await click(q('[data-panel-tab="settings"]'));
     const choice = (label) => [...q('[data-testid="story-settings"]').querySelectorAll('[role="radio"]')].find((b) => b.textContent === label);
     await click(choice("Long"));
     await click(choice("Wild"));
@@ -131,7 +144,7 @@ describe("Stories", () => {
     d.stories = [normalizeStory({ id: "s1", name: "X", text: "Rain." })];
     await mount(d);
     await openStoriesTab();
-    await click(q('[aria-label="Open story"]'));
+    await click(q('.lib-main'));
     await click(q('[data-testid="story-generate"]'));
     expect(q('[data-testid="story-skeleton"]')).toBeTruthy();
     expect(q('[data-testid="story-progress"]').textContent).toContain("Thinking");
@@ -156,7 +169,7 @@ describe("Stories", () => {
     d.stories = [normalizeStory({ id: "s1", name: "X", text: "Hi." })];
     await mount(d);
     await openStoriesTab();
-    await click(q('[aria-label="Open story"]'));
+    await click(q('.lib-main'));
     await click(q('[data-testid="story-generate"]'));
     await click(q('[aria-label="Back"]'));
     expect(q('[data-testid="story-page"]')).toBeNull();
@@ -167,7 +180,7 @@ describe("Stories", () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
     await act(async () => { setter.call(field, value); field.dispatchEvent(new Event("input", { bubbles: true })); });
   };
-  const reopen = async () => { await openStoriesTab(); await click(q('[aria-label="Open story"]')); };
+  const reopen = async () => { await openStoriesTab(); await click(q('.lib-main')); };
 
   it("keeps what the model writes after the page is left, and an open page shows it", async () => {
     const run = await leaveMidRun();
@@ -187,6 +200,50 @@ describe("Stories", () => {
     await flush();
     expect(Harness.data.stories[0].text).toBe("My own ending.");
     expect(q('[data-testid="story-text"]').value).toBe("My own ending.");
+  });
+
+  const memoryStory = async () => {
+    const d = seed();
+    d.stories = [normalizeStory({ id: "s1", name: "X", text: "word ".repeat(12000), summary: "Before." })];
+    await mount(d); await reopen(); await click(q('[aria-label="Notes and settings"]')); await click(q('[data-panel-tab="memory"]'));
+    let finish;
+    completeText.mockImplementationOnce(() => new Promise((r) => { finish = r; }));
+    await click([...document.querySelectorAll("[data-testid=\"story-panel\"] button")].find((b) => b.textContent === "Summarise now"));
+    expect(finish).toBeTruthy();
+    return async (text) => { await act(async () => finish({ text })); await flush(); };
+  };
+  it("a summary written by hand while the model updates it stays", async () => {
+    const answer = await memoryStory();
+    const box = [...document.querySelectorAll("[data-testid=\"story-panel\"] textarea")].find((t) => t.value === "Before.");
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, "Mine."); box.dispatchEvent(new Event("input", { bubbles: true })); });
+    await answer("The model's.");
+    expect(Harness.data.stories[0]).toMatchObject({ summary: "Mine.", summarizedTo: 0 });
+  });
+  it("a summary nobody touched is updated", async () => {
+    const answer = await memoryStory();
+    await answer("The model's.");
+    expect(Harness.data.stories[0].summary).toBe("The model's.");
+    expect(Harness.data.stories[0].summarizedTo).toBeGreaterThan(0);
+  });
+
+  it("text typed just before the app is hidden is saved at once", async () => {
+    const d = seed();
+    d.stories = [normalizeStory({ id: "s1", name: "X", text: "Hi." })];
+    await mount(d); await reopen(); await type("Hi. She left.");
+    expect(Harness.data.stories[0].text).toBe("Hi.");
+    await act(async () => window.dispatchEvent(new Event("pagehide")));
+    expect(Harness.data.stories[0].text).toBe("Hi. She left.");
+  });
+
+  it("a long unbroken stream is saved while it runs", async () => {
+    let write, finish;
+    completeText.mockImplementationOnce((opts) => { write = opts.onProgress; return new Promise((r) => { finish = r; }); });
+    const d = seed();
+    d.stories = [normalizeStory({ id: "s1", name: "X", text: "Hi." })];
+    await mount(d); await reopen(); await click(q('[data-testid="story-generate"]'));
+    for (let i = 0; i < 13; i++) await act(async () => { write(` w${i}`); await new Promise((r) => setTimeout(r, 200)); });
+    expect(Harness.data.stories[0].text).toContain("w5");
+    await act(async () => finish({ text: "" })); await flush();
   });
 
   it("storyProgress creeps before the first word, then follows the words, round by round", () => {

@@ -49,11 +49,15 @@ const USAGE = {
 let root, host, fetchMock;
 const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 const button = (label) => [...host.querySelectorAll("button")].find((b) => b.textContent.trim() === label);
+/* the Connection page asks the Bridge whether it is up as well */
+const usageCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/usage"));
 const bars = () => [...host.querySelectorAll('[role="progressbar"]')];
 const bar = (label) => bars().find((b) => b.getAttribute("aria-label") === label);
 const openUsage = async (d = data()) => {
   await act(async () => root.render(<SettingsPage data={d} update={() => {}} />));
-  await act(async () => button("Usage").click());
+  const starts = (t) => [...host.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(t));
+  await act(async () => starts("Connection").click());
+  await act(async () => starts("Usage").click());
 };
 
 beforeEach(() => {
@@ -75,7 +79,7 @@ afterEach(() => {
 describe("Bridge limits in the Usage tab", () => {
   it("asks the saved Bridge with the device key and draws the Antigravity windows", async () => {
     await openUsage();
-    const [url, init] = fetchMock.mock.calls[0];
+    const [url, init] = usageCalls()[0];
     expect(url).toBe(`${base}/usage`);
     expect(init.headers.Authorization).toBe(`Bearer ${key}`);
 
@@ -150,13 +154,14 @@ describe("Bridge limits in the Usage tab", () => {
   it("points to the Providers tab when nothing is connected", async () => {
     fetchMock.mockImplementation(async () => json({ object: "usage", providers: {} }));
     await openUsage();
-    expect(host.textContent).toContain("Connect a subscription in Settings → Nova Bridge.");
+    expect(host.textContent).toContain("Connect a subscription in Settings → Connection.");
   });
 
   it("shows a rejected device and recovers on Refresh", async () => {
-    fetchMock.mockImplementationOnce(async () => json({ error: { message: "Unauthorized" } }, 401));
+    fetchMock.mockImplementation(async () => json({ error: { message: "Unauthorized" } }, 401));
     await openUsage();
-    expect(host.querySelector('[role="alert"]').textContent).toContain("did not accept this device");
+    fetchMock.mockImplementation(async () => json(USAGE));
+    expect(host.textContent).toContain("did not accept this device");
     await act(async () => button("Refresh").click());
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain("12 prompts today");
@@ -169,15 +174,14 @@ describe("Bridge limits in the Usage tab", () => {
     expect(host.querySelector('[role="alert"]').textContent).toContain("Could not find Nova Bridge");
   });
 
-  it("refreshes every minute while open and stops after leaving the tab", async () => {
+  it("refreshes every minute while open and stops after leaving the page", async () => {
     await openUsage();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(usageCalls()).toHaveLength(1);
     await act(async () => vi.advanceTimersByTimeAsync(60000));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    await act(async () => button("Backup").click());
+    expect(usageCalls()).toHaveLength(2);
+    await act(async () => host.querySelector('[aria-label="Back to Settings"]').click());
     await act(async () => vi.advanceTimersByTimeAsync(180000));
-    /* the Backup tab asks the Bridge about sync; only /usage calls count here */
-    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/usage"))).toHaveLength(2);
+    expect(usageCalls()).toHaveLength(2);
   });
 
   it("does not show Bridge limits for other providers", async () => {

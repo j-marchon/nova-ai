@@ -1,5 +1,5 @@
 import { createElement, useEffect, useMemo, useRef, useState } from "react";
-import { motionMode, onMotionChange } from "../components/motion/runtime.js";
+import { watchScene } from "./moving.js";
 import { startField, startGlyph } from "./shader.js";
 
 /* ---------- drawing a skin's background and startup screen ----------
@@ -12,13 +12,14 @@ import { startField, startGlyph } from "./shader.js";
    when things move are the app's, here.
 
    The background (from Aero's water, the first skin):
-   - plays only in Full motion, while the app shows and nothing covers it
-     (a full screen or a sheet gets a still frame);
+   - plays only when moving.js says so: on a computer, in Full motion, while
+     somebody is there and nothing covers it;
    - "scene" animations and the field shader also hold still while a chat
      is open, and the root gets data-reading then, so the stylesheet can
      push it back;
    - a part marked phone: false is left out on a phone-sized screen;
-   - Calm, Off or reduced motion: one still frame, everything parked.
+   - on a phone, in Calm, Off or reduced motion: one still frame, everything
+     parked.
    Nothing here reads or writes React state per frame. */
 
 const PHONE = 640;
@@ -79,10 +80,8 @@ export function SkinBackground({ spec, paused = false }) {
     /* made once, paused straight away when still, so the still frame is
        the animation's own and the first play never jumps */
     let ambient = null, scene = null;
-    const covered = () => !!document.querySelector(".nv-screen, .nv-sheet");
-    const apply = () => {
-      const moving = !paused && !covered() && motionMode() === "full" && document.visibilityState !== "hidden";
-      const reading = !!document.querySelector(".nv-chat-root");
+    const unwatch = watchScene(({ moving: may, reading }) => {
+      const moving = may && !paused;
       const el = root.current;
       if (!el) return;
       el.toggleAttribute("data-reading", reading);
@@ -100,17 +99,9 @@ export function SkinBackground({ spec, paused = false }) {
       }
       ambient?.forEach((a) => (moving ? a.play() : a.pause()));
       scene?.forEach((a) => (moving && !reading ? a.play() : a.pause()));
-    };
-    apply();
-    const unsub = onMotionChange(apply);
-    document.addEventListener("visibilitychange", apply);
-    /* a cheap look twice a second, rather than watching every change to
-       the page (a streamed reply changes it every frame) */
-    const poll = setInterval(apply, 500);
+    });
     return () => {
-      clearInterval(poll);
-      unsub();
-      document.removeEventListener("visibilitychange", apply);
+      unwatch();
       [...(ambient || []), ...(scene || [])].forEach((a) => a.cancel());
     };
   }, [paused, spec]);

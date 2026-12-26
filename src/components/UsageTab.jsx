@@ -6,7 +6,7 @@ import { presetOf } from "../lib/providers.js";
 import { BridgeUsage, Card, Note, Row, Bar, Status, Tally, fmtNum } from "./BridgeUsage.jsx";
 import { Button } from "./ui.jsx";
 
-/* ---------- Settings → Usage ----------
+/* ---------- Settings → Connection → Usage ----------
 
    The auto fallback for the model in use, then one card per connected
    service: every saved provider with a key, and each subscription of a
@@ -63,10 +63,10 @@ function ApiCard({ provider }) {
       <div><Tally session={session} all={all} /></div>
       {all?.limitAt && level === "out" && <Note>Ran out at {new Date(all.limitAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}: {all.limitMsg}</Note>}
       {google ? (
-        <p className="text-[11px] text-zinc-500 leading-relaxed">
-          <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noreferrer" className="underline underline-offset-2" style={{ color: "var(--acc)" }}>Rate limits</a>
+        <p className="nv-set-note">
+          <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noreferrer" className="underline underline-offset-2">Rate limits</a>
           {" · "}
-          <a href="https://aistudio.google.com/usage" target="_blank" rel="noreferrer" className="underline underline-offset-2" style={{ color: "var(--acc)" }}>Usage</a>
+          <a href="https://aistudio.google.com/usage" target="_blank" rel="noreferrer" className="underline underline-offset-2">Usage</a>
         </p>
       ) : (
         <Note>{provider.name || "This service"} does not report spend to apps; these are the figures it sent with each reply.</Note>
@@ -81,14 +81,10 @@ export function UsageTab({ data }) {
   const bridge = providers.find((p) => p.preset === "nova-bridge" && (p.key || p.pairedBase));
   const keyed = providers.filter((p) => p.preset !== "nova-bridge" && (p.preset === "custom" ? !!p.base : !!p.key));
   return (
-    <div className="space-y-3">
+    <div className="nv-usage">
       {keyed.map((p) => (p.preset === "openrouter" ? <OpenRouterCard key={p.id} provider={p} /> : <ApiCard key={p.id} provider={p} />))}
       {bridge && <BridgeUsage settings={s} bridge={bridge} />}
-      <div className="p-4 sm:p-5 nv-block">
-        <p className="text-[11px] text-zinc-600">
-          All services, this device: {fmtNum(data.ledger?.tokensIn)} tokens in · {fmtNum(data.ledger?.tokensOut)} out
-        </p>
-      </div>
+      <Note>All services, this device: {fmtNum(data.ledger?.tokensIn)} tokens in · {fmtNum(data.ledger?.tokensOut)} out</Note>
     </div>
   );
 }

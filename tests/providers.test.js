@@ -423,3 +423,134 @@ describe("KoboldCpp text completion, as SillyTavern sends it", () => {
     expect(urls).toContain("http://localhost:5001/api/extra/abort");
   });
 });
+
+describe("what comes back from a service", () => {
+  const raw = (text, init = { status: 200 }) => vi.stubGlobal("fetch", vi.fn(async () => new Response(new Blob([text]).stream(), init)));
+  const chat = async (settings) => {
+    const got = { text: "", thought: "" };
+    try {
+      got.res = await streamChat({ settings, messages: [{ role: "user", content: "hi" }], onToken: (t) => { got.text += t; }, onReasoning: (t) => { got.thought += t; } });
+    } catch (e) { got.error = e; }
+    return got;
+  };
+  const groq = withProvider(newProvider("groq", { key: "gsk_1", model: "llama" }));
+  const router = withProvider(newProvider("openrouter", { key: "sk-or-1", model: "a/b" }));
+  const google = withProvider(newProvider("google", { key: "AIzaX", model: "gemini-3-flash" }));
+  const claude = withProvider(newProvider("anthropic", { key: "sk-ant-1", model: "claude-haiku-5-5" }));
+  const server = (protocol) => withProvider(newProvider("custom", { name: "PC", base: "http://localhost:1234/v1", protocol, model: "m" }));
+
+  it("reads Mistral's list of thinking and text", async () => {
+    stubStream([{ choices: [{ delta: { content: [{ type: "thinking", thinking: [{ type: "text", text: "hmm" }] }] } }] }, { choices: [{ delta: { content: [{ type: "text", text: "Hi" }] } }] }]);
+    expect(await chat(groq)).toMatchObject({ text: "Hi", thought: "hmm" });
+  });
+
+  it("reads a last line without its line break, and a plain JSON answer to a streamed request", async () => {
+    raw(`data: ${JSON.stringify({ choices: [{ delta: { content: "Hi" }, finish_reason: "stop" }] })}`);
+    expect((await chat(groq)).text).toBe("Hi");
+    raw(JSON.stringify({ choices: [{ message: { content: "Hi" }, finish_reason: "stop" }] }, null, 2));
+    expect(await chat(groq)).toMatchObject({ text: "Hi", res: { finishReason: "stop" } });
+    raw(JSON.stringify({ type: "message", content: [{ type: "text", text: "Hi" }], stop_reason: "end_turn" }));
+    expect((await chat(claude)).text).toBe("Hi");
+  });
+
+  it("raises an error sent inside a 200 answer, after the text that came before it", async () => {
+    const error = { code: 503, message: "Overloaded today", type: "server_error" };
+    const lines = (...f) => f.map((x) => `data: ${JSON.stringify(x)}\n\n`).join("");
+    raw(lines({ choices: [{ delta: { content: "Hi" } }] }, { error }));
+    expect(await chat(groq)).toMatchObject({ text: "Hi", error: { status: 503 } });
+    raw(lines({ candidates: [{ content: { parts: [{ text: "Hi" }] } }] }, { error }));
+    expect(await chat(google)).toMatchObject({ text: "Hi", error: { status: 503 } });
+    raw(lines({ choices: [{ text: "Hi" }] }, { error: { message: "context full" } }));
+    expect(await chat(server("text"))).toMatchObject({ text: "Hi", error: { message: "context full" } });
+    raw(JSON.stringify({ error }));
+    await expect(completeText({ settings: groq, system: "s", user: "u" })).rejects.toThrow(/Overloaded today/);
+  });
+
+  it("gives up on a stream that has gone silent", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content: "Hi" } }] })}\n\n`)); } }), { status: 200 })));
+      const p = chat(groq);
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 10);
+      expect(await p).toMatchObject({ text: "Hi", error: { message: "Groq stopped answering. Try again." } });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("says when Claude ran out of context", async () => {
+    stubStream([{ type: "content_block_delta", delta: { type: "text_delta", text: "Hi" } }, { type: "message_delta", delta: { stop_reason: "model_context_window_exceeded" } }]);
+    expect((await chat(claude)).error.message).toMatch(/filled all the context/);
+  });
+
+  it("drops a thought that was cut off from a helper's text", async () => {
+    stubStream([]);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ choices: [{ message: { content: "Notes.<think>and then" } }] })));
+    expect((await completeText({ settings: groq, system: "s", user: "u" })).text).toBe("Notes.");
+  });
+
+  it("shows the service's own words when a 404 or 402 is not about the model", async () => {
+    const refuse = (status, body) => vi.stubGlobal("fetch", vi.fn(async () => Response.json(body, { status })));
+    const said = async (s) => (await chat(s)).error.message;
+    refuse(404, { error: { message: "No endpoints found matching your data policy" } });
+    expect(await said(router)).toMatch(/data policy/);
+    refuse(404, { error: { message: "No endpoints found for a/b." } });
+    expect(await said(router)).toMatch(/no longer available/);
+    refuse(402, { error: { message: "can only afford 120 tokens" } });
+    expect(await said(router)).toMatch(/can only afford 120/);
+    refuse(422, { detail: [{ msg: "field required" }, { msg: "bad value" }] });
+    expect(await said(groq)).toMatch(/field required; bad value/);
+  });
+
+  it("words a local server's refusals", async () => {
+    const said = async (status, body) => {
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json(body, { status })));
+      return (await chat(server("chat"))).error.message;
+    };
+    expect(await said(503, { error: { message: "Loading model" } })).toBe("Your server is still loading the model. Try again in a moment.");
+    expect(await said(503, { detail: { msg: "Server is busy" } })).toBe("Your server is busy with another request.");
+    expect(await said(404, { error: "model 'm' not found" })).toBe("model 'm' not found");
+    expect(await said(404, {})).toMatch(/ends in \/v1/);
+    expect(await said(400, { error: "prompt too long" })).toBe("prompt too long");
+  });
+});
+
+describe("what goes out to a service", () => {
+  const sent = async (p, extra) => {
+    const calls = stubStream([{ choices: [{ delta: { content: "ok" } }] }]);
+    await streamChat({ settings: withProvider(p, extra), messages: [{ role: "user", content: "hi" }], onToken: () => {} });
+    return calls[0];
+  };
+
+  it("marks Claude on OpenRouter for the prompt cache, and no other model", async () => {
+    expect((await sent(newProvider("openrouter", { key: "k", model: "anthropic/claude-opus-5.6" }))).body.cache_control).toEqual({ type: "ephemeral" });
+    expect((await sent(newProvider("openrouter", { key: "k", model: "z-ai/glm-5" }))).body).not.toHaveProperty("cache_control");
+  });
+
+  it("sends an older Claude temperature or Top P, never both", async () => {
+    const p = newProvider("anthropic", { key: "k", model: "claude-haiku-4-5" });
+    const at = async (top_p) => (await sent(p, { stylePreset: "custom", customStyleId: "i", customStyles: [{ id: "i", name: "I", text: "x", sampler: { temperature: 0.8, top_p } }] })).body;
+    const half = await at(0.5);
+    expect(half.top_p).toBe(0.5);
+    expect(half).not.toHaveProperty("temperature");
+    const full = await at(1);
+    expect(full).toHaveProperty("temperature");
+    expect(full).not.toHaveProperty("top_p");
+  });
+
+  it("completes an address typed without its scheme", async () => {
+    const custom = (base) => newProvider("custom", { base, model: "m" });
+    expect((await sent(custom("192.168.1.5:5001/v1"))).url).toBe("http://192.168.1.5:5001/v1/chat/completions");
+    expect((await sent(custom("relay.example.com/v1"))).url).toBe("https://relay.example.com/v1/chat/completions");
+  });
+
+  it("says a refused key is refused when the model list loads", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url) => (String(url).endsWith("/models/user") ? Response.json({}, { status: 401 }) : Response.json({ data: [] }))));
+    await expect(fetchProviderModels(newProvider("openrouter", { key: "bad" }))).rejects.toThrow(/rejected/);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { message: "API key not valid." } }, { status: 400 })));
+    await expect(fetchProviderModels(newProvider("google", { key: "bad" }))).rejects.toThrow(/rejected/);
+  });
+
+  it("leaves batch variants out of the chat models", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [{ id: "llama" }, { id: "llama:batch" }] })));
+    expect((await fetchProviderModels(newProvider("groq", { key: "k" }))).map((m) => m.id)).toEqual(["llama"]);
+  });
+});

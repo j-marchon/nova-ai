@@ -106,7 +106,8 @@ function scratch() {
 
 let statusCache = null;
 /* { installed, loggedIn, plan, email }; cached for a minute. `config` asks
-   about another config folder (uncached). */
+   about another config folder (uncached). A check that failed to run is
+   `unsure` and not kept: the last good answer stands, unless `fresh`. */
 export async function claudeStatus({ fresh = false, config } = {}) {
   if (config !== undefined) fresh = true;
   if (!fresh && statusCache && Date.now() - statusCache.at < 60000) return statusCache.value;
@@ -118,9 +119,10 @@ export async function claudeStatus({ fresh = false, config } = {}) {
       const s = JSON.parse(out);
       value = { installed: true, loggedIn: !!s.loggedIn && s.authMethod === "claude.ai", plan: s.subscriptionType || s.planTier || "", email: s.email || "" };
     } catch {
-      value = { installed: true, loggedIn: false };
+      value = { installed: true, loggedIn: false, unsure: true };
     }
   }
+  if (value.unsure) return !fresh && statusCache?.value.loggedIn ? statusCache.value : value;
   if (config === undefined) statusCache = { at: Date.now(), value };
   return value;
 }
@@ -180,8 +182,9 @@ export function claudeLogin({ onUrl, config } = {}) {
 }
 
 /* One reply. `system` and `prompt` are plain text; `emit` gets
-   { content } / { reasoning } / { usage, finishReason } as they arrive. */
-export async function claudeChat({ system, prompt, model, effort, signal, emit, open }) {
+   { content } / { reasoning } / { usage, finishReason } as they arrive,
+   `alive` is called at every line, a retry or a quiet thought included. */
+export async function claudeChat({ system, prompt, model, effort, signal, emit, open, alive }) {
   if (!MODEL_OK.test(model)) throw Object.assign(new Error(`Unknown Claude model: ${model}`), { status: 400 });
   if (running >= MAX_AT_ONCE) throw Object.assign(new Error("Claude is already writing two replies. Try again in a moment."), { status: 503 }); // busy, not used up: a 429 switches accounts
   running++;
@@ -199,6 +202,7 @@ export async function claudeChat({ system, prompt, model, effort, signal, emit, 
       /* by environment, not --effort: an older Claude Code ignores it instead of failing */
       effort,
       onLine(line) {
+        alive?.();
         let d;
         try { d = JSON.parse(line); } catch { return; }
         if (d.type === "stream_event") {
@@ -214,7 +218,7 @@ export async function claudeChat({ system, prompt, model, effort, signal, emit, 
           finished = true;
           if (d.is_error || d.subtype !== "success") failed = String(d.result || d.error || "Claude could not answer.").slice(0, 300);
           const u = d.usage || {};
-          usage = { prompt_tokens: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), completion_tokens: u.output_tokens || 0 };
+          usage = { prompt_tokens: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), completion_tokens: u.output_tokens || 0, prompt_tokens_details: { cached_tokens: u.cache_read_input_tokens || 0 } };
         }
       },
     });

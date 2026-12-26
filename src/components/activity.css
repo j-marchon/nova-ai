@@ -1,5 +1,6 @@
 /* Layout only. All motion is GSAP (components/motion). */
-/* the top stack: the activity island, then the toasts (App.jsx) */
+/* the activity island, at the top (App.jsx); the toasts beside it in the
+   markup place themselves at the bottom */
 .nv-top { position: fixed; left: 0; right: 0; top: calc(var(--sa-t) + .5rem); z-index: 70; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 12px; pointer-events: none; }
 .nv-top > * { pointer-events: auto; }
 /* clear of the in-chat phone's top row: under it, or beside the phone where
@@ -8,19 +9,27 @@ html[data-phone="1"] .nv-top { top: calc(var(--sa-t) + 3.5rem); }
 @media (min-width: 480px) { html[data-phone="1"] .nv-top { top: calc(max(1rem, 50% - 470px) + 4.25rem); } }
 @media (min-width: 1200px) { html[data-phone="1"] .nv-top { top: max(1rem, 50% - 470px); left: calc(50% + 225px); } }
 .nv-activity { position: relative; width: 100%; display: flex; justify-content: center; pointer-events: none; }
-.nv-toasts { width: min(100%, 22rem); pointer-events: none; }
+/* the deck: above the phone's bar, or the middle of the page column */
+.nv-toasts { position: fixed; left: var(--nv-rail-offset, 0px); right: 0; bottom: calc(var(--sa-b) + var(--nv-bar-h, 0px) + 12px); width: min(100% - 24px, 26rem); margin-inline: auto; pointer-events: none; }
+@media (min-width: 1024px) { .nv-toasts { bottom: 24px; } }
+/* a pop-up leaves the last 8% of the screen free: under it, off its buttons */
+:root:has(.nv-sheet) .nv-toasts { bottom: calc(var(--sa-b) + 8px); }
+html[data-kb="1"] .nv-toasts { bottom: calc(var(--kb, 0px) / var(--nv-ui-scale) + 8px); }
 /* in an open chat: above the message box, as wide as it */
-.nv-toasts-dock { width: 100%; margin-bottom: 8px; }
-.nv-toasts-dock .nv-toast-deck { margin-bottom: 0; }
-/* the deck: the top toast in the flow, the older ones in its box behind it */
-.nv-toast-deck { position: relative; padding-bottom: 14px; margin-bottom: -14px; }
-.nv-toast-layer { position: relative; }
-.nv-toast-under { position: absolute; left: 0; right: 0; top: 0; bottom: 14px; overflow: hidden; border-radius: 1rem; pointer-events: none; }
-.nv-toast-under .nv-toast-fade, .nv-toast-under .nv-toast { height: 100%; }
-.nv-activity-card { pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; width: min(100%, 22rem); border-radius: 22px; overflow: hidden; }
+.nv-toasts.nv-toasts-dock { position: static; width: 100%; margin-bottom: 8px; }
+/* the front toast in the flow, the older ones in its box behind it */
+.nv-toast-deck, .nv-toast-layer { position: relative; }
+.nv-toast-under { position: absolute; inset: 0; overflow: hidden; border-radius: var(--nv-r-row, 14px); pointer-events: none; }
+.nv-toast-under .nv-toast { height: 100%; filter: brightness(.9); }
+.nv-activity-card { pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; width: min(100%, 22rem); overflow: hidden; }
+/* one material for both; a skin pack brings its own (.nv-frost) */
+.nv-activity-card, .nv-toast { border-radius: var(--nv-r-row, 14px); }
+html:not([data-skin]) :is(.nv-activity-card, .nv-toast) { background: var(--nv-s2); box-shadow: var(--nv-rim, 0 0 #0000), 0 14px 34px -14px oklch(0 0 0 / .55); }
 .nv-activity-row { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .nv-activity-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 6px 4px 6px 12px; text-align: left; }
+/* a job that opens nothing is still there to be read */
+.nv-activity-main:disabled { opacity: 1; cursor: default; }
 .nv-activity-text { flex: 1 1 auto; min-width: 0; }
 .nv-activity-text > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nv-activity-ring { flex: 0 0 auto; width: 26px; height: 26px; display: grid; place-items: center; }
+.nv-activity-ring { position: relative; flex: 0 0 auto; width: 26px; height: 26px; display: grid; place-items: center; }
 .nv-activity-act { flex: 0 0 auto; min-width: 44px; min-height: 44px; display: grid; place-items: center; }

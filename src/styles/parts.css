@@ -1,0 +1,354 @@
+/* PARTS: what every screen is made of. Buttons, fields, frames, rows, tabs,
+   sheets, menus, titles, the mark, the skin's scene and the launch screen.
+   Edges are a rim of light (--nv-rim) or the lit edge (--nv-arc): nothing at
+   rest casts a shadow. */
+
+/* ---------- light ---------- */
+.nv-rim { box-shadow: var(--nv-rim); }
+/* the lit edge: what is waiting for you, or picked. Its fill is --nv-arc-fill. */
+.nv-arc,
+.nv-root .nv-pick-glow,
+.nv-root [data-await]:not([data-inverted="1"]) {
+  border: 1px solid transparent; box-shadow: none;
+  background: linear-gradient(var(--nv-arc-fill, var(--nv-s2)), var(--nv-arc-fill, var(--nv-s2))) padding-box, var(--nv-arc) border-box;
+}
+/* the character's light, falling from above */
+.nv-lit { background: radial-gradient(70% 380px at 50% -60px, var(--nv-glow), transparent 100%), var(--nv-bg); }
+
+/* ---------- type ----------
+   titles 22 phone, 21 desktop; rows 16/14; sublines 14/13; meta and group
+   labels 12. Wide letters are for names and titles only. */
+.nv-wide { font-stretch: 116%; font-weight: 600; letter-spacing: -.005em; }
+.nv-root :is(.nv-title, .nv-display) { font-size: 22px; line-height: 1.2; font-stretch: 116%; font-weight: 600; letter-spacing: -.005em; text-wrap-style: balance; }
+.nv-label { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--nv-faint); }
+.nv-label--ink { color: var(--nv-ink); }
+.nv-sub { font-size: 14px; line-height: 1.4; color: var(--nv-muted); }
+.nv-meta { font-size: 12px; line-height: 16px; color: var(--nv-faint); }
+.nv-num { font-variant-numeric: tabular-nums; }
+@media (min-width: 1024px) {
+  .nv-root :is(.nv-title, .nv-display) { font-size: 21px; }
+  .nv-sub { font-size: 13px; }
+}
+.nv-kicker { display: flex; align-items: center; gap: 12px; }
+.nv-kicker-rule { flex: 1; height: 1px; background: var(--nv-line); transform-origin: 0 50%; }
+
+/* ---------- buttons (Button in ui.jsx) ----------
+   Aligned by eye: the icon is a block (no inline-SVG baseline gap) and the
+   label is trimmed to its cap height, so both sit on one visual centre line.
+   Layered as components so className utilities (w-full, px-*, h-*) still win;
+   radius and weight are set in base.css, like every other button. */
+@layer components {
+  .nv-btn {
+    position: relative;
+    --nv-btn-h: var(--nv-btn-h-md); --nv-btn-pad: var(--nv-btn-px);
+    display: inline-flex; align-items: center; justify-content: center; gap: var(--nv-btn-gap);
+    min-height: var(--nv-btn-h); padding: 0 var(--nv-btn-pad);
+    font-size: 14px; line-height: 1; text-align: center; color: var(--nv-ink); background: transparent;
+    transition: background-color .15s var(--ease-out), color .15s var(--ease-out), box-shadow .15s var(--ease-out);
+  }
+  [data-motion="off"] .nv-btn { transition: none; }
+  .nv-btn--sm { --nv-btn-h: var(--nv-btn-h-sm); --nv-btn-pad: 12px; --nv-btn-gap: 6px; font-size: 13px; }
+  .nv-btn--lg { --nv-btn-h: var(--nv-btn-h-lg); --nv-btn-pad: 18px; --nv-btn-icon: 18px; font-size: 15px; }
+  .nv-btn--primary { background: var(--nv-key); color: var(--nv-on-key); }
+  .nv-btn--secondary, .nv-btn--danger { background: var(--nv-control); box-shadow: var(--nv-rim); }
+  .nv-btn--danger { color: var(--nv-danger); }
+  .nv-btn--icon { width: var(--nv-btn-h); padding: 0; flex-shrink: 0; color: var(--nv-muted); }
+  @media (hover: hover) {
+    .nv-btn--primary:hover:not(:disabled) { background: color-mix(in oklch, var(--nv-key) 90%, var(--nv-bg)); }
+    .nv-btn--secondary:hover:not(:disabled), .nv-btn--danger:hover:not(:disabled) { background: color-mix(in oklch, var(--nv-ink) 5%, var(--nv-control)); }
+    .nv-btn--ghost:hover:not(:disabled), .nv-btn--icon:hover:not(:disabled) { background: var(--nv-control); color: var(--nv-ink); }
+  }
+  .nv-btn svg { display: block; flex: none; }
+  .nv-btn .nv-btn-icon { width: var(--nv-btn-icon); height: var(--nv-btn-icon); }
+  .nv-btn[data-nudge] > svg { translate: var(--nv-btn-nudge, 0) 0; }
+  .nv-btn[data-glyph="play"] svg { translate: 1.5px 0; }
+  /* a small button keeps its size on touch; what can be pressed is 44px */
+  @media (pointer: coarse) { .nv-btn::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px / var(--nv-ui-scale))); } }
+  .nv-btn-label { min-width: 0; padding-top: 1px; }
+  @supports (text-box: trim-both cap alphabetic) {
+    .nv-btn-label { padding-top: 0; text-box: trim-both cap alphabetic; }
+  }
+  /* a text field; base.css paints its fill, edge and focus */
+  .nv-field { display: block; width: 100%; min-height: 36px; padding: 8px 12px; font-size: 16px; line-height: 20px; outline: none; }
+  @media (min-width: 1024px) { .nv-field { font-size: 14px; } }
+}
+/* the box is trimmed to the capitals, so a shortened label must not cut the tails of y and g */
+.nv-btn-label.truncate { overflow: visible; overflow-x: clip; }
+/* the selected (inverted) state wins over any variant fill */
+.nv-btn[data-inverted="1"] { background: var(--nv-ink); color: var(--nv-bg); }
+.nv-primary { background: var(--nv-key); color: var(--nv-on-key); }
+
+/* buttons that belong together sit on one rounded backdrop, its corners
+   concentric with theirs: outer radius = inner radius + padding + edge */
+.nv-group {
+  --nv-group-pad: 3px; --nv-group-r: var(--nv-r-control);
+  padding: var(--nv-group-pad); border-radius: calc(var(--nv-group-r) + var(--nv-group-pad) + 1px);
+  background: var(--nv-control); border: 1px solid var(--nv-line) !important;
+}
+.nv-root .nv-group > :where(button, .nv-btn, [data-group-item]) { border-radius: var(--nv-group-r); }
+.nv-group--pill { --nv-group-r: 999px; }
+/* the raised fill behind the chosen one, in Segmented and pill tabs */
+.nv-seg-marker { position: absolute; left: 0; width: 0; top: var(--nv-group-pad, 0px); bottom: var(--nv-group-pad, 0px); border-radius: var(--nv-group-r, var(--nv-r-control)); background: var(--nv-s3); box-shadow: var(--nv-rim); pointer-events: none; }
+[data-theme="light"] .nv-seg-marker { background: var(--nv-s2); }
+
+/* the switch (Toggle): the fill fades in, the knob travels 20px */
+.nv-toggle { position: relative; display: block; flex: none; width: 46px; height: 26px; border-radius: 13px; background: var(--nv-s3); box-shadow: var(--nv-rim); }
+.nv-toggle-fill { position: absolute; inset: 0; border-radius: inherit; background: var(--nv-key); opacity: 0; }
+.nv-toggle-thumb { position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 10px; overflow: hidden; background: var(--nv-muted); }
+.nv-toggle-thumb > span { position: absolute; inset: 0; background: var(--nv-on-key); opacity: 0; }
+
+/* the slider; GSAP owns --nv-thumb-scale, the native input owns its value */
+.nv-range { appearance: none; width: 100%; height: 32px; background: transparent; cursor: pointer; }
+.nv-range::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: var(--nv-line-strong); }
+.nv-range::-moz-range-track { height: 4px; border-radius: 4px; background: var(--nv-line-strong); }
+.nv-range::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%; background: var(--nv-key); transform: scale(var(--nv-thumb-scale, 1)); }
+.nv-range::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 50%; background: var(--nv-key); transform: scale(var(--nv-thumb-scale, 1)); }
+
+/* a slider with stops: the drawing follows --p (0 to 1), a clear native range
+   over it takes the finger, the mouse and the keys */
+.nv-stops { position: relative; container-type: inline-size; height: 34px; border-radius: 17px; background: var(--nv-s3); box-shadow: var(--nv-rim); }
+.nv-stops-fill { position: absolute; inset: 0; border-radius: 17px; background: var(--nv-key); clip-path: inset(0 calc((100% - 34px) * (1 - var(--p))) 0 0 round 17px); transition: clip-path .16s var(--ease-out); }
+.nv-stops-dot { position: absolute; top: 15px; left: calc(15px + (100% - 34px) * var(--at)); width: 4px; height: 4px; border-radius: 50%; background: var(--nv-faint); }
+.nv-stops-dot[data-on] { background: var(--nv-on-key); opacity: .4; }
+.nv-stops-knob { position: absolute; left: 3px; top: 3px; width: 28px; height: 28px; border-radius: 50%; background: var(--nv-on-key); translate: calc((100cqw - 34px) * var(--p)) 0; transition: translate .16s var(--ease-out); }
+.nv-root .nv-stops input { position: absolute; inset: -5px 3px; width: calc(100% - 6px); height: 44px; margin: 0; opacity: 0; cursor: pointer; touch-action: pan-y; }
+.nv-stops input::-webkit-slider-thumb { appearance: none; width: 28px; height: 44px; }
+.nv-stops:has(:focus-visible) { outline: 2px solid var(--nv-key); outline-offset: 2px; }
+/* a key press moves it at once, and so does an app without motion */
+.nv-stops:has(:focus-visible) > span, [data-motion="off"] .nv-stops > span { transition: none; }
+
+/* a small tick box inside a line of text */
+.nv-scope-box { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 16px; border-radius: 5px; border: 1.5px solid var(--nv-faint); }
+.nv-scope-check[data-on="1"] { color: var(--nv-ink); }
+.nv-scope-check[data-on="1"] .nv-scope-box { background: var(--nv-key); border-color: var(--nv-key); color: var(--nv-on-key); }
+
+/* ---------- surfaces ---------- */
+.nv-glass, .nv-surface, .nv-card, .nv-block { color: var(--nv-ink); border: 0; box-shadow: var(--nv-rim); border-radius: var(--nv-r-card); background: var(--nv-s1); }
+/* inside something that already floats a frame is only a step of light */
+:is(.nv-sheet, .nv-panel, .nv-popup) :is(.nv-glass, .nv-card, .nv-block) { background: var(--nv-control); }
+@media (hover: hover) { .nv-root .nv-glass-hover:hover { background: color-mix(in oklch, var(--nv-ink) 6%, var(--nv-control)); } }
+.nv-block-head { display: flex; align-items: center; gap: 10px; }
+.nv-frost, .nv-panel, .nv-popup { background: var(--nv-pane-base); color: var(--nv-ink); border-radius: var(--nv-r-panel); }
+.nv-screen { background: var(--nv-bg); }
+/* a sheet or a full screen over a chat takes the app's own fills, not the chat's */
+.nv-panel, .nv-screen {
+  --nv-control: var(--nv-control-base); --nv-control-edge: var(--nv-control-edge-base); --nv-pane: var(--nv-pane-base); --nv-chat-panel: var(--nv-pane-base);
+  --color-zinc-700: var(--nv-control-base); --color-zinc-800: var(--nv-control-base); --color-zinc-900: var(--nv-control-base);
+}
+/* every sheet is a centred pop-up; 100% keeps it above the keyboard (.nv-kb) */
+.nv-sheet { border-radius: var(--nv-r-sheet); max-height: min(100%, calc(84dvh / var(--nv-ui-scale))); }
+.nv-root .nv-sheet { border: 0; box-shadow: var(--nv-rim); }
+/* a sheet with tabs keeps one size (Modal `fixed`); its content scrolls */
+.nv-sheet[data-fixed="1"] { height: min(100%, calc(84dvh / var(--nv-ui-scale)), 680px); }
+/* a menu floats without a scrim: the one soft shadow */
+.nv-root .nv-popup { box-shadow: var(--nv-rim), 0 14px 36px -10px oklch(0 0 0 / .5); }
+/* the menu at a button or the pointer (ActionMenu with an anchor) */
+.nv-menu { padding: 5px; border-radius: 14px; }
+.nv-menu-item { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 36px; padding: 7px 10px; border-radius: var(--nv-r-control); font-size: 14px; line-height: 20px; text-align: left; color: var(--nv-ink); }
+.nv-menu-item svg { flex: none; width: 16px; height: 16px; color: var(--nv-muted); }
+.nv-menu-item[data-danger], .nv-menu-item[data-danger] svg { color: var(--nv-danger); }
+.nv-menu-item:focus-visible { background: var(--nv-control-base); outline-offset: -2px; }
+@media (hover: hover) { .nv-menu-item:hover { background: var(--nv-control-base); } }
+.nv-menu-item[data-lead], .nv-row[data-lead] { font-weight: 600; background: color-mix(in oklch, var(--nv-key) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--nv-key) 32%, transparent); }
+.nv-menu-item[data-lead] { min-height: 44px; margin-bottom: 4px; }
+.nv-menu-item[data-lead] svg, .nv-row[data-lead] .nv-row-icon { color: var(--nv-ink); }
+.nv-menu-item[data-lead]:is(:hover, :focus-visible) { background: color-mix(in oklch, var(--nv-key) 26%, transparent); }
+.nv-menu-sub { font-weight: 400; display: block; font-size: 12px; line-height: 16px; color: var(--nv-faint); }
+.nv-menu-line { height: 1px; margin: 5px 10px; background: var(--nv-line); }
+/* the same actions for a thumb: the quick ones as tiles */
+.nv-menu-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 64px; padding: 10px 6px; border-radius: var(--nv-r-row); background: var(--nv-control); box-shadow: var(--nv-rim); font-size: 12px; font-weight: 500; line-height: 16px; text-align: center; }
+.nv-menu-tile--big { min-height: 80px; font-size: 14px; }
+/* a photo shown big (PhotoPopup): its corners are the frame's */
+.nv-photo { border-radius: 24px; overflow: hidden; }
+/* a picture is looked at in the dark in every theme, and its name never lies on the page's own words */
+.nv-photo-scrim { background: oklch(.08 .004 260 / .9); }
+.nv-photo-name { color: oklch(.97 0 0); }
+
+.nv-collapse { display: grid; grid-template-rows: 0fr; }
+.nv-collapse[data-open="1"] { grid-template-rows: 1fr; }
+.nv-collapse > * { min-height: 0; overflow: hidden; }
+.nv-skel { position: relative; overflow: hidden; background: var(--nv-control); }
+.nv-skel-bar { position: absolute; inset: 0; background: var(--nv-control-base); transform: translateX(-100%); }
+
+/* ---------- rows ---------- */
+.nv-row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 6px 8px 0; font-size: 16px; cursor: pointer; }
+@media (min-width: 1024px) { .nv-row { min-height: 44px; font-size: 14px; } }
+/* Row and ToggleRow: icon or picture, words, value, then a chevron or a control.
+   Outside a Block the words line up with the page and the fill of a chosen or
+   hovered row reaches 8px further on both sides. */
+.nv-row--ui { width: calc(100% + 16px); margin-inline: -8px; padding: 8px; border-radius: var(--nv-r-row); text-align: left; color: var(--nv-ink); }
+.nv-row--ui:is(div):not(:has(> button)) { cursor: default; }
+.nv-row-main { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 12px; align-self: stretch; border-radius: inherit; text-align: left; color: inherit; font-size: inherit; }
+.nv-row-end { flex: none; display: flex; align-items: center; gap: 4px; }
+.nv-row-icon { flex: none; width: 20px; height: 20px; color: var(--nv-muted); }
+.nv-row-pic { flex: none; width: 52px; height: 52px; border-radius: 15px; overflow: hidden; background: var(--nv-control); }
+.nv-row-pic > * { width: 100%; height: 100%; object-fit: cover; }
+.nv-row-text { flex: 1 1 0; min-width: 0; }
+.nv-row-label { display: block; line-height: 1.35; overflow-wrap: anywhere; }
+.nv-row-sub { display: block; margin-top: 1px; font-size: 14px; line-height: 1.4; color: var(--nv-muted); }
+.nv-row-pic + .nv-row-text > .nv-row-label { font-weight: 600; }
+.nv-row-pic + .nv-row-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nv-row-value { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--nv-faint); }
+.nv-row-chevron { flex: none; width: 16px; height: 16px; margin-left: -4px; color: var(--nv-faint); }
+.nv-row--danger, .nv-row--danger :is(.nv-row-icon, .nv-row-label) { color: var(--nv-danger); }
+.nv-row--ui:is([data-on="1"], [aria-current]:not([aria-current="false"]), :has(> [aria-current]:not([aria-current="false"]))) { background: var(--nv-s3); box-shadow: var(--nv-rim); }
+@media (hover: hover) {
+  .nv-row--ui:is(button, a, :has(> button.nv-row-main)):not([data-on="1"], [aria-current]):hover { background: color-mix(in oklch, var(--nv-ink) 4%, transparent); }
+}
+@media (min-width: 1024px) {
+  .nv-row-icon { width: 18px; height: 18px; }
+  .nv-row-pic { width: 44px; height: 44px; border-radius: 12px; }
+  .nv-row-sub, .nv-row-value { font-size: 13px; }
+}
+/* a switch alone has its own edge, and never sits far from its words */
+.nv-toggle-row { width: 100%; max-width: 640px; margin-inline: 0; padding: 8px 14px; background: var(--nv-control); box-shadow: var(--nv-rim); }
+/* Block: the frame takes the edges, a line parts its rows */
+.nv-block-title { margin: 0 0 8px 16px; }
+.nv-rows { overflow: hidden; }
+.nv-rows > * + * { border-top: 1px solid var(--nv-line); }
+.nv-rows > .nv-row--ui { width: 100%; max-width: none; margin-inline: 0; padding: 9px 16px; border-radius: 0; box-shadow: none; }
+.nv-rows > .nv-toggle-row:not(:hover) { background: none; }
+.nv-rows > .nv-row--ui:focus-visible, .nv-rows .nv-row-main:focus-visible { outline-offset: -3px; border-radius: var(--nv-r-row); }
+/* a slider with stops: at the row's end, or under its words on a phone */
+.nv-row-end .nv-stops-field { width: 260px; }
+@media (max-width: 639px) {
+  .nv-row--ui:has(> .nv-row-end .nv-stops-field) { flex-wrap: wrap; row-gap: 4px; padding-bottom: 13px; }
+  .nv-row--ui:has(.nv-stops-field) > .nv-row-main { flex-basis: 100%; }
+  .nv-row-end:has(.nv-stops-field), .nv-row-end .nv-stops-field { width: 100%; }
+}
+/* a marker: setup needed, unread. Still. */
+.nv-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--nv-key); flex: none; }
+
+/* ---------- tabs: a line under the current one ---------- */
+.nv-tabs { position: relative; display: flex; gap: 20px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--nv-line); }
+.nv-tabs::-webkit-scrollbar { display: none; }
+.nv-tabs > button {
+  position: relative; flex: 1 0 auto; display: inline-flex; align-items: baseline; justify-content: center; gap: 6px;
+  padding: 12px 0 13px; border-radius: 0; background: none; white-space: nowrap; font-size: 15px; font-weight: 550; color: var(--nv-faint);
+}
+.nv-tabs > button:is(:hover, [aria-pressed="true"], [aria-selected="true"]) { color: var(--nv-ink); }
+.nv-tabs > button .nv-num { font-size: 12px; font-weight: 500; color: var(--nv-faint); }
+.nv-tabs-marker { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; border-radius: 2px; background: var(--nv-key); pointer-events: none; }
+.nv-root .nv-menu-tabs { position: relative; gap: 20px; padding: 0; border-bottom: 1px solid var(--nv-line); }
+.nv-root .nv-menu-tabs > button { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 10px 0 12px; border-radius: 0; background: none; font-size: 14px; font-weight: 550; color: var(--nv-faint); }
+.nv-root .nv-menu-tabs > button:is(:hover, [aria-pressed="true"]) { color: var(--nv-ink); }
+@media (min-width: 1024px) { .nv-tabs > button { flex: 0 0 auto; font-size: 14px; } }
+/* pill tabs: words, and a raised fill behind the current one */
+.nv-pill-tabs { gap: 4px; }
+.nv-pill-tabs > button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 14px; border-radius: var(--nv-r-control); background: none; font-size: 14px; font-weight: 550; color: var(--nv-muted); }
+.nv-pill-tabs > button:is(:hover, [aria-pressed="true"], [aria-selected="true"]) { color: var(--nv-ink); }
+.nv-pill-tabs > button:is([aria-pressed="true"], [aria-selected="true"]) { color: var(--nv-seg-ink); }
+
+/* a row that scrolls sideways fades at whichever end has more to show, driven
+   by its own scroll position. A row that fits, or a browser without scroll
+   timelines, shows no fade. */
+@keyframes nv-fade-x {
+  0% { --nv-fade-l: 0px; --nv-fade-r: 28px; }
+  6%, 94% { --nv-fade-l: 28px; --nv-fade-r: 28px; }
+  100% { --nv-fade-l: 28px; --nv-fade-r: 0px; }
+}
+@supports (animation-timeline: scroll()) {
+  .nv-fade-x, .nv-tabs, .nv-settings-tabs, .nv-message-actions {
+    -webkit-mask-image: linear-gradient(to right, transparent, oklch(0 0 0) var(--nv-fade-l), oklch(0 0 0) calc(100% - var(--nv-fade-r)), transparent);
+    mask-image: linear-gradient(to right, transparent, oklch(0 0 0) var(--nv-fade-l), oklch(0 0 0) calc(100% - var(--nv-fade-r)), transparent);
+    animation: nv-fade-x linear both; animation-timeline: scroll(self inline);
+  }
+}
+
+/* ---------- pages (PageHead in ui.jsx) ---------- */
+.nv-page-wrap { margin: 0 auto; padding: 0 16px calc(var(--nv-bar-h) + 16px + var(--sa-b)); }
+@media (min-width: 640px) { .nv-page-wrap { padding-left: 24px; padding-right: 24px; } }
+@media (min-width: 1024px) { .nv-page-wrap { padding: 0 28px 24px; } }
+.nv-topbar { padding-top: calc(var(--sa-t) + 12px); margin-bottom: 16px; }
+.nv-topbar-row { display: flex; align-items: center; gap: 12px; }
+.nv-topbar .nv-mark-mobile { display: inline-flex; }
+@media (min-width: 1024px) { .nv-topbar .nv-mark-mobile { display: none; } }
+
+/* ---------- the mark (NovaMark in ui.jsx) ---------- */
+.nv-mark {
+  position: relative; display: inline-block; flex: none; overflow: hidden; background: var(--nv-ink);
+  --nv-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M8 92V8C34 8 48 34 48 74C45 60 40 52 32 47V68A24 24 0 0 1 8 92Z'/%3E%3Cpath transform='rotate(180 50 50)' d='M8 92V8C34 8 48 34 48 74C45 60 40 52 32 47V68A24 24 0 0 1 8 92Z'/%3E%3C/svg%3E");
+  -webkit-mask: var(--nv-mark) center / contain no-repeat; mask: var(--nv-mark) center / contain no-repeat;
+}
+/* a light going round behind it while something thinks */
+.nv-mark[data-light] { background: var(--nv-faint); }
+.nv-mark > i { position: absolute; inset: -25%; border-radius: 50%; background: conic-gradient(transparent 40%, var(--nv-ink) 82%, transparent); animation: nv-mark-turn 1.8s linear infinite; }
+@keyframes nv-mark-turn { to { transform: rotate(1turn); } }
+:is([data-motion="calm"], [data-motion="off"]) .nv-mark > i { animation: none; }
+@media (prefers-reduced-motion: reduce) { .nv-mark > i { animation: none; } }
+
+/* ---------- a skin's layered scene (skins/LayeredScene.jsx) ----------
+   Layers covering the window, centred like a wallpaper, behind every screen.
+   Fades in once its plate is decoded; sits back while a chat is open. In
+   light mode Nova's night scenes are shown as their negative, so they stay a
+   monochrome print. */
+.nv-texture { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.nv-scene { position: fixed; inset: 0; z-index: -10; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .8s ease; background: var(--nv-bg); contain: strict; }
+.nv-scene[data-ready="1"] { opacity: 1; }
+.nv-scene-stage { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+/* Nova's own: starts at the sidebar, a soft light and a grid round the core, both gone before the edges so nothing ends in a line */
+.nv-scene--centred { left: calc(var(--nv-rail) + var(--sa-l)); background: radial-gradient(75% 80% at 50% 50%, color-mix(in oklch, var(--nv-bg), var(--nv-ink) 11%), var(--nv-bg)); }
+.nv-scene-grid {
+  position: absolute; inset: 0; --cell: 72px; --grid: color-mix(in oklch, var(--nv-ink) 9%, transparent);
+  background: linear-gradient(to right, var(--grid) 1px, transparent 1px) calc(50% + var(--cell) / 2) 0 / var(--cell) var(--cell), linear-gradient(to bottom, var(--grid) 1px, transparent 1px) 0 calc(50% + var(--cell) / 2) / var(--cell) var(--cell);
+  -webkit-mask-image: radial-gradient(62% 66% at 50% 50%, #000 25%, transparent); mask-image: radial-gradient(62% 66% at 50% 50%, #000 25%, transparent);
+}
+.nv-scene-layer { position: absolute; display: block; max-width: none; user-select: none; }
+/* only the picture is shown as its negative; the haze and the wash over it
+   keep their own colours */
+.nv-scene--invert .nv-scene-stage { filter: invert(1); }
+.nv-scene::after { content: ""; position: absolute; inset: 0; background: var(--nv-bg); opacity: 0; transition: opacity .6s ease; }
+.nv-scene[data-reading]::after { opacity: .42; }
+/* in light mode, a haze of daylight behind the title and tabs, so dark text
+   reads on a deep sky (Lake Meridian) as on a pale wall */
+.nv-root[data-theme="light"] .nv-scene::before {
+  content: ""; position: absolute; inset: 0 0 auto; height: 26%; z-index: 1; pointer-events: none;
+  background: linear-gradient(to bottom, oklch(1 0 0 / .62), oklch(1 0 0 / .32) 55%, oklch(1 0 0 / 0));
+}
+@media (prefers-reduced-motion: reduce) { .nv-scene, .nv-scene::after { transition: none; } }
+/* the effects over the layers */
+.nv-scene-glint {
+  position: absolute; opacity: 0; will-change: transform, opacity;
+  background:
+    linear-gradient(90deg, transparent 45%, oklch(1 0 0 / .95) 50%, transparent 55%),
+    linear-gradient(0deg, transparent 45%, oklch(1 0 0 / .95) 50%, transparent 55%),
+    radial-gradient(closest-side, oklch(1 0 0 / .9), oklch(1 0 0 / 0) 70%);
+  mix-blend-mode: screen;
+}
+.nv-scene-sweep {
+  position: absolute; inset: -40% -10%; opacity: 0; rotate: var(--nv-sweep-angle, 20deg); will-change: transform, opacity;
+  background: linear-gradient(90deg, transparent 38%, oklch(1 0 0 / calc(var(--nv-sweep, .1) * .6)) 46%, oklch(1 0 0 / var(--nv-sweep, .1)) 50%, oklch(1 0 0 / calc(var(--nv-sweep, .1) * .6)) 54%, transparent 62%);
+  mix-blend-mode: screen;
+}
+.nv-scene-bubble {
+  position: absolute; bottom: -48px; border-radius: 50%; opacity: 0; will-change: transform, opacity;
+  background: radial-gradient(circle at 32% 28%, oklch(1 0 0 / .95), oklch(1 0 0 / 0) 26%), radial-gradient(circle at 50% 50%, oklch(1 0 0 / 0) 58%, oklch(0.95 0.05 210 / .55) 72%, oklch(1 0 0 / .85) 100%);
+  box-shadow: inset 0 0 0 1px oklch(1 0 0 / .45);
+}
+.nv-scene-mote { position: absolute; border-radius: 50%; opacity: 0; background: radial-gradient(closest-side, oklch(1 0 0), oklch(1 0 0 / .5) 45%, oklch(1 0 0 / 0)); will-change: transform, opacity; }
+
+/* ---------- launch (components/Splash.jsx) ----------
+   The mark, still, and light passing over it once. Outside .nv-root: it sits
+   over the app while the app draws. */
+.nv-splash { position: fixed; inset: 0; z-index: 100000; display: grid; place-items: center; background: var(--nv-bg); transition: background-color .3s linear; }
+.nv-splash-mark {
+  position: relative; width: 72px; height: 72px; overflow: hidden;
+  background: color-mix(in oklch, var(--nv-ink) 62%, var(--nv-bg));
+  -webkit-mask: center / contain no-repeat; mask: center / contain no-repeat; /* the picture is set in Splash.jsx */
+}
+.nv-splash-mark::before { content: ""; position: absolute; inset: 0; background: var(--nv-ink); opacity: 0; animation: nv-splash-on .5s ease-out .75s forwards; }
+.nv-splash-mark::after {
+  content: ""; position: absolute; inset: -30% 0; transform: translateX(-130%) rotate(24deg);
+  background: linear-gradient(90deg, transparent, oklch(.86 .05 215 / .9) 30%, oklch(1 0 0) 50%, oklch(.88 .05 60 / .9) 70%, transparent);
+  animation: nv-splash-light 1.05s var(--ease-in-out) .15s forwards;
+}
+[data-theme="light"] .nv-splash-mark::after { background: linear-gradient(90deg, transparent, oklch(.62 .09 215 / .9) 35%, oklch(.68 .1 60 / .9) 65%, transparent); }
+@media (min-width: 1024px) { .nv-splash-mark { width: 84px; height: 84px; } }
+@keyframes nv-splash-light { to { transform: translateX(130%) rotate(24deg); } }
+@keyframes nv-splash-on { to { opacity: 1; } }
+@keyframes nv-splash-out { to { opacity: 0; } }
+.nv-splash[data-phase="leave"] { pointer-events: none; animation: nv-splash-out .4s var(--ease-out) .1s forwards; }
+/* reduced motion: the finished frame, then a plain fade */
+.nv-splash[data-quiet] .nv-splash-mark::before { animation: none; opacity: 1; }
+.nv-splash[data-quiet] .nv-splash-mark::after { content: none; }
+.nv-splash[data-quiet][data-phase="leave"] { animation: nv-splash-out .25s linear forwards; }

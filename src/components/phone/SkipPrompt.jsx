@@ -33,7 +33,7 @@ export function SkipPrompt({ what, onSkip, onDone }) {
     const t = setTimeout(onDone, state === "nope" ? NOPE_MS : state === "done" ? DONE_MS : IDLE_MS);
     return () => clearTimeout(t);
   }, [state, what?.n, onDone]);
-  const swipe = useSwipeAway(el, { left: true, right: true, down: true, up: false, onDismiss: onDone });
+  const swipe = useSwipeAway(el, { left: true, right: true, down: true, up: true, onDismiss: onDone });
   if (!what) return null;
   const tap = () => {
     if (state !== "ask") return;
@@ -43,7 +43,7 @@ export function SkipPrompt({ what, onSkip, onDone }) {
   };
   const nope = state === "nope";
   return (
-    <div className="absolute inset-x-0 bottom-0 z-20 flex justify-center pointer-events-none" style={{ paddingBottom: "calc(var(--sa-b) + 14px)" }}>
+    <div className="absolute inset-x-0 bottom-0 z-20 flex justify-center pointer-events-none" style={{ paddingBottom: "calc(var(--sa-b) + 34px)" }}>
       <div ref={el} {...swipe} className="pointer-events-auto touch-none select-none" data-noswipe>
         <button
           type="button"
@@ -53,7 +53,7 @@ export function SkipPrompt({ what, onSkip, onDone }) {
           data-testid="phone-skip"
           className={`nv-skip nv-frost flex items-center gap-2 h-11 pl-3.5 pr-4 rounded-full text-[14px] font-semibold ${nope ? "nv-skip--nope" : ""}`}
         >
-          <FastForward size={16} aria-hidden className={nope ? "" : "text-[var(--acc)]"} />
+          <FastForward size={16} aria-hidden className={nope ? "" : "text-[var(--nv-key)]"} />
           {state === "ask" ? "Skip forward?" : nope ? "No response queued" : note}
         </button>
       </div>

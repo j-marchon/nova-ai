@@ -1,85 +1,79 @@
 import { Children, Component, createRef } from "react";
 import { toLayout } from "../../lib/uiScale.js";
-import { enter, MOTION, motionMode, onMotionChange, set, stop, tween } from "./runtime.js";
+import { enter, MOTION, motionMode, onMotionChange, settle, slideFrom, stop, tween } from "./runtime.js";
 
-// React's pre-commit snapshot measures the old layout before DOM mutation.
-// A dedicated wrapper owns movement; the control inside owns press/drag feedback.
+/* past this many rows, or this many coming and going at once (a filter, an
+   import, another tab's list), the list is simply swapped */
+const MANY = 50;
+const AT_ONCE = 4;
+/* a filter typed one letter at a time, or a tag added with Enter */
+const typing = () => !!document.activeElement?.matches?.('input:not([type="checkbox"],[type="radio"],[type="range"],[type="file"])');
+const rowsOf = (host) => [...host.children].filter((el) => el.dataset.motionKey);
+const onScreen = (r) => r.width && r.bottom >= 0 && r.top <= innerHeight && r.right >= 0 && r.left <= innerWidth;
+
+// A list whose rows move only when one is added, removed or put elsewhere:
+// never on the first render, when a kept page shows again, while filtering or
+// in a long list. React's pre-commit snapshot measures the old layout before
+// the DOM changes. A wrapper round each row owns the movement; the control
+// inside owns press and drag feedback.
 export class MotionList extends Component {
   host = createRef();
   ghosts = new Set();
-  componentDidMount() {
-    this.unsubscribe = onMotionChange(() => this.clear());
-    this.arrive();
-  }
+  componentDidMount() { this.unsubscribe = onMotionChange(() => this.clear()); }
   getSnapshotBeforeUpdate(previous) {
-    if (previous.children === this.props.children && previous.className === this.props.className && previous.style === this.props.style) return null;
+    if (previous.children === this.props.children) return null;
     const keys = Children.toArray(this.props.children).map(child => child.key);
     const was = Children.toArray(previous.children).map(child => child.key);
-    /* a plain re-render (same rows in the same order, same box) neither
-       measures nor animates, so a row still fading in is never cut short */
-    if (previous.className === this.props.className && previous.style === this.props.style && keys.length === was.length && keys.every((k, i) => k === was[i])) return null;
+    /* a plain re-render neither measures nor animates */
+    if (keys.length === was.length && keys.every((k, i) => k === was[i])) return null;
+    const next = new Set(keys), old = new Set(was);
+    const moved = keys.filter(k => !old.has(k)).length + was.filter(k => !next.has(k)).length;
     const host = this.host.current;
-    if (!host || motionMode() === "off" || document.hidden || host.querySelector('[data-lifted="1"]')) return null;
+    if (!host || motionMode() === "off" || document.hidden || Math.max(keys.length, was.length) > MANY || moved > AT_ONCE || typing() || host.querySelector('[data-lifted="1"]')) return null;
     const bounds = host.getBoundingClientRect();
-    const nextKeys = new Set(keys);
-    const result = new Map();
-    for (const el of host.children) {
-      if (!el.dataset.motionKey) continue;
-      const rect = el.getBoundingClientRect();
-      // Only visible items participate; never clone a whole screen or transcript.
-      if (!rect.width || rect.bottom < 0 || rect.top > innerHeight || rect.right < 0 || rect.left > innerWidth) continue;
-      result.set(el.dataset.motionKey, { rect, left: toLayout(rect.left - bounds.left) + host.scrollLeft, top: toLayout(rect.top - bounds.top) + host.scrollTop, clone: nextKeys.has(el.dataset.motionKey) || el.firstElementChild?.hasAttribute("data-motion-still") ? null : el.cloneNode(true) });
+    const rows = new Map();
+    for (const el of rowsOf(host)) {
+      const key = el.dataset.motionKey, rect = el.getBoundingClientRect();
+      if (!onScreen(rect)) continue;
+      const gone = !next.has(key) && !el.firstElementChild?.hasAttribute("data-motion-still");
+      rows.set(key, { rect, left: toLayout(rect.left - bounds.left) + host.scrollLeft, top: toLayout(rect.top - bounds.top) + host.scrollTop, clone: gone ? el.cloneNode(true) : null });
     }
-    result.was = new Set(was);
-    return result;
+    return { rows, was: old };
   }
-  componentDidUpdate(_props, _state, before) { this.arrive(before); }
+  componentDidUpdate(_props, _state, before) { if (before) this.arrive(before); }
   clear = () => {
     for (const ghost of this.ghosts) { stop(ghost); ghost.remove(); }
     this.ghosts.clear();
-    for (const el of this.host.current?.children || []) { stop(el); set(el, { clearProps: "transform,opacity" }); }
+    for (const el of this.host.current?.children || []) settle(el);
   };
   componentWillUnmount() { this.unsubscribe?.(); this.clear(); }
-  arrive(before) {
+  arrive({ rows, was }) {
     const host = this.host.current;
-    if (!host || (this.mounted && !before)) return;
+    if (!host) return;
+    /* first every write, then every read, then the animations: one layout pass */
+    const now = rowsOf(host).map(el => ({ el, key: el.dataset.motionKey, opacity: was.has(el.dataset.motionKey) ? settle(el) : 0 }));
+    for (const row of now) row.rect = row.el.getBoundingClientRect();
     let index = 0;
-    for (const el of host.children) {
-      if (!el.dataset.motionKey) continue;
-      const old = before?.get(el.dataset.motionKey);
-      const rect = el.getBoundingClientRect();
-      before?.delete(el.dataset.motionKey);
-      if (!rect.width || rect.bottom < 0 || rect.top > innerHeight) continue;
-      if (!old) {
-        if (!before && this.mounted) continue;
-        /* a row that was already here (off screen when measured) is settled, not entered */
-        if (before?.was?.has(el.dataset.motionKey)) { stop(el); set(el, { clearProps: "transform,opacity" }); continue; }
-        /* a row whose content already arrived elsewhere (a streamed card it replaces) shows at once */
-        if (el.firstElementChild?.matches("[data-arrived],[data-motion-still]")) continue;
-        enter(el, { y: 14, scale: .96, duration: .5, ease: "expo.out", ...this.props.from, delay: Math.min(index++ * MOTION.stagger, MOTION.staggerCap) });
-      } else {
-        /* an interrupted entry ends fully shown, never frozen half-faded */
-        stop(el); set(el, { clearProps: "transform,opacity" });
-        /* an item that holds its own place (fixed slots) never slides */
-        if (motionMode() !== "full" || el.firstElementChild?.hasAttribute("data-motion-still") || host.querySelector('[data-lifted="1"]')) continue;
-        const dest = el.getBoundingClientRect();
-        const x = toLayout(old.rect.left - dest.left), y = toLayout(old.rect.top - dest.top);
-        if (Math.abs(x) + Math.abs(y) < .5) continue;
-        set(el, { x, y });
-        tween(el, { x: 0, y: 0, duration: .5, ease: "expo.out", clearProps: "transform" });
+    for (const { el, key, opacity, rect } of now) {
+      const old = rows.get(key), child = el.firstElementChild;
+      /* a child that holds its own place, or whose content already arrived elsewhere, stays put */
+      if (!onScreen(rect) || child?.hasAttribute("data-motion-still")) continue;
+      if (!was.has(key)) {
+        if (!child?.hasAttribute("data-arrived")) enter(el, { y: 8, duration: .22, ...this.props.from, delay: index++ * MOTION.stagger });
+      } else if (old) {
+        const x = toLayout(old.rect.left - rect.left), y = toLayout(old.rect.top - rect.top);
+        if (Math.abs(x) + Math.abs(y) >= .5) slideFrom(el, x, y, { opacity });
       }
     }
-    for (const { clone, left, top, rect } of before?.values() || []) {
+    for (const { clone, left, top, rect } of rows.values()) {
       if (!clone) continue;
-      if (this.ghosts.size >= 12) break;
       clone.removeAttribute("data-motion-key");
       clone.dataset.motionGhost = "1"; clone.inert = true; clone.setAttribute("aria-hidden", "true");
       for (const node of [clone, ...clone.querySelectorAll("[id]")]) node.removeAttribute("id");
       Object.assign(clone.style, { position: "absolute", pointerEvents: "none", margin: "0", left: `${left}px`, top: `${top}px`, width: `${toLayout(rect.width)}px`, height: `${toLayout(rect.height)}px` });
       host.append(clone); this.ghosts.add(clone);
-      tween(clone, { opacity: 0, scale: .9, y: -6, duration: MOTION.exit, ease: MOTION.leave, onComplete: () => { clone.remove(); this.ghosts.delete(clone); } });
+      tween(clone, { opacity: 0, scale: .96, duration: MOTION.exit, onComplete: () => { clone.remove(); this.ghosts.delete(clone); } });
     }
-    this.mounted = true;
   }
   render() {
     const { children, horizontal, style, from: _from, ...props } = this.props;

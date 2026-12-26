@@ -47,14 +47,13 @@ describe("chat transparency", () => {
     expect(saved.bubbleAlpha).toBe(0); expect(saved.bgs).toEqual([background]); expect(saved.userBubble).toBe("#123456");
     expect(host.textContent).toContain("Invisible");
   });
-  it("the real chat exposes the backdrop through its header, bubbles and composer at zero", async () => {
+  it("the real chat exposes the backdrop through its bubbles and composer at zero", async () => {
     const data = structuredClone(emptyData);
     data.characters = [{ id: "c", name: "Aria", description: "", theme: { bubbleAlpha: 0, bgs: [{ image: "data:image/png;base64,AA==", opacity: 1 }] } }];
     data.chats = [{ id: "chat", characterId: "c", kind: "character", messages: [{ id: "m", role: "assistant", content: "A visible reply" }] }];
     await render(<ChatPage data={data} chatId="chat" update={() => {}} goBack={() => {}} goSettings={() => {}} />);
     expect(host.querySelector(".nv-chat-root").style.getPropertyValue("--nv-chat-panel")).toBe("transparent");
     expect(host.querySelector(".nv-chat-root").style.getPropertyValue("--nv-chat-control")).toBe("transparent");
-    expect(host.querySelector(".nv-chat-header").style.background).toBe("transparent");
     expect(host.querySelector(".nv-composer").style.background).toBe("transparent");
     expect(host.querySelector(".nv-msg").style.background).toBe("transparent");
     expect(host.textContent).toContain("A visible reply");
@@ -65,14 +64,12 @@ describe("chat transparency", () => {
     expect([...host.querySelectorAll('[style*="background: transparent"]')].length).toBeGreaterThanOrEqual(4);
     expect(host.textContent).toContain("Message…");
   });
-  it.each([.4, 1])("keeps the chat header completely transparent at opacity %s and exposes message actions without a trailing button", async alpha => {
+  it.each([.4, 1])("at opacity %s exposes message actions without a trailing button", async alpha => {
     const data = structuredClone(emptyData);
     data.characters = [{ id: "c", name: "Aria", description: "", theme: { bubbleAlpha: alpha } }];
     data.chats = [{ id: "chat", characterId: "c", kind: "character", messages: [{ id: "m", role: "assistant", content: "A visible reply" }] }];
     await render(<ChatPage data={data} chatId="chat" update={() => {}} goBack={() => {}} goSettings={() => {}} />);
-    expect(host.querySelector(".nv-chat-header").style.background).toBe("transparent");
     expect(host.querySelector('button[aria-label="Message options"]')).toBeNull();
-    expect(host.querySelector(".nv-msg").closest(".max-w-full")).not.toBeNull();
     await act(async () => host.querySelector(".nv-msg").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(document.body.textContent).toContain("Bookmark");
   });

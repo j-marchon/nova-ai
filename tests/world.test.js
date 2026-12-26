@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { WORLD_LOG_CAP, addHappening, parseWorldNote, sceneHead, visibleLog, worldSceneRequest } from "../src/lib/memory.js";
+import { WORLD_LOG_CAP, addHappening, mentions, parseWorldNote, sceneHead, visibleLog, worldSceneRequest } from "../src/lib/memory.js";
 import { buildApiMessages } from "../src/lib/prompt.js";
 import { chatBooks } from "../src/lib/lore.js";
 import { breakdownTokens } from "../src/lib/tokens.js";
@@ -149,4 +149,11 @@ describe("chatBooks", () => {
     expect(books.map((b) => b.id)).toEqual(["ub", "lb"]);
     expect(chatBooks({ chat: {}, universe, lorebooks: [] })).toEqual([]);
   });
+});
+
+it("a note names someone by the full or the first name, never by part of a word", () => {
+  expect(mentions("Ada at the window; Corvin Hale, pacing", "Ada Marsh")).toBe(true);
+  expect(mentions("Ada at the window; Corvin Hale, pacing", "Corvin")).toBe(true);
+  expect(mentions("the adapted stage", "Ada")).toBe(false);
+  expect(mentions("", "Ada")).toBe(false);
 });

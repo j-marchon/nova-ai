@@ -161,7 +161,7 @@ export function buildSceneVisualPrompt({ character, scene, messageText, universe
           parts.push([time, weather].filter(Boolean).join(", "));
         }
       } else {
-        const locMatch = sceneText.match(/(?:location|place|setting)\s*[:=]\s*([^\n]+)/i);
+        const locMatch = sceneText.match(/(?:location|place|setting)\s*[:=]\s*([^\n\]]+)/i);
         if (locMatch && locMatch[1]?.trim()) {
           parts.push(`location: ${locMatch[1].trim()}`);
         }
@@ -169,7 +169,7 @@ export function buildSceneVisualPrompt({ character, scene, messageText, universe
 
       // Check for character-specific tracker row: [CharacterName: current appearance, clothing, state.]
       if (character?.name) {
-        const charStateRegex = new RegExp(`\\[${character.name}\\s*:\\s*([^\\]]+)\\]`, "i");
+        const charStateRegex = new RegExp(`\\[${character.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*:\\s*([^\\]]+)\\]`, "i");
         const charStateMatch = sceneText.match(charStateRegex);
         if (charStateMatch && charStateMatch[1]?.trim()) {
           parts.push(charStateMatch[1].trim());
@@ -402,7 +402,7 @@ const orRatio = (w, h) => (!w || !h || w === h ? "1:1" : w > h ? "16:9" : "2:3")
 
 export async function generateImageOpenRouter({ prompt, apiKey, model, width, height, signal, onProgress } = {}) {
   if (!apiKey?.trim()) throw new Error("An OpenRouter key is required for pictures");
-  if (!model?.trim()) throw new Error("Pick a picture model first (Settings → Model → Models used).");
+  if (!model?.trim()) throw new Error("Pick a picture model first (Settings → Connection → Models used).");
   const res = await providerFetch("https://openrouter.ai/api/v1/images", {
     method: "POST",
     signal,

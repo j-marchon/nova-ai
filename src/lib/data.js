@@ -6,6 +6,7 @@ import { DEFAULT_PRESET_ID } from "./defaultPreset.js";
 import { uid } from "./util.js";
 import { normalizeBookmark } from "./bookmarks.js";
 import { SCOPE_MODES, castMember, ensembleTitle } from "./scope.js";
+import { entryFrom, newEntry } from "./lore.js";
 import { LEVELS, normalizeHandset } from "./phone.js";
 import { normalizeStory } from "./storyMode.js";
 export * from "./bookmarks.js";
@@ -33,7 +34,7 @@ const withoutSocial = (x) => {
 /* How much of the conversation is resent on each request while the Context
    window is on automatic (historyTokens 0) and no local server says how much
    it holds (prompt.js historyBudget). */
-export const DEFAULT_HISTORY_TOKENS = 3000;
+export const DEFAULT_HISTORY_TOKENS = 8000;
 
 /* Ceiling on the memory slider. Raised from 16k: the free models worth using
    now carry 256K-1M windows, so 16k was leaving most of the context unused on
@@ -241,7 +242,7 @@ export const emptyData = {
        and how many tokens matched entries may use per reply. */
     loreOn: true,
     loreDepth: 4,
-    loreBudget: 800,
+    loreBudget: 2000,
     /* extra passes in which matched entries trigger more; 0 is off */
     loreRecursion: 0,
     /* your own one-tap messages above the message box; none to start */
@@ -297,7 +298,7 @@ export const emptyData = {
     motion: "full",
     /* chat and phone-message bubbles: "full" (the whole width, roomy on a
        phone) or "aligned" (yours on the right, theirs on the left) */
-    bubbles: "full",
+    bubbles: "aligned",
   },
 };
 
@@ -328,6 +329,19 @@ const isRecord = (x) => !!x && typeof x === "object" && !Array.isArray(x);
    backup can hold a null where a character was, and one null used to stop
    the whole app from loading. */
 const records = (list) => (Array.isArray(list) ? list.filter(isRecord) : list);
+
+/* A lorebook whose entries have the shape the editor and the prompt read.
+   Only the broken fields of a broken entry are rebuilt, so nothing written
+   in it is lost. */
+const strings = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
+const soundEntry = (e) => e.id && strings(e.keys) && strings(e.secondaryKeys) && typeof e.content === "string" && typeof e.comment === "string";
+const repairEntry = (e) => {
+  if (soundEntry(e)) return e;
+  const read = entryFrom(e) || newEntry({ comment: String(e.comment ?? "") });
+  return { ...e, id: e.id || read.id, keys: read.keys, secondaryKeys: read.secondaryKeys, content: read.content, comment: read.comment };
+};
+const repairBook = (b) => ({ ...b, entries: records(Array.isArray(b.entries) ? b.entries : isRecord(b.entries) ? Object.values(b.entries) : []).map(repairEntry) });
+const repairCardBook = (c) => (isRecord(c.lorebook) ? { ...c, lorebook: repairBook(c.lorebook) } : c);
 
 /* ---------- group chats, from before 3.2 ----------
 
@@ -375,14 +389,16 @@ export function fromGroupChat(chat, characters = []) {
    later choice stays. A backup from an older generation (`gen`) does not
    bring its old values back over this device's (keepDeviceDefaults).
      1  update checks on, the skin out of chats
-     2  the story summary on, the Context window automatic */
-export const DEFAULTS_GEN = 2;
+     2  the story summary on, the Context window automatic
+     3  bubbles aligned */
+export const DEFAULTS_GEN = 3;
 export function keepDeviceDefaults(current, restored, gen = DEFAULTS_GEN) {
   if (!restored || gen >= DEFAULTS_GEN) return restored;
-  const out = { ...restored, settings: { ...restored.settings, memoryOn: current?.settings?.memoryOn !== false, defaultsGen: DEFAULTS_GEN } };
+  const out = { ...restored, settings: { ...restored.settings, defaultsGen: DEFAULTS_GEN }, appearance: { ...restored.appearance, bubbles: current?.appearance?.bubbles || "aligned" } };
+  if (gen < 2) out.settings.memoryOn = current?.settings?.memoryOn !== false;
   if (gen < 1) {
     out.settings.updateCheck = current?.settings?.updateCheck !== false;
-    out.appearance = { ...restored.appearance, skinInChat: current?.appearance?.skinInChat === true };
+    out.appearance = { ...out.appearance, skinInChat: current?.appearance?.skinInChat === true };
   }
   return out;
 }
@@ -399,8 +415,9 @@ export function normalizeData(input) {
         if (!isRecord(p.settings.voice)) delete p.settings.voice;
         if (!isRecord(p.settings.imageGen)) delete p.settings.imageGen;
       }
-      p.lorebooks = (p.lorebooks || []).map((b) => (Array.isArray(b.entries) ? { ...b, entries: records(b.entries) } : b));
-      p.characters = (p.characters || []).map((c) => (isRecord(c.lorebook) && Array.isArray(c.lorebook.entries) ? { ...c, lorebook: { ...c.lorebook, entries: records(c.lorebook.entries) } } : c));
+      p.lorebooks = (p.lorebooks || []).map(repairBook);
+      p.characters = (p.characters || []).map(repairCardBook);
+      if (p.universes) p.universes = p.universes.map(repairCardBook);
       const d = {
         ...emptyData, ...p,
         settings: { ...emptyData.settings, ...(p.settings || {}) },
@@ -415,8 +432,10 @@ export function normalizeData(input) {
       }
       if (gen < 2) {
         d.settings.memoryOn = true;
-        if (d.settings.historyTokens === DEFAULT_HISTORY_TOKENS) d.settings.historyTokens = 0;
+        /* 3000 was the default then */
+        if (d.settings.historyTokens === 3000) d.settings.historyTokens = 0;
       }
+      if (gen < 3) d.appearance.bubbles = "aligned";
       d.settings.defaultsGen = Math.max(DEFAULTS_GEN, gen);
       /* the retired social feature's worlds and settings */
       delete d.socialWorlds;
@@ -499,7 +518,7 @@ export function normalizeData(input) {
         delete ap.uiAlpha;
         if (!SCHEMES.includes(ap.scheme)) ap.scheme = emptyData.appearance.scheme;
         if (!MOTIONS.includes(ap.motion)) ap.motion = emptyData.appearance.motion;
-        if (ap.skin !== "nova" && ap.skin !== "minimal" && !isPackId(ap.skin)) ap.skin = emptyData.appearance.skin;
+        if (ap.skin !== "nova" && !isPackId(ap.skin)) ap.skin = emptyData.appearance.skin;
         /* UI size used to count from the web size; it now counts from UI_BASE.
            A size picked before is kept as it looked, once. */
         if (!p.appearance?.uiSizeRebased && typeof ap.uiScale === "number" && ap.uiScale !== 1) ap.uiScale /= UI_BASE;
@@ -545,6 +564,8 @@ export function normalizeData(input) {
       /* group chats become character chats with Scope (fromGroupChat) */
       d.chats = (d.chats || []).map((c) => {
         const item = { ...fromGroupChat(c, d.characters) };
+        /* the id is the chat's key in the store: without one the whole save fails */
+        if (!item.id) item.id = uid();
         const an = item.authorsNote;
         item.authorsNote = an && typeof an === "object"
           ? { text: typeof an.text === "string" ? an.text : DEFAULT_AUTHORS_NOTE.text }
@@ -565,15 +586,13 @@ export function normalizeData(input) {
           if (!isRecord(item.world)) delete item.world;
           else item.world = { ...item.world, log: Array.isArray(item.world.log) ? item.world.log.filter((e) => isRecord(e) && typeof e.text === "string") : [] };
         }
-        if (Array.isArray(item.messages)) {
-          item.messages = item.messages.filter(isRecord).map((m) => {
-            const norm = { ...m };
-            if (Array.isArray(m.images)) {
-              norm.images = m.images.filter((img) => img && (typeof img === "string" || img.url));
-            }
-            return norm;
-          });
-        }
+        item.messages = (Array.isArray(item.messages) ? item.messages : []).filter(isRecord).map((m) => {
+          const norm = { ...m };
+          if (Array.isArray(m.images)) {
+            norm.images = m.images.filter((img) => img && (typeof img === "string" || img.url));
+          }
+          return norm;
+        });
         return item;
       });
       if (![0, 2, 4, 8].includes(d.settings.sceneEvery)) d.settings.sceneEvery = emptyData.settings.sceneEvery;

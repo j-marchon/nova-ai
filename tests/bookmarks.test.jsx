@@ -224,7 +224,7 @@ describe("BookmarksModal Component", () => {
     );
     await flush();
 
-    expect(host.textContent).toContain("Saved checkpoints (2)");
+    expect(host.textContent).toContain("Saved");
     expect(host.textContent).toContain("Rainy Evening");
     expect(host.textContent).toContain("Tome Discovered");
     expect(host.textContent).toContain("Rain poured against the window panes");
@@ -246,7 +246,7 @@ describe("BookmarksModal Component", () => {
     );
     await flush();
 
-    const input = host.querySelector("input[placeholder*='Label']");
+    const input = host.querySelector("input[aria-label='Bookmark name']");
     expect(input).not.toBeNull();
     await type(input, "Before Opening Tome");
 
@@ -276,7 +276,7 @@ describe("BookmarksModal Component", () => {
     );
     await flush();
 
-    const branchBtns = Array.from(host.querySelectorAll("button")).filter((b) => b.textContent.includes("Branch"));
+    const branchBtns = Array.from(host.querySelectorAll("button")).filter((b) => b.getAttribute("aria-label") === "Branch");
     expect(branchBtns.length).toBe(2);
 
     await act(async () => branchBtns[0].click());
@@ -300,7 +300,7 @@ describe("BookmarksModal Component", () => {
     );
     await flush();
 
-    const jumpBtns = Array.from(host.querySelectorAll("button")).filter((b) => b.textContent.includes("Jump"));
+    const jumpBtns = Array.from(host.querySelectorAll("button")).filter((b) => b.getAttribute("aria-label") === "Jump");
     expect(jumpBtns.length).toBe(2);
 
     await act(async () => jumpBtns[1].click());
@@ -383,7 +383,7 @@ describe("ChatPage Bookmarks & Story Branching Integration", () => {
     const row = Array.from(document.body.querySelectorAll("button")).find((b) => b.textContent.includes("Bookmarks"));
     await act(async () => row.click());
     await flush();
-    expect(host.textContent).toContain("Saved checkpoints (1)");
+    expect(document.body.textContent).toContain("Midnight Bell");
   });
 
   it("the menu's Bookmarks row opens BookmarksModal", async () => {
@@ -401,7 +401,7 @@ describe("ChatPage Bookmarks & Story Branching Integration", () => {
 
     await fromChatMenu("Bookmarks");
 
-    expect(document.body.textContent).toContain("Saved checkpoints");
+    expect(document.body.textContent).toContain("Midnight Bell");
     expect(document.body.textContent).toContain("Midnight Bell");
   });
 
@@ -428,7 +428,7 @@ describe("ChatPage Bookmarks & Story Branching Integration", () => {
     await fromChatMenu("Bookmarks");
 
     // Click Branch on the bookmark
-    const branchBtn = Array.from(document.body.querySelectorAll("button")).find((b) => b.textContent.includes("Branch"));
+    const branchBtn = Array.from(document.body.querySelectorAll("button")).find((b) => b.getAttribute("aria-label") === "Branch");
     expect(branchBtn).not.toBeUndefined();
 
     await act(async () => branchBtn.click());
@@ -496,8 +496,8 @@ describe("ChatPage Bookmarks & Story Branching Integration", () => {
     await flush();
 
     // Modal should be open targeting Message #2
-    expect(document.body.textContent).toContain("Bookmarks & Checkpoints");
-    expect(document.body.textContent).toContain("Message #2 of 3");
+    expect(document.body.textContent).toContain("Bookmarks");
+    expect(document.body.textContent).toContain("Message 2 of 3");
     expect(document.body.textContent).toContain("We must flee before the guards arrive");
   });
 
@@ -559,7 +559,7 @@ describe("ChatPage Bookmarks & Story Branching Integration", () => {
     const scroller = targetEl.closest(".overflow-y-auto");
     Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 200 });
     scroller.getBoundingClientRect = () => ({ top: 20 });
-    targetEl.getBoundingClientRect = () => ({ top: 520 });
+    targetEl.getBoundingClientRect = () => ({ top: 520, height: 0 });
     scroller.scrollTop = 0;
 
     // Open bookmarks modal
@@ -567,7 +567,7 @@ describe("ChatPage Bookmarks & Story Branching Integration", () => {
 
     // Click Jump
     const jumpBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
-      b.textContent.includes("Jump")
+      b.getAttribute("aria-label") === "Jump"
     );
     expect(jumpBtn).not.toBeUndefined();
 

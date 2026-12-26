@@ -221,7 +221,8 @@ export async function cliChat(kind, { home, model, prompt, session, signal, emit
   if (!/^ses_?\w+$/.test(id || "")) throw fail(`${name} did not start a session.`);
 
   const stop = new AbortController();
-  const quit = () => { stop.abort(); api(kind, home, `/session/${id}/abort`, { method: "POST" }).catch(() => {}); };
+  let ended = Promise.resolve(), done = false;
+  const quit = () => { stop.abort(); ended = api(kind, home, `/session/${id}/abort`, { method: "POST" }).catch(() => {}); };
   signal?.addEventListener("abort", quit, { once: true });
   const roles = new Map(), types = new Map(), sent = new Map();
   let answer = "", failure = null, opened = false;
@@ -256,12 +257,15 @@ export async function cliChat(kind, { home, model, prompt, session, signal, emit
     running.catch(() => {});
     await api(kind, home, `/session/${id}/prompt_async`, { method: "POST", body: { agent: AGENT, model: target, parts: [{ type: "text", text: prompt }] } });
     await running;
+    done = !failure && !signal?.aborted;
   } catch (e) {
     if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
     throw failure || e;
   } finally {
     signal?.removeEventListener("abort", quit);
     stop.abort();
+    /* a new session without a reply is kept by no chat: it goes, or each retry leaves one in the user's list */
+    if (!session && !done) ended.then(() => cliDeleteSession(kind, home, id));
   }
   if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
   if (failure) throw failure;

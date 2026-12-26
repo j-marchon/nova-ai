@@ -1,9 +1,9 @@
-/* ---------- short messages at the top of the screen ----------
+/* ---------- short messages at the bottom of the screen ----------
 
    Anything can raise one without passing callbacks around: a save that
    failed, or "Message deleted" with an Undo. The host (components/
-   Toasts.jsx) piles them into one deck under the activity island, newest
-   on top. Every toast goes by itself after a while, an Undo offer too (it
+   Toasts.jsx) piles them into one deck at the bottom of the page, newest
+   in front. Every toast goes by itself after a while, an Undo offer too (it
    gets a little longer); only the activity island stays. Stored oldest
    first (the newest is the last item). */
 

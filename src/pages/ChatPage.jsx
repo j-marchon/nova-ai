@@ -1,50 +1,50 @@
-import { MOTION, tween } from "../components/motion/runtime.js";
+import { tween } from "../components/motion/runtime.js";
 import { anchorTranscript } from "../lib/keyboard.js";
 import { toLayout } from "../lib/uiScale.js";
 import { chatAppearance } from "../components/chatAppearance.js";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-
-/* how many messages a chat draws at first, and how many more each time you near the top */
-const CHAT_WINDOW = 60;
-import { createPortal } from "react-dom";
-import { BookMarked, Brain, PanelLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, Eye, EyeOff, FastForward, Gauge, GitBranch, Globe, Image as ImageIcon, Languages, ListX, MoreVertical, Palette, Pencil, Play, Plus, RefreshCw, Reply, Send, Settings as Cog, Smartphone, SlidersHorizontal, Square, StickyNote, Trash2, User, Volume2, VolumeX, Wand2, X, Zap } from "lucide-react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, BookMarked, Check, Copy, Eye, EyeOff, FastForward, FileText, GitBranch, Globe, Image as ImageIcon, Languages, ListX, Pencil, Play, RefreshCw, Search, Slash, SlidersHorizontal, Smartphone, StickyNote, Swords, Trash2, User, Users, Volume2, VolumeX, Wand2, X, Zap } from "lucide-react";
 import { UniverseMenu } from "../components/UniverseMenu.jsx";
 import { useWheelRows } from "../components/motion/navigation.js";
 import { BookmarksModal } from "../components/BookmarksModal.jsx";
 import { castPicReady, makeCastPic, needsCastPic } from "../lib/castPic.js";
 import { CastPicSheet } from "../components/CastPicSheet.jsx";
-import { ImageGenModal } from "../components/ImageGenModal.jsx";
+import { lazyPart } from "../lib/lazyPart.jsx";
+import { vanish } from "./chat/vanish.js";
 import { QuickRepliesStrip, QuickRepliesManager, SendAsModal } from "../components/QuickReplies.jsx";
 import { RP } from "../components/RP.jsx";
 import { StyleChips } from "../components/StylePicker.jsx";
-import { ChatBackdrop, Texture } from "../components/backdrops.jsx";
-import { CyclingAvatar } from "../components/CyclingAvatar.jsx";
+import { ChatBackdrop } from "../components/backdrops.jsx";
 import { useLongPress, useMultiTap } from "../components/gestures.js";
 import { ModelPicker, useEndpointLabel } from "../components/models.jsx";
 import { ThemeSection } from "../components/theme.jsx";
-import { AccBtn, ActionMenu, ZoomAvatar, Button, Modal, Pic, ScrollTabs, TextArea, useBackLayer, selStyle } from "../components/ui.jsx";
+import { ErrorBoundary } from "../components/ErrorBoundary.jsx";
+import { AccBtn, ActionMenu, Button, Modal, Popover, TextArea, ToggleRow, topModal, useBackLayer, selStyle } from "../components/ui.jsx";
+import { useChatTools } from "../components/shell/chatTools.jsx";
 import { providerOf, short } from "../lib/api.js";
-import { fileSafe, fillNames, saveFile } from "../lib/cards.js";
-import { chatToJsonl } from "../lib/chatFile.js";
+import { fillNames } from "../lib/cards.js";
 import { DEFAULT_AUTHORS_NOTE, addBookmark, bgListOf, castBgListOf, createChatBranch, greetingsOf, removeBookmark, themeOf, userNameOf } from "../lib/data.js";
 import { historyBudget, withPromptRoom } from "../lib/prompt.js";
-import { activeSummary, afterDeleting, cleanNote, keepIfCovered, memoryConflicts, memoryCovered, memoryOffEverywhere, withChatMemory } from "../lib/memory.js";
+import { afterDeleting, cleanNote, keepIfCovered, memoryConflicts, memoryOffEverywhere, mentions, parseWorldNote, withChatMemory } from "../lib/memory.js";
 import { MemoryConflict } from "../components/MemoryConflict.jsx";
 import { buildSceneVisualPrompt } from "../lib/imageGen.js";
 import { runMacros } from "../lib/macros.js";
-import { executeSlashCommand, isSlashCommand, parseSlashCommand, suggestSlashCommands } from "../lib/slash.js";
-import { breakdownTokens, formatTokens } from "../lib/tokens.js";
+import { executeSlashCommand, isSlashCommand, parseSlashCommand } from "../lib/slash.js";
+import { breakdownTokens } from "../lib/tokens.js";
 import { translateText } from "../lib/translate.js";
 import { canSpeak, speak, speechOptions, speechProblem, stopSpeech } from "../lib/tts.js";
-import { activePreset, genParams, styleLabel, thinkingOn, withThinking } from "../lib/styles.js";
+import { genParams, styleLabel, thinkingOn, withThinking } from "../lib/styles.js";
 import { applyRegex, chatRegex } from "../lib/tavern.js";
 import { chatVoices } from "../lib/storyVoice.js";
 import { VOICE_COLOURS } from "../lib/defaultPreset.js";
-import { DEFAULT_LORE_BUDGET, DEFAULT_SCAN_DEPTH, chatBooks, entryLabel, selectLore } from "../lib/lore.js";
+import { chatBooks } from "../lib/lore.js";
+import { openSection, useCommands } from "../lib/command.js";
+import { lit, useLight } from "../lib/keyLight.js";
+import { useWide } from "../lib/wide.js";
 import { castMember, ensembleOf, ensembleTitle, leadNames, linkedCards, scopeCandidates, scopeOf } from "../lib/scope.js";
 import { ScopeSheet, ScopeStrip } from "../components/Scope.jsx";
 import { editMessage, showSwipe, swipeIndex, swipeList } from "../lib/swipes.js";
-import { RP_SPAN, hideNotes, notesOf, plainText, tidyRP } from "../lib/text.js";
+import { hideNotes, notesOf, plainText } from "../lib/text.js";
 import { uid } from "../lib/util.js";
 import { setToastHome, undoToast, showToast } from "../lib/toast.js";
 import { PlayDock } from "./chat/StoryText.jsx";
@@ -52,6 +52,13 @@ import { restoreList } from "../lib/undo.js";
 import { getAppChatData } from "./chat/appData.jsx";
 import { Composer } from "./chat/Composer.jsx";
 import { MessageRow } from "./chat/MessageRow.jsx";
+import { ChatHeader } from "./chat/ChatHeader.jsx";
+import { ChatPanel, GeneralPage, LorePage, MemoryPage, TokensPage, sceneLine } from "./chat/ChatPanel.jsx";
+import { RequestsPage, SpentLine, VariablesPage, hasVariables, usageLine } from "./chat/TracePages.jsx";
+import { pinOf, pinned, pinnedSettings, togglePin, withPin, writeSettings } from "../lib/pins.js";
+import { requestsOf, varDiff } from "../lib/trace.js";
+import { FindBar } from "./chat/FindBar.jsx";
+import { useAway, useOpening } from "./chat/place.js";
 import { StreamingBubble } from "./chat/StreamingBubble.jsx";
 import { createStreamStore, useStream, useStableActions } from "./chat/streamStore.js";
 import { useFollow } from "./chat/follow.js";
@@ -62,7 +69,6 @@ import { removeWithUndo } from "../lib/removal.js";
 
 import { activity, cancelWhere, takeActivityResult, useActivity, useActivityFocus } from "../lib/activity.js";
 import { retryRun, startReply, startChatSide, waitForReply } from "./chat/replyJob.js";
-import { Phone } from "../components/phone/Phone.jsx";
 import { usePhoneBusy, usePhoneTick } from "../components/phone/usePhoneTick.js";
 import { YOU, handsetOf, keepPhoneOnDelete, phoneAccounts, phoneNote, setLevel, unread as phoneUnreadOf, visiblePhone } from "../lib/phone.js";
 import { gameEffects, gameStats, haveOf, openPlays, playNews, playNote, playOf, playState, playTurnId, storyParts, withStat } from "../lib/play.js";
@@ -71,6 +77,19 @@ import { visibleLog as phoneWorldLog } from "../lib/memory.js";
 
 export { MessageImages, rpHtml, rpText } from "./chat/bubbles.jsx";
 import { isVideo } from "../lib/video.js";
+
+/* how many messages a chat draws: a screenful at once, the rest of the window
+   when the page is idle, and as many more each time you near the top */
+const CHAT_WINDOW = 60;
+const FIRST_ROWS = { wide: 30, phone: 12 };
+
+const dayOf = (at) => (at ? new Date(at).toDateString() : "");
+function dayLabel(at) {
+  const d = new Date(at), now = new Date();
+  if (d.toDateString() === now.toDateString()) return "Today";
+  if (d.toDateString() === new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString()) return "Yesterday";
+  return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+}
 
 /* ============================================================
    chat
@@ -107,8 +126,14 @@ export function ChatPage(props) {
 
 
 
-function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, onToggleRail, railHidden, plain }) {
-  const chat = data.chats.find((c) => c.id === chatId);
+function ChatView({ data: app, chatId, update, goBack, goSettings, openChat, onEdit, plain }) {
+  const chat = app.chats.find((c) => c.id === chatId);
+  /* settings as this chat reads them, its character's own model and
+     instructions included (pins.js); changed only through setSettings */
+  const pin = pinOf(app, chat);
+  const settings = useMemo(() => pinnedSettings(app.settings, pin), [app.settings, pin]);
+  const data = useMemo(() => (settings === app.settings ? app : { ...app, settings }), [app, settings]);
+  const setSettings = (fn) => update((d) => writeSettings(d, chat, fn(withPin(d, chatId).settings)));
   const isUni = chat?.kind === "universe";
   const universe = isUni ? data.universes.find((u) => u.id === chat?.universeId) : null;
   const character = !isUni ? data.characters.find((c) => c.id === chat?.characterId) : null;
@@ -154,6 +179,9 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   /* names that are never offered as side characters: the leads, and in a
      universe the world and its places too */
   const notCast = isUni ? [...leads, universe?.name, ...(universe?.locations || []).map((l) => l.name)] : leads;
+  /* who the plus menu names: a universe's own people the scene note puts here, then the side characters */
+  const hereNow = isUni ? parseWorldNote(chat?.scene?.text).here : "";
+  const inScene = [...(isUni ? leads.filter((c) => mentions(hereNow, c.name)) : []), ...sc.cast].map((c) => c.name).join(", ");
   const [showScope, setShowScope] = useState(false);
   /* the persona's phone (components/phone) */
   const [showPhone, setShowPhone] = useState(false);
@@ -203,7 +231,6 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
      the moment the reply in progress is stopped and saved */
   const queuedSend = useRef(null);
   /* the newest SillyTavern variables written for this chat, { id, vars } */
-  const varsRef = useRef(null);
   /* the name being described right now, for the chip's pulse */
   const describing = useActivity(a => a.find(j => j.owner.chatId === chatId && j.kind === "describe" && j.status === "running")?.stream?.get().describing);
   const scopeBusy = useRef(false);
@@ -259,14 +286,22 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   const [showSendAs, setShowSendAs] = useState(false);
   const [showQrManager, setShowQrManager] = useState(false);
 
-  /* the chat's own settings sheet: "look" | "memory" while open */
-  const [chatSettings, setChatSettings] = useState(null);
+  const wide = useWide();
+  /* the open tab of the chat's settings (ChatPanel), null while closed */
+  const [about, setAbout] = useState(null);
+  const [showNotes, setShowNotes] = useState(false);
+  const goConnection = () => { openSection("settings", "connection"); goSettings(); };
+  /* the request unfolded in Token use */
+  const [sentOpen, setSentOpen] = useState(null);
+  const closeAbout = () => { setAbout(null); setSentOpen(null); };
+  const tools = useChatTools({ data, update, openChat });
+  const [finding, setFinding] = useState(false);
   /* "memory" | "scene" while a side request runs */
   const noteBusy = useActivity(a => a.find(j => j.owner.chatId === chatId && ["memory", "scene"].includes(j.kind) && j.status === "running")?.kind);
   /* the chat as of the latest render, for notes written after an await */
   const chatRef = useRef(chat);
   chatRef.current = chat;
-  const [menuMsg, setMenuMsg] = useState(null);   // message whose menu is open
+  const [menuMsg, setMenuMsg] = useState(null);   // { m, anchor }: message whose menu is open
   const longPress = useLongPress();               // touch access to that menu
   /* Editing happens in the bubble itself: the id of the message being
      edited, the width the bubble had (so it never shrinks), and where the
@@ -276,7 +311,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   const lastTap = useRef(null);
   const [regenMsg, setRegenMsg] = useState(null); // { msg, text }
   const [confirm, setConfirm] = useState(null);   // { title, body, run }
-  const [showStyle, setShowStyle] = useState(false);     // reply-style preset
+  const [showStyle, setShowStyle] = useState(false);     // reply-style preset: true, or the button it opens at
   const [conflictAsked, setConflictAsked] = useState(null); // style id the overlap sheet was closed for
   const [showModelPick, setShowModelPick] = useState(false);
   const [showGreetings, setShowGreetings] = useState(false); // opening scenario sheet
@@ -295,12 +330,13 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   const [translations, setTranslations] = useState({});
   /* Built only while the Tokens tab is open: it assembles the whole request,
      which is too much to redo on every paint of a reply being continued. */
-  const tokenSettings = useMemo(() => (chatSettings !== "tokens" ? data.settings : withPromptRoom(withChatMemory(data.settings, chat), {
+  const counting = about === "tokens";
+  const tokenSettings = useMemo(() => (!counting ? data.settings : withPromptRoom(withChatMemory(data.settings, chat), {
     character: isUni ? null : character, universe: isUni ? universe : null, ensemble, persona, username: userName, lorebooks: books, authorsNote: chat.authorsNote, vars: chat.vars, seed: chatId, memory: chat.memory,
-  })), [chatSettings, data.settings, character, universe, isUni, ensemble, persona, userName, books, chat.authorsNote, chat.vars, chat.memoryOff, chat.memory, chatId]);
-  const tokenMax = chatSettings === "tokens" ? historyBudget(tokenSettings) : 0;
+  })), [counting, data.settings, character, universe, isUni, ensemble, persona, userName, books, chat.authorsNote, chat.vars, chat.memoryOff, chat.memory, chatId]);
+  const tokenMax = counting ? historyBudget(tokenSettings) : 0;
   const tokenBreakdown = useMemo(() => {
-    if (chatSettings !== "tokens") return null;
+    if (!counting) return null;
     return breakdownTokens({
       character: isUni ? null : character,
       universe: isUni ? universe : null,
@@ -320,7 +356,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
       settings: tokenSettings,
       maxTokens: tokenMax,
     });
-  }, [chatSettings, character, universe, isUni, ensemble, persona, userName, books, chat.authorsNote, chat.vars, chat.loreTimed, chat.memory, chat.scene, chat.world, chat.handset, chat.messages, tokenSettings, tokenMax]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [counting, character, universe, isUni, ensemble, persona, userName, books, chat.authorsNote, chat.vars, chat.loreTimed, chat.memory, chat.scene, chat.world, chat.handset, chat.messages, tokenSettings, tokenMax]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleTranslate = useCallback(async (msg) => {
     const targetLang = data.settings?.translateTargetLang || "en";
@@ -377,16 +413,30 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   /* A long chat draws only its newest messages; scrolling near the top
      draws older ones in steps, the view held on the row you were reading.
      Rendering all of a 400-message chat was most of the time it took to open. */
-  const [win, setWin] = useState({ chatId, n: CHAT_WINDOW });
-  const shownCount = win.chatId === chatId ? win.n : CHAT_WINDOW;
+  const first = wide ? FIRST_ROWS.wide : FIRST_ROWS.phone;
+  const [win, setWin] = useState({ chatId, n: first });
+  const shownCount = win.chatId === chatId ? win.n : first;
   const from = Math.max(0, chat.messages.length - shownCount);
   const earlierRef = useRef(null);
   const showEarlier = useCallback((upTo) => {
     const el = scrollerRef.current;
     /* older rows are already there in the story: they do not "arrive" (motion/hooks.js) */
     if (el) { el.dataset.motionHold = ""; setTimeout(() => delete el.dataset.motionHold, 300); }
-    setWin((w) => ({ chatId, n: Math.max(w.chatId === chatId ? w.n : CHAT_WINDOW, upTo ?? 0) + (upTo == null ? CHAT_WINDOW : 0) }));
+    setWin((w) => ({ chatId, n: Math.max(w.chatId === chatId ? w.n : upTo == null ? CHAT_WINDOW : 0, upTo ?? 0) + (upTo == null ? CHAT_WINDOW : 0) }));
   }, [chatId]);
+  useEffect(() => {
+    const t = setTimeout(() => { Phone.preload().catch(() => {}); ImageGenModal.preload().catch(() => {}); }, 4000);
+    return () => clearTimeout(t);
+  }, []);
+  const drawnFirst = shownCount < Math.min(CHAT_WINDOW, chat.messages.length);
+  useEffect(() => {
+    if (!drawnFirst) return undefined;
+    const idle = window.requestIdleCallback || ((f) => setTimeout(f, 250));
+    const stop = window.cancelIdleCallback || clearTimeout;
+    /* in small steps, so no single one holds up a tap or a scroll */
+    const t = idle(() => showEarlier(Math.min(CHAT_WINDOW, shownCount + 16)), { timeout: 1500 });
+    return () => stop(t);
+  }, [drawnFirst, shownCount, showEarlier]);
   /* The row at the top of the view stays where it is when anything above it
      changes size: older rows drawn in, or rows laid out late
      (content-visibility) settling from their estimate to their real height.
@@ -429,11 +479,11 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
   useEffect(() => {
     const el = scrollerRef.current;
     const mark = earlierRef.current;
-    if (!el || !mark || typeof IntersectionObserver === "undefined") return;
+    if (!el || !mark || drawnFirst || typeof IntersectionObserver === "undefined") return;
     const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) showEarlier(); }, { root: el, rootMargin: "800px 0px 0px 0px" });
     io.observe(mark);
     return () => io.disconnect();
-  }, [from, showEarlier]);
+  }, [from, showEarlier, drawnFirst]);
   /* bumped only by send(), so nothing else can trigger a scroll */
   const [sendTick, setSendTick] = useState(0);
 
@@ -446,17 +496,10 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
      conversation. Setting scrollTop on the scroller directly is also safer than
      scrollIntoView, which will happily scroll parent elements too.
 
-     Keyed on chatId so switching chats re-anchors, but re-renders within the
-     same chat (new messages, streaming tokens) do nothing. */
-  useLayoutEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-    /* rows off screen are laid out lazily (content-visibility), so the
-       height can settle once the bottom ones are drawn: land again */
-    const r = requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
-    return () => cancelAnimationFrame(r);
-  }, [chatId]);
+     It stays on the last line while the page settles (place.js), until the
+     reader touches it. */
+  const letGo = useOpening(scrollerRef, chatId, streaming);
+  const away = useAway(scrollerRef, chatId);
 
   useLayoutEffect(() => {
     const element = scrollerRef.current;
@@ -528,33 +571,38 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
     undoToast("Bookmark deleted", () => patchChatWith((c) => (before ? { ...c, bookmarks: restoreList(c.bookmarks, before, after) } : c)));
   };
 
+  /* a message brought to the middle of the view, drawn first when it is an
+     older one. `rect`: the part of it to centre; `still`: asked for with a key */
+  const showMessage = (id, { still = false, rect } = {}) => {
+    letGo();
+    const at = chat.messages.findIndex((m) => m.id === id);
+    if (at >= 0 && at < from) showEarlier(chat.messages.length - at + 10);
+    const go = (instant) => {
+      const el = document.getElementById(`msg-${id}`);
+      const scroller = scrollerRef.current;
+      if (!el || !scroller) return;
+      const box = rect?.() || el.getBoundingClientRect();
+      const middle = Math.min(box.height, scroller.clientHeight) / 2;
+      const top = scroller.scrollTop + toLayout(box.top + middle - scroller.getBoundingClientRect().top) - scroller.clientHeight / 2;
+      if (instant) scroller.scrollTop = top;
+      else tween(scroller, { scrollTop: top, duration: .24 });
+    };
+    setTimeout(() => { go(still); if (still) requestAnimationFrame(() => go(true)); }, 50);
+  };
+
   const handleJump = (bm) => {
     setShowBookmarks(false);
     setBookmarkTarget(null);
-    const targetId = bm.messageId;
-    const at = chat.messages.findIndex((m) => m.id === targetId);
-    if (at >= 0 && at < from) showEarlier(chat.messages.length - at + 10);
-    setHighlightMsgId(targetId);
-    setTimeout(() => {
-      const el = document.getElementById(`msg-${targetId}`);
-      if (el) {
-        const scroller = scrollerRef.current;
-        if (scroller) tween(scroller, { scrollTop: scroller.scrollTop + toLayout(el.getBoundingClientRect().top - scroller.getBoundingClientRect().top) - scroller.clientHeight / 2 + el.clientHeight / 2, duration: .24 });
-      }
-    }, 50);
+    setHighlightMsgId(bm.messageId);
+    showMessage(bm.messageId);
     setTimeout(() => setHighlightMsgId(null), 2500);
   };
 
-  /* The chat as a SillyTavern .jsonl (chatFile.js), saved to Downloads or,
-     in the app, Documents/Nova. */
-  const exportChat = async () => {
-    try {
-      const name = `${fileSafe(title || "chat")} ${new Date().toISOString().slice(0, 10)}.jsonl`;
-      const where = await saveFile(name, chatToJsonl(chat, { user: userName, char: (isUni ? universe?.name : character?.name) || title || "Character" }), "application/jsonl");
-      setNotice(`Saved to ${where}`);
-    } catch (e) {
-      setError(`Could not save the chat: ${e?.message || e}`);
-    }
+  const toNewest = ({ byKey } = {}) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    if (byKey) el.scrollTop = el.scrollHeight;
+    else tween(el, { scrollTop: el.scrollHeight - el.clientHeight, duration: .24 });
   };
 
   /* A new chat holding everything up to a message or a bookmark, opened
@@ -812,6 +860,13 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
     }));
   };
 
+  /* one of the chat's variables set, or removed with null */
+  const setVar = (k, v) => patchChatWith((c) => {
+    const vars = { ...(c.vars || {}), [k]: v };
+    if (v == null) delete vars[k];
+    return { ...c, vars };
+  });
+
   /* ---------- Interactive Slash Commands ---------- */
   const handleSlashCommand = (cmdText) => {
     const parsed = parseSlashCommand(cmdText);
@@ -868,15 +923,9 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
           },
         }));
       },
-      onSetVar: (k, v) => {
-        patchChatWith((c) => {
-          const nextVars = { ...(c.vars || {}), [k]: v };
-          if (varsRef.current) varsRef.current = { id: c.id, vars: nextVars };
-          return { ...c, vars: nextVars };
-        });
-      },
+      onSetVar: setVar,
       onToggleThinking: (nextState) => {
-        update((d) => ({ ...d, settings: withThinking(d.settings, nextState) }));
+        setSettings((s) => withThinking(s, nextState));
       },
       onClear: () => {
         setConfirm({
@@ -903,9 +952,12 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
     const isSystem = currentSendAs.type === "system";
     const isChar = currentSendAs.type === "character" || currentSendAs.type === "cast";
 
-    const macroed = text ? runMacros(text, { vars: chatRef.current.vars || {}, user: userName, char: charLabel }) : "";
+    const varsNow = chatRef.current.vars || {}, vars = { ...varsNow };
+    const macroed = text ? runMacros(text, { vars, user: userName, char: charLabel }) : "";
     /* a preset's scripts that rewrite your message as it is saved (tavern.js), as SillyTavern runs them on send */
     const evaluated = !isSystem && !isChar ? applyRegex(macroed, chatRegex(genParams(data.settings), character, "saved"), "user", 0, { user: userName, char: charLabel }) : macroed;
+
+    const varsMoved = varDiff(varsNow, vars);
 
     const newMsg = {
       id: uid(),
@@ -921,10 +973,11 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
       ...(customOpts.play?.length ? { play: customOpts.play } : {}),
       /* a game's result, drawn as a check or a cross (MessageRow.jsx Outcome) */
       ...(customOpts.outcome ? { outcome: customOpts.outcome } : {}),
+      ...(varsMoved ? { varDiff: varsMoved } : {}),
     };
 
     const history = [...(getData().chats.find(c => c.id === chatId)?.messages || []), newMsg];
-    patchChatWith(c => ({ ...c, messages: [...c.messages, newMsg], updatedAt: Date.now() }));
+    patchChatWith(c => ({ ...c, ...(varsMoved ? { vars } : {}), messages: [...c.messages, newMsg], updatedAt: Date.now() }));
     setSendTick((n) => n + 1);
 
     if (currentSendAs.type !== "user" && !currentSendAs.lock && !customOpts.lockSendAs) {
@@ -959,7 +1012,7 @@ function ChatView({ data, chatId, update, goBack, goSettings, openChat, onEdit, 
     if (qr.mode === "action") {
       if (qr.action === "impersonate") impersonateUser();
       else if (qr.action === "continue") continueScene();
-      else if (qr.action === "authorsNote" || qr.action === "note") setChatSettings("note");
+      else if (qr.action === "authorsNote" || qr.action === "note") setShowNotes(true);
       return;
     }
     const evaluated = runMacros(qr.text || qr.label, { vars: chatRef.current.vars || {}, user: userName, char: charLabel });
@@ -1076,7 +1129,8 @@ ${extra}` : said, {
      first, because it answered the version being replaced. */
   const doRegenerate = (msg, instruction) => {
     const i = idxOf(msg);
-    if (i < 0) return;
+    /* the menu may have been opened before the reply began */
+    if (i < 0 || streaming) return;
     const current = chat.messages[i];
     const history = chat.messages.slice(0, i);
     const below = belowCount(msg);
@@ -1087,7 +1141,7 @@ ${extra}` : said, {
   /* An edit changes that one message, in place. Nothing below it is touched:
      fixing a typo forty messages up used to cost the forty messages. */
   const doEdit = (msg, text) => {
-    changeWithUndo("Message edited", (c) => withMessages(c, c.messages.map((m) => (m.id === msg.id ? editMessage(m, text) : m))));
+    changeWithUndo("Message edited", (c) => withMessages(c, c.messages.map((m) => (m.id === msg.id ? { ...editMessage(m, text), editedAt: Date.now() } : m))));
   };
 
   /* ---------- swipes ----------
@@ -1152,14 +1206,28 @@ ${extra}` : said, {
   /* `text` is what the bubble holds when Save is pressed; `changed` is false
      when nothing was touched, so opening an edit and confirming it is not
      an edit. */
+  const savedEdit = useRef(null);
   const saveInlineEdit = (text, changed) => {
-    if (!inlineEdit) return;
+    /* the page and the editor both save on the way out: one edit is written once */
+    if (!inlineEdit || savedEdit.current === inlineEdit) return;
+    savedEdit.current = inlineEdit;
     const msg = chat.messages.find((m) => m.id === inlineEdit.id);
     const t = (text || "").trim();
     setInlineEdit(null);
+    openEdit.current = null;
     if (!msg || !t || !changed || t === msg.content) return;
     doEdit(msg, t);
   };
+
+  /* leaving the chat with a changed message still open saves it, as its Save does */
+  const openEdit = useRef(null);
+  const onEditInput = (e) => {
+    const msg = inlineEdit && e.target.closest?.(".nv-msg-edit, .nv-edit-box") && chat.messages.find((m) => m.id === inlineEdit.id);
+    if (!msg) return;
+    const notes = notesOf(msg.content), text = e.target.value.trimEnd();
+    openEdit.current = () => saveInlineEdit(notes ? `${text}\n\n${notes}` : text, text !== hideNotes(msg.content).trimEnd());
+  };
+  useEffect(() => () => openEdit.current?.(), [chatId]);
 
   /* ---------- gestures ----------
 
@@ -1213,7 +1281,7 @@ ${extra}` : said, {
   /* Just this one message. A note that ended on it moves back one, and what
      the phone hung loose on it moves to the message before (keepPhoneOnDelete). */
   const doDelete = (msg) =>
-    changeWithUndo("Message deleted", (c0) => {
+    vanish(scrollerRef.current, new Set([msg.id]), () => changeWithUndo("Message deleted", (c0) => {
       const c = keepPhoneOnDelete(c0, msg.id);
       return {
         ...c,
@@ -1222,15 +1290,16 @@ ${extra}` : said, {
         memory: afterDeleting(c.memory, c.messages, msg.id),
         scene: afterDeleting(c.scene, c.messages, msg.id),
       };
-    });
+    }));
 
   /* This one and everything after it. */
   const doDeleteFrom = (msg) => {
     const n = belowCount(msg) + 1;
-    changeWithUndo(`${n} messages deleted`, (c) => {
+    const from = chat.messages.findIndex((m) => m.id === msg.id);
+    vanish(scrollerRef.current, new Set(chat.messages.slice(from).map((m) => m.id)), () => changeWithUndo(`${n} messages deleted`, (c) => {
       const i = c.messages.findIndex((m) => m.id === msg.id);
       return i < 0 ? c : withMessages(c, c.messages.slice(0, i));
-    });
+    }));
   };
 
   const copyText = (msg) => {
@@ -1247,21 +1316,19 @@ ${extra}` : said, {
     /* the everyday ones, big, up top */
     acts.push({ icon: Copy, label: "Copy", primary: true, run: () => copyText(msg) });
     acts.push({ icon: Pencil, label: "Edit", primary: true, run: () => startEdit(msg) });
-    if (ai) {
+    if (ai && !streaming) {
       acts.push({
         icon: RefreshCw, label: "Regenerate", primary: true,
         run: () => withForkWarning(msg, "Regenerate", () => doRegenerate(msg)),
       });
     }
     /* then the rest, as a list */
-    if (ai) {
+    if (ai && !streaming) {
       acts.push({ icon: Wand2, label: "Regenerate with a note", sub: "say what to change", run: () => setRegenMsg({ msg, text: "" }) });
-      if (!streaming) {
-        acts.push({
-          icon: Play, label: "Continue this reply", sub: "pick up where it stopped",
-          run: () => continueMessage(msg),
-        });
-      }
+      acts.push({
+        icon: Play, label: "Continue this reply", sub: "pick up where it stopped",
+        run: () => continueMessage(msg),
+      });
     }
     if (!streaming) {
       acts.push({ icon: FastForward, label: "Continue the story", sub: "a new reply without you writing", run: () => continueScene() });
@@ -1291,12 +1358,19 @@ ${extra}` : said, {
       sub: "make an image of this moment",
       run: () => openImageGen({ msg }),
     });
+    const sent = ai && requestsOf(chatId).findLast((r) => r.replyId === msg.id);
+    /* the text sent is only kept until Nova closes; what it took stays on the message */
+    if (sent || msg.usage) acts.push({
+      icon: FileText, label: sent ? "What was sent" : "Token use",
+      sub: msg.usage && usageLine(msg.usage),
+      run: () => { setSentOpen(sent?.id ?? null); setAbout("tokens"); },
+    });
     /* and deleting, at the foot: what goes is spelled out on each */
     if (below > 0) {
       acts.push({
         icon: Trash2, label: "Delete only this message",
         sub: `The ${below} message${below > 1 ? "s" : ""} after it stay${below > 1 ? "" : "s"}.`,
-        danger: true, soft: true,
+        danger: true,
         run: () => doDelete(msg),
       });
       acts.push({
@@ -1319,7 +1393,7 @@ ${extra}` : said, {
   /* the message itself at the top of its menu, so it is clear which one */
   const menuPreview = (msg) => (
     <div className="rounded-xl px-3.5 py-2.5" style={{ background: "var(--nv-control)", boxShadow: "inset 2px 0 0 var(--nv-ink)" }}>
-      <p className="nv-label mb-1" style={{ fontSize: 9.5 }}>{msg.role === "user" ? userName || "You" : msg.speaker || charLabel || "Reply"}</p>
+      <p className="nv-sub mb-1">{msg.role === "user" ? userName || "You" : msg.speaker || charLabel || "Reply"}</p>
       <p className="text-[13px] leading-snug text-zinc-300 line-clamp-3 whitespace-pre-wrap break-words">{plainText(msg.content) || "(a picture)"}</p>
     </div>
   );
@@ -1332,11 +1406,6 @@ ${extra}` : said, {
     () => (chat?.memoryOff?.asked === overlapKey || conflictAsked === overlapKey || !chat?.messages?.length ? [] : memoryConflicts(genParams(data.settings), data.settings, chat)),
     [data.settings, chat?.memoryOff, chat?.messages?.length, overlapKey, conflictAsked],
   );
-  const styleColor = "var(--acc)";
-  /* lit on the composer: a prompt of your own, and an author's note with
-     something in it */
-  const styleOn = activePreset(data.settings).id !== "neutral";
-  const noteOn = !!chat.authorsNote?.text?.trim();
   const endpoint = useEndpointLabel(data.settings);
   const modelName = endpoint.label;
 
@@ -1442,7 +1511,6 @@ ${extra}` : said, {
      skin either way. */
   const { userBubbleBg, aiBubbleBg, userBubbleFg, aiBubbleFg, composerBg, composerBlur,
     composerBorder, bubbleBorder, bubbleSheen, glassEdge } = paint;
-  const chipBlur = {};
 
   /* Look & feel, editable without leaving the scene */
   const saveTheme = (next) => {
@@ -1487,9 +1555,10 @@ ${extra}` : said, {
   );
 
   const rowActions = useStableActions({
-    longPress: (m) => longPress(() => setMenuMsg(m)),
+    longPress: (m) => longPress(() => setMenuMsg({ m })),
     tap: (m, e) => bubbleTap(m)(e),
-    openMenu: (m) => setMenuMsg(m),
+    openMenu: (m, anchor) => setMenuMsg({ m, anchor }),
+    copy: (m) => copyText(m),
     /* a chip or a phone card under a message: the phone, at that app when given */
     openPhone: (route) => setShowPhone(route && route.app ? route : true),
     /* a speaker's picture, for the voice blocks (StoryText) */
@@ -1596,7 +1665,7 @@ ${extra}` : said, {
       showToast(`${item.name} · ${item.price > 0 && currency ? `−${item.price} ${currency}` : "free"}`);
     },
     saveEdit: saveInlineEdit,
-    cancelEdit: () => setInlineEdit(null),
+    cancelEdit: () => { openEdit.current = null; setInlineEdit(null); },
     toggleTranslate,
     preview: (url) => setLightboxUrl(url),
     pickGreeting,
@@ -1605,30 +1674,25 @@ ${extra}` : said, {
     swipeForward,
     showVersions: (m) => setVersionsId(m.id),
     regenerate: (m) => withForkWarning(m, "Regenerate", () => doRegenerate(m)),
-    regenNote: (m) => setRegenMsg({ msg: m, text: "" }),
-    continueMsg: (m) => continueMessage(m),
     edit: (m) => startEdit(m),
-    continueStory: () => continueScene(),
-    askDelete: (m) => doDelete(m),
   });
 
   const composerActions = useStableActions({
     send,
     /* typing is stepping in: the scene stops playing on its own */
     resetSendAs: () => setSendAs({ type: "user", id: null, name: "", lock: false }),
-    openStyle: () => setShowStyle(true),
     toggleGame: () => setForceGame((v) => !v),
-    /* in a universe, Nova Scope is the menu's Cast tab */
-    openScope: () => (isUni ? setMenu({ tab: "cast" }) : setShowScope(true)),
-    openNote: () => setChatSettings("note"),
-    openPhone: () => (phoneLevel === "off" ? setPhoneOffMenu(true) : setShowPhone(true)),
-    openModel: () => setShowModelPick(true),
-    openMenu: () => setShowComposerMenu(true),
-    openHub: () => setMenu({ tab: playing ? "stats" : "world" }),
+    openModel: (anchor) => setShowModelPick(anchor),
+    openStyle: (anchor) => setShowStyle(anchor),
+    openMenu: (anchor) => setShowComposerMenu(anchor || true),
     stop: stopAll,
     continueScene,
   });
 
+
+  const openPeople = () => (isUni ? setMenu({ tab: "cast" }) : setShowScope(true));
+  const openPhone = (e) => (phoneLevel === "off" ? setPhoneOffMenu(e?.currentTarget || true) : setShowPhone((v) => !v));
+  const openFind = () => { closeAbout(); setFinding(true); };
 
   /* Nova Scope's sheet: alone, or bare as a universe menu's Cast tab */
   const scopeSheet = (bare) => (
@@ -1674,70 +1738,212 @@ ${extra}` : said, {
           }}
         />
   );
-  return (
-    <div className="nv-chat-root fixed inset-0 flex flex-col bg-zinc-950 z-40 nv-safe-x" data-moving={movingBg ? "1" : undefined} data-editing={inlineEdit ? "1" : undefined}
-      data-plain={plain || undefined}
-      style={chatVars}>
-
-      {/* full-screen character backdrop — sits behind header, messages, and composer */}
-      <ChatBackdrop list={bgs} seconds={theme.bgSeconds} desktopOnly={!!theme.bgDesktopOnly} />
-      {!hasBg && !plain && <div aria-hidden className="absolute inset-0 pointer-events-none"><Texture /></div>}
-      {/* header */}
-      <div
-        className={`nv-chat-header relative flex items-center gap-3 px-3 sm:px-5 z-10 ${hasBg ? "" : "nv-chat-head"}`}
-        style={{
-          paddingTop: "calc(0.625rem + var(--sa-t))",
-          paddingBottom: "0.625rem",
-          background: "transparent",
+  const worldMenu = () => (
+      <UniverseMenu
+        tab={menu.tab}
+        onTab={(tab) => setMenu((m) => ({ ...m, tab }))}
+        who={menu.who || ""}
+        onWho={(who) => setMenu((m) => ({ ...m, who }))}
+        title={universe?.name || "World"}
+        userName={userName}
+        playing={playing}
+        state={gameState}
+        people={statsPeople}
+        onSaveStats={(name, edits) => {
+          const you = !name || name.toLowerCase() === userName.toLowerCase();
+          /* `at`: where the story stood, so later gains and losses add on top (play.js playState) */
+          patchChatWith((c) => ({ ...c, playEdits: [...(c.playEdits || []), ...edits.map((e) => ({ ...e, ...(you ? {} : { who: name }), ...(c.messages.at(-1)?.id ? { at: c.messages.at(-1).id } : {}) }))] }));
         }}
-      >
-        <Button variant="icon" icon={ChevronLeft} onClick={goBack} className="-ml-2 rounded-full [--nv-btn-icon:22px] sm:[--nv-btn-h:46px] sm:[--nv-btn-icon:26px] !text-zinc-100" style={hasBg ? { filter: "none" } : {}} aria-label="Go back" />
-        {onToggleRail && (
-          <Button variant="icon" icon={PanelLeft} onClick={onToggleRail} className="rounded-full sm:[--nv-btn-h:46px] sm:[--nv-btn-icon:24px] !text-zinc-100" style={hasBg ? { filter: "none" } : {}} aria-label={railHidden ? "Show sidebar" : "Hide sidebar"} aria-expanded={!railHidden} title="Sidebar" />
-        )}
-        {isUni && !headerAvatar ? (
-          <div className="nv-hair w-9 h-9 rounded-full flex items-center justify-center shrink-0">
-            <Globe size={15} strokeWidth={1.5} className="text-zinc-500" />
-          </div>
-        ) : castPeople.length > 1 ? (
-          /* several of them: one picture, each in turn */
-          <span data-chat-avatar="1" className="shrink-0 rounded-full">
-            <CyclingAvatar people={castPeople.map((c) => ({ name: c.name, src: c.avatar }))} size="w-9 h-9 sm:w-11 sm:h-11" />
-          </span>
-        ) : (
-          /* the picture a view transition carries in from the card you
-             tapped (App.jsx navigate) */
-          <span data-chat-avatar="1" className="shrink-0 rounded-full">
-            <ZoomAvatar src={headerAvatar} name={title || "?"} size="w-9 h-9 sm:w-11 sm:h-11" />
-          </span>
-        )}
-        <div className="min-w-0 flex-1 flex items-center gap-1.5">
-          <p className="text-[15px] font-semibold tracking-tight text-zinc-100 truncate leading-tight">
-            {headTitle || "Chat"}
-          </p>
-        </div>
-        {/* this chat's look and its memory, in one sheet. It breathes in the
-            accent while a memory or scene note is being written. */}
-        <button
-          onClick={() => setChatSettings("general")}
-          className={`nv-hair h-11 min-w-11 sm:px-4 gap-2 -mr-1 flex items-center justify-center rounded-full text-sm font-medium text-zinc-100 hover:bg-[var(--nv-control)] shrink-0 ${noteBusy ? "nv-breathe" : ""}`}
-          style={{ ...(hasBg ? { filter: "none" } : {}), ...(noteBusy ? { color: "var(--acc)" } : {}) }}
-          aria-label="Chat settings"
-          title={noteBusy ? `Updating ${noteBusy === "memory" ? "the story so far" : "the scene notes"}…` : "Chat settings"}
-        >
-          <Cog size={20} />
-          <span className="hidden sm:inline">Settings</span>
-        </button>
-      </div>
+        onAddStat={(name, value) => update((d) => ({
+          ...d,
+          universes: d.universes.map((u) => (u.id === universe.id ? { ...u, play: withStat(u.play, name, value, (u.characters || []).map((c) => c.name)) } : u)),
+        }))}
+        universe={universe}
+        chat={chat}
+        lead={lead}
+        worldBusy={worldBusy}
+        news={hubNews}
+        /* a row sets that person as the next reply's lead (never unsets) */
+        onLead={(c) => { if (lead?.id !== c.id) toggleLead({ id: c.id, name: c.name }); setMenu(null); }}
+        onNarrate={() => toggleLead({ id: "narrator", name: "Narrator", narrator: true })}
+        onGo={goTo}
+        cast={scopeSheet(true)}
+        onClose={() => setMenu(null)}
+      />
+  );
 
+  /* the tabs of the chat's settings (ChatPanel), each drawn only while it is open */
+  const people = { character, universe, ensemble, user: userName };
+  const held = pinned(app.settings, pin);
+  const aboutPages = {
+    general: () => (
+      <GeneralPage scene={sceneLine(chat.scene?.text)} onRename={() => tools.tools.rename(chat)} onExport={() => tools.tools.exportChat(chat)}>
+      <PersonaTab
+        personas={data.personas}
+        current={chat.personaId || ""}
+        username={userNameOf(data, chat, null)}
+        onPick={(id) => (id ? patchChat({ personaId: id }) : setNaming(true))}
+        /* the persona form, over this chat (App.jsx); saving or closing it comes back here */
+        onEdit={(p) => onEdit?.("personas", p)}
+        onNew={() => onEdit?.("personas", null, (saved) => patchChat({ personaId: saved.id }))}
+        onRemove={(p) => removeWithUndo({ data, update, type: "personas", item: p })}
+      />
+      <section className="space-y-1 pt-4">
+        <h3 className="nv-title">Only with {isUni ? universe?.name : character?.name}</h3>
+        <div className="nv-panel-rows">
+          <ToggleRow title="Own model" sub={modelName} on={held.model} onClick={() => update((d) => togglePin(d, chat, "model"))} />
+          <ToggleRow title="Own instructions" sub={styleName} on={held.style} onClick={() => update((d) => togglePin(d, chat, "style"))} />
+        </div>
+      </section>
+      </GeneralPage>
+    ),
+    style: () => (
+      <div className="space-y-4">
+        <p className="nv-sub">{held.style ? `Used only with ${isUni ? universe?.name : character?.name}.` : "Used in every chat."}</p>
+        <StyleChips bare settings={data.settings} onChange={(next) => setSettings(() => next)} />
+      </div>
+    ),
+    memory: () => (
+      <MemoryPage
+        chat={chat}
+        settings={data.settings}
+        busy={noteBusy}
+        writer={modelName}
+        onSave={(kind, text) =>
+          patchChatWith((c) => {
+            const note = c[kind] || {};
+            const msgs = c.messages;
+            /* A hand-written note needs an anchor to count as current. The
+               story so far starts covering from the first message; the
+               scene is as of the newest. */
+            const anchor = msgs.some((m) => m.id === note.lastId)
+              ? note.lastId
+              : (kind === "memory" ? msgs[0] : msgs[msgs.length - 1])?.id;
+            if (!text.trim()) return { ...c, [kind]: null };
+            return {
+              ...c,
+              [kind]: kind === "memory"
+                ? { summary: text.trim(), lastId: anchor, at: Date.now() }
+                : { text: text.trim(), lastId: anchor, at: Date.now() },
+            };
+          })
+        }
+        onUpdate={(kind) => runNotes(chat.messages, kind === "memory" ? { forceMemory: true } : { forceScene: true })}
+      />
+    ),
+    lore: () => (
+      <LorePage
+        chat={chat}
+        people={people}
+        settings={data.settings}
+        books={books}
+        allBooks={data.lorebooks || []}
+        onToggleBook={(id) =>
+          patchChatWith((c) => {
+            const ids = c.lorebookIds || [];
+            return { ...c, lorebookIds: ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id] };
+          })
+        }
+      />
+    ),
+    bookmarks: () => (
+      <BookmarksModal
+        bare
+        chat={chat}
+        characterName={charLabel}
+        onJump={(bm) => { closeAbout(); handleJump(bm); }}
+        onBranch={(bm) => { closeAbout(); handleBranch(bm); }}
+        onAddBookmark={handleAddBookmark}
+        onDeleteBookmark={handleDeleteBookmark}
+      />
+    ),
+    look: () => (
+      <ThemeSection
+        theme={isUni ? universe?.theme : character?.theme}
+        onChange={saveTheme}
+        bubbleScale={data.appearance?.bubbleScale}
+        onBubbleScale={(bubbleScale) => update((d) => ({ ...d, appearance: { ...d.appearance, bubbleScale } }))}
+      />
+    ),
+    tokens: () => (
+      <div className="space-y-6">
+        <TokensPage breakdown={tokenBreakdown} historyBudget={tokenMax} />
+        <SpentLine messages={chat.messages} />
+        <RequestsPage chatId={chatId} open={sentOpen} onOpen={setSentOpen} />
+      </div>
+    ),
+    ...(about && hasVariables(chat) ? { vars: () => <VariablesPage chat={chat} onSet={setVar} /> } : {}),
+  };
+  /* the whole screen in the light of who it is with: of several, who spoke last */
+  const lastVoice = !isUni && castPeople.length > 1 && chat.messages.findLast((m) => m.role === "assistant" && m.speaker);
+  const light = lit(useLight((lastVoice && picOf(lastVoice.speaker)) || headerAvatar));
+
+  const onDragOver = (e) => { if (e.dataTransfer?.types?.includes("Files")) e.preventDefault(); };
+  const onDrop = (e) => {
+    const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith("image/"));
+    if (!files.length) return;
+    e.preventDefault();
+    composerRef.current?.addFiles(files);
+  };
+
+  useCommands(() => [
+    { id: "find", label: "Find in this chat", icon: Search, key: "mod+f", words: "search", run: openFind },
+    { id: "newest", label: "Newest message", icon: ArrowDown, key: "End", menu: false, run: toNewest },
+    { id: "panel", label: "Chat settings: memory, lorebooks, look", icon: SlidersHorizontal, key: "mod+i", words: "this panel instructions persona bookmarks", run: () => setAbout((on) => (on ? null : "general")) },
+    ...(phoneFeature ? [{ id: "phone", label: "In-chat phone", icon: Smartphone, key: "mod+j", run: () => openPhone() }] : []),
+  ], [chatId, phoneFeature, phoneLevel]);
+
+  /* Left and Right change the newest reply's version while nothing has the
+     focus and nothing is written; Escape stops the reply being written. */
+  const onKey = useRef(null);
+  onKey.current = (e) => {
+    if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || topModal()) return;
+    if (e.key === "Escape" && (streaming || impersonating) && !inlineEdit) { e.preventDefault(); stopAll(); return; }
+    if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || !lastMsg) return;
+    const at = document.activeElement;
+    if ((at && at !== document.body) || !composerRef.current?.isEmpty()) return;
+    const by = e.key === "ArrowLeft" ? -1 : 1;
+    if (canPickGreeting) { if (greets[greetIdx + by]) pickGreeting(greetIdx + by); return; }
+    const next = swipeIndex(lastMsg) + by;
+    if (canSwipe(lastMsg) && next >= 0 && next < swipeList(lastMsg).length) showVersion(lastMsg, next);
+  };
+  useEffect(() => {
+    const down = (e) => onKey.current(e);
+    window.addEventListener("keydown", down);
+    return () => window.removeEventListener("keydown", down);
+  }, []);
+  return (
+    <div onInput={onEditInput} onDragOver={onDragOver} onDrop={onDrop} className="nv-chat-root nv-lit fixed inset-0 flex z-40 nv-safe-x" data-moving={movingBg ? "1" : undefined} data-bg={hasBg || undefined} data-editing={inlineEdit ? "1" : undefined}
+      data-plain={plain || undefined} data-lit="1"
+      style={{ ...light.style, ...chatVars }}>
+
+      {/* the character's backdrop, behind header, messages and composer */}
+      <ChatBackdrop ambient={wide} list={bgs} seconds={theme.bgSeconds} desktopOnly={!!theme.bgDesktopOnly} />
+      <div className="nv-chat-main">
+      <ChatHeader
+        wide={wide}
+        title={headTitle || "Chat"}
+        people={castPeople.map((c) => ({ name: c.name, src: c.avatar }))}
+        picture={headerAvatar}
+        isUni={isUni}
+        busy={noteBusy}
+        onBack={goBack}
+        onAbout={() => setAbout("general")}
+        onFind={openFind}
+        onPhone={phoneFeature ? openPhone : null}
+        phoneUnread={phoneUnread}
+        phoneOff={phoneLevel === "off"}
+        overlay={hasBg}
+      />
+      {finding && <FindBar messages={chat.messages} shown={from} onShow={(id, rect) => showMessage(id, { still: true, rect })} onClose={() => { setFinding(false); if (wide) composerRef.current?.focus(); }} />}
 
       {/* messages, over this character's backdrop */}
       <div className="nv-chat-list flex-1 relative overflow-hidden">
         <div
           ref={scrollerRef}
-          className="nv-chat-messages absolute inset-0 overflow-y-auto px-1 sm:px-6 py-6"
+          className="nv-chat-messages absolute inset-0 overflow-y-auto"
         >
-          <div className="max-w-3xl lg:max-w-5xl mx-auto space-y-6">
+          <div className="nv-chat-column nv-chat-rows" data-nopics={!isUni && !voiced && castPeople.length < 2 && !headerAvatar ? "1" : undefined}>
             {from > 0 && <div ref={earlierRef} className="h-px" aria-hidden data-testid="earlier-messages" />}
             {chat.messages.slice(from).map((m, at) => {
               const mi = from + at;
@@ -1746,9 +1952,13 @@ ${extra}` : said, {
               const av = avatarFor(m);
               const isLast = m.id === lastMsg?.id;
               const greetHere = canPickGreeting && mi === 0;
+              const before = chat.messages[mi - 1];
+              const newDay = !!before && !!m.at && !!before.at && dayOf(before.at) !== dayOf(m.at);
               return (
+                <Fragment key={m.id}>
+                {newDay && <p className="nv-day"><span>{dayLabel(m.at)}</span></p>}
                 <MessageRow
-                  key={m.id}
+                  run={!newDay && !!before && before.role === m.role && (before.speaker || "") === (m.speaker || "")}
                   m={m}
                   depth={depthFor(chat.messages.length - 1 - mi)}
                   look={look}
@@ -1775,6 +1985,7 @@ ${extra}` : said, {
                   store={stream}
                   actions={rowActions}
                 />
+                </Fragment>
               );
             })}
 
@@ -1802,10 +2013,10 @@ ${extra}` : said, {
                 <div className="flex items-center gap-2">
                   <Zap size={13} className="text-zinc-100" />
                   <p className="text-xs text-zinc-400">
-                    {(data.settings.providers || []).length ? `Add your ${providerOf(data.settings).name} key in Settings → Model to get replies.` : "Add a provider in Settings → Model to get replies."}
+                    {(data.settings.providers || []).length ? `Add your ${providerOf(data.settings).name} key in Settings → Connection to get replies.` : "Add a provider in Settings → Connection to get replies."}
                   </p>
                 </div>
-                <Button size="sm" selected onClick={goSettings} style={{ color: "var(--acc)" }}>
+                <Button size="sm" selected onClick={goConnection} style={{ color: "var(--acc)" }}>
                   Open Settings
                 </Button>
               </div>
@@ -1837,10 +2048,12 @@ ${extra}` : said, {
       {/* composer */}
       <div
         ref={dockRef}
-        className="nv-chat-dock relative px-4 sm:px-6 pt-2 z-10"
-        style={{ background: "transparent" }}
+        className="nv-chat-dock relative z-10"
       >
-        <div className="max-w-3xl lg:max-w-5xl mx-auto">
+        <div className="nv-chat-column relative">
+          {away && (
+            <button type="button" className="nv-newest" onClick={() => toNewest()} aria-label="Newest message" data-tip="Newest message" data-key="end"><ArrowDown size={18} aria-hidden /></button>
+          )}
           {/* this chat's notices: every toast while a chat is open lands
               here, above the message box (Toasts.jsx); only the activity
               island stays at the top */}
@@ -1861,7 +2074,6 @@ ${extra}` : said, {
               suggestions={scopeActive && sc.mode === "manual" ? castCandidates : []}
               describing={describing}
               scanning={scopeActive && scanning}
-              chipBlur={chipBlur}
               onAdd={addToScope}
               onLead={toggleLead}
             />
@@ -1881,6 +2093,8 @@ ${extra}` : said, {
           />
 
           <Composer
+            key={chatId}
+            chatId={chatId}
             ref={composerRef}
             actions={composerActions}
             busy={streaming || impersonating}
@@ -1888,26 +2102,31 @@ ${extra}` : said, {
             canContinue={chat.messages.length > 0}
             impersonating={impersonating}
             sendAs={sendAs}
-            scope={sc}
-            styleName={styleName}
-            styleColor={styleColor}
-            styleOn={styleOn}
-            noteOn={noteOn}
-            modelName={modelName}
-            modelFull={endpoint.full}
-            modelOn={endpoint.picked}
+            userName={userName}
             look={composerLook}
-            phoneUnread={phoneUnread}
-            phoneOn={phoneLevel !== "off"}
-            phoneShown={phoneFeature}
-            hub={isUni}
+            model={modelName}
+            modelFull={endpoint.full}
+            styleName={styleName}
             pick={pick}
-            forceGame={forceGame}
-            game={playing}
+            forceGame={forceGame && playing}
           />
         </div>
       </div>
 
+
+      </div>
+      {about && <ChatPanel tab={about} onTab={setAbout} onClose={closeAbout} pages={aboutPages} />}
+      {showNotes && (
+        <Modal title="Notes" onClose={() => setShowNotes(false)}>
+          <NotesTab
+            text={chat.authorsNote?.text || ""}
+            presets={data.settings.authorNotePresets}
+            onPresets={(next) => update((d) => ({ ...d, settings: { ...d.settings, authorNotePresets: typeof next === "function" ? next(d.settings.authorNotePresets || []) : next } }))}
+            onText={(text) => patchChatWith((c) => ({ ...c, authorsNote: { ...(c.authorsNote || DEFAULT_AUTHORS_NOTE), text } }))}
+          />
+        </Modal>
+      )}
+      {tools.node}
 
       {/* Lightbox modal overlay */}
       {/* the persona's phone; drawn before the lightbox so a picture
@@ -1915,13 +2134,15 @@ ${extra}` : said, {
       {phoneOffMenu && (
         <ActionMenu
           title="Phone"
+          anchor={phoneOffMenu === true ? undefined : phoneOffMenu}
           preview={<p className="text-sm text-zinc-400">The phone is off for this chat. Everything on it is kept.</p>}
           actions={[{ label: "Turn phone on", icon: Smartphone, primary: true, run: turnPhoneOn }]}
           onClose={() => setPhoneOffMenu(false)}
         />
       )}
       {showPhone && phoneLevel !== "off" && (
-        <Phone
+        <PhoneSlot beside={wide}><Phone
+          beside={wide}
           chat={chat}
           data={data}
           persona={persona}
@@ -1935,7 +2156,7 @@ ${extra}` : said, {
           onPreview={setLightboxUrl}
           start={typeof showPhone === "object" ? showPhone : null}
           onClose={() => setShowPhone(false)}
-        />
+        /></PhoneSlot>
       )}
 
       {lightboxUrl && <ImageLightbox src={lightboxUrl} onClose={() => setLightboxUrl(null)} />}
@@ -1961,7 +2182,7 @@ ${extra}` : said, {
                     <p className="text-sm text-zinc-100 flex-1 min-w-0 truncate">{greetLabel(g, i)}</p>
                     {on && <Check size={15} style={{ color: "var(--acc)" }} className="shrink-0" />}
                   </div>
-                  <p className="text-[11px] text-zinc-500 mt-1 leading-snug line-clamp-1">{g.text}</p>
+                  <p className="nv-sub mt-1 leading-snug line-clamp-1">{g.text}</p>
                 </button>
               );
             })}
@@ -1986,7 +2207,7 @@ ${extra}` : said, {
                   }`}
                 >
                   <div className="flex items-center gap-2">
-                    <p className="nv-label flex-1 min-w-0 truncate" style={{ fontSize: 9.5 }}>{i + 1}{v.via ? ` · via ${short(v.via)}` : ""}</p>
+                    <p className="nv-sub flex-1 min-w-0 truncate">{i + 1}{v.via ? ` · via ${short(v.via)}` : ""}</p>
                     {on && <Check size={15} style={{ color: "var(--acc)" }} className="shrink-0" />}
                   </div>
                   <p className="text-[13px] text-zinc-300 mt-1 leading-snug line-clamp-1 break-words">{plainText(v.text)}</p>
@@ -1999,53 +2220,22 @@ ${extra}` : said, {
 
       {showScope && scopeSheet(false)}
 
-      {menu && isUni && (
-        <UniverseMenu
-          tab={menu.tab}
-          onTab={(tab) => setMenu((m) => ({ ...m, tab }))}
-          who={menu.who || ""}
-          onWho={(who) => setMenu((m) => ({ ...m, who }))}
-          title={universe?.name || "World"}
-          userName={userName}
-          playing={playing}
-          state={gameState}
-          people={statsPeople}
-          onSaveStats={(name, edits) => {
-            const you = !name || name.toLowerCase() === userName.toLowerCase();
-            /* `at`: where the story stood, so later gains and losses add on top (play.js playState) */
-            patchChatWith((c) => ({ ...c, playEdits: [...(c.playEdits || []), ...edits.map((e) => ({ ...e, ...(you ? {} : { who: name }), ...(c.messages.at(-1)?.id ? { at: c.messages.at(-1).id } : {}) }))] }));
-          }}
-          onAddStat={(name, value) => update((d) => ({
-            ...d,
-            universes: d.universes.map((u) => (u.id === universe.id ? { ...u, play: withStat(u.play, name, value, (u.characters || []).map((c) => c.name)) } : u)),
-          }))}
-          universe={universe}
-          chat={chat}
-          lead={lead}
-          worldBusy={worldBusy}
-          news={hubNews}
-          /* a row sets that person as the next reply's lead (never unsets) */
-          onLead={(c) => { if (lead?.id !== c.id) toggleLead({ id: c.id, name: c.name }); setMenu(null); }}
-          onNarrate={() => toggleLead({ id: "narrator", name: "Narrator", narrator: true })}
-          onGo={goTo}
-          cast={scopeSheet(true)}
-          onClose={() => setMenu(null)}
-        />
-      )}
+      {menu && isUni && worldMenu()}
 
       {/* per-message context menu */}
       {menuMsg && (
         <ActionMenu
           title="Message"
-          preview={menuPreview(menuMsg)}
+          anchor={menuMsg.anchor}
+          preview={menuPreview(menuMsg.m)}
           onClose={() => setMenuMsg(null)}
-          actions={menuActions(menuMsg)}
+          actions={menuActions(menuMsg.m)}
         />
       )}
 
       {/* regenerate with a note */}
       {regenMsg && (
-        <Modal title="Regenerate with a note" onClose={() => setRegenMsg(null)}>
+        <Modal title="Regenerate with a note" dirty={!!regenMsg.text.trim()} onClose={() => setRegenMsg(null)}>
           <div className="space-y-3">
               <TextArea
               rows={3}
@@ -2055,7 +2245,7 @@ ${extra}` : said, {
               placeholder="e.g. shorter, she gets angry, describe the room..."
             />
             {belowCount(regenMsg.msg) > 0 && (
-              <p className="text-[11px] text-zinc-100">Not the last message: the {belowCount(regenMsg.msg)} below it will be deleted.</p>
+              <p className="text-xs text-zinc-100">Not the last message: the {belowCount(regenMsg.msg)} below it will be deleted.</p>
             )}
             <AccBtn
               disabled={!regenMsg.text.trim()}
@@ -2087,126 +2277,12 @@ ${extra}` : said, {
         </Modal>
       )}
 
-      {chatSettings && (
-        <Modal title="Chat settings" onClose={() => setChatSettings(null)} wide fixed>
-          {/* the same tab bar as Settings: icon over label, the open one lit.
-              Seven tabs are more than a phone fits, so the row scrolls. */}
-          <ScrollTabs
-            aria-label="Chat settings sections"
-            data-noswipe
-            className="gap-2 pb-3 mb-3 border-b border-[var(--nv-line)]"
-          >
-            {[
-              ["general", "Persona", User], ["look", "Look", Palette],
-              ["memory", "Memory", Brain], ["note", "Quick tweaks", SlidersHorizontal],
-              ["bookmarks", "Bookmarks", BookMarked],
-              ["tokens", "Tokens", Gauge],
-            ].map(([id, label, Icon]) => {
-              const on = chatSettings === id;
-              return (
-                <button
-                  key={id}
-                  /* each tab opens at its top */
-                  onClick={(e) => { e.currentTarget.closest(".nv-sheet-body")?.scrollTo?.({ top: 0 }); setChatSettings(id); }}
-                  aria-pressed={on}
-                  className={`flex flex-row items-center justify-center gap-2 px-3.5 py-2 min-h-[44px] shrink-0 whitespace-nowrap rounded-xl border text-xs font-medium ${on ? "" : "border-transparent text-zinc-500 hover:text-zinc-100"}`}
-                  style={on ? { ...selStyle(true), color: "var(--acc)" } : {}}
-                >
-                  <Icon size={17} /><span>{label}</span>
-                </button>
-              );
-            })}
-          </ScrollTabs>
-          <div key={chatSettings} className="nv-page">
-          {chatSettings === "general" && (
-            <PersonaTab
-              personas={data.personas}
-              current={chat.personaId || ""}
-              username={userNameOf(data, chat, null)}
-              onPick={(id) => (id ? patchChat({ personaId: id }) : setNaming(true))}
-              /* the Create tab's persona form, over this sheet (App.jsx);
-                 saving or closing it comes back here */
-              onEdit={(p) => onEdit?.("personas", p)}
-              onNew={() => onEdit?.("personas", null, (saved) => patchChat({ personaId: saved.id }))}
-              onRemove={(p) => removeWithUndo({ data, update, type: "personas", item: p })}
-            />
-          )}
-          {naming && (
-            <NamePrompt
-              initial={chat.userName ?? data.username ?? ""}
-              onUse={(name) => { setNaming(false); patchChat({ personaId: "", userName: name }); }}
-              onCancel={() => { setNaming(false); patchChat({ personaId: "", userName: "" }); }}
-            />
-          )}
-          {chatSettings === "bookmarks" && (
-            <div className="space-y-4">
-              <BookmarksModal
-                bare
-                chat={chat}
-                characterName={charLabel}
-                onJump={(bm) => { setChatSettings(null); handleJump(bm); }}
-                onBranch={(bm) => { setChatSettings(null); handleBranch(bm); }}
-                onAddBookmark={handleAddBookmark}
-                onDeleteBookmark={handleDeleteBookmark}
-              />
-              <Button icon={Download} className="w-full" onClick={exportChat}>Export chat</Button>
-            </div>
-          )}
-          {chatSettings === "look" ? (
-            <ThemeSection
-              theme={isUni ? universe?.theme : character?.theme}
-              onChange={saveTheme}
-              bubbleScale={data.appearance?.bubbleScale}
-              onBubbleScale={(bubbleScale) => update((d) => ({ ...d, appearance: { ...d.appearance, bubbleScale } }))}
-            />
-          ) : chatSettings === "memory" ? (
-            <MemoryPanel
-              chat={chat}
-              settings={data.settings}
-              books={books}
-              allBooks={data.lorebooks || []}
-              onToggleBook={(id) =>
-                patchChatWith((c) => {
-                  const ids = c.lorebookIds || [];
-                  return { ...c, lorebookIds: ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id] };
-                })
-              }
-              busy={noteBusy}
-              onSave={(kind, text) =>
-                patchChatWith((c) => {
-                  const note = c[kind] || {};
-                  const msgs = c.messages;
-                  /* A hand-written note needs an anchor to count as current. The
-                     story so far starts covering from the first message; the
-                     scene is as of the newest. */
-                  const anchor = msgs.some((m) => m.id === note.lastId)
-                    ? note.lastId
-                    : (kind === "memory" ? msgs[0] : msgs[msgs.length - 1])?.id;
-                  if (!text.trim()) return { ...c, [kind]: null };
-                  return {
-                    ...c,
-                    [kind]: kind === "memory"
-                      ? { summary: text.trim(), lastId: anchor, at: Date.now() }
-                      : { text: text.trim(), lastId: anchor, at: Date.now() },
-                  };
-                })
-              }
-              onUpdate={(kind) =>
-                runNotes(chat.messages, kind === "memory" ? { forceMemory: true } : { forceScene: true })
-              }
-            />
-          ) : chatSettings === "note" ? (
-            <NotesTab
-              text={chat.authorsNote?.text || ""}
-              presets={data.settings.authorNotePresets}
-              onPresets={(next) => update((d) => ({ ...d, settings: { ...d.settings, authorNotePresets: typeof next === "function" ? next(d.settings.authorNotePresets || []) : next } }))}
-              onText={(text) => patchChatWith((c) => ({ ...c, authorsNote: { ...(c.authorsNote || DEFAULT_AUTHORS_NOTE), text } }))}
-            />
-          ) : (
-            chatSettings === "tokens" && (tokenBreakdown ? <TokenBreakdownView breakdown={tokenBreakdown} historyBudget={tokenMax} /> : <p className="p-4 text-sm text-zinc-500">No token count yet.</p>)
-          )}
-          </div>
-        </Modal>
+      {naming && (
+        <NamePrompt
+          initial={chat.userName ?? data.username ?? ""}
+          onUse={(name) => { setNaming(false); patchChat({ personaId: "", userName: name }); }}
+          onCancel={() => { setNaming(false); patchChat({ personaId: "", userName: "" }); }}
+        />
       )}
 
       {overlap.length > 0 && !showStyle && (
@@ -2218,51 +2294,55 @@ ${extra}` : said, {
             setConflictAsked(overlapKey);
             /* every chat: Nova's own switched off in settings; this chat only: on the chat */
             const mine = everywhere ? {} : Object.fromEntries(parts.map((k) => [k, true]));
+            if (everywhere) setSettings((s) => memoryOffEverywhere(s, parts));
             update((d) => ({
               ...d,
-              ...(everywhere ? { settings: memoryOffEverywhere(d.settings, parts) } : null),
               chats: d.chats.map((c) => (c.id === chatId ? { ...c, memoryOff: { ...(c.memoryOff || {}), ...mine, asked: overlapKey } } : c)),
             }));
           }}
         />
       )}
 
-      {showStyle && (
-        <Modal title="Reply style" onClose={() => setShowStyle(false)}>
+      {showStyle && (() => {
+        const chips = (bare) => (
           <StyleChips
+            bare={bare}
             settings={data.settings}
-            onChange={(next, closes = true) => { update({ settings: next }); if (closes) setShowStyle(false); }}
+            onChange={(next, closes = true) => { setSettings(() => next); if (closes) setShowStyle(false); }}
           />
-        </Modal>
-      )}
+        );
+        return wide && showStyle !== true
+          ? <Popover title="Reply style" anchor={showStyle} width={380} onClose={() => setShowStyle(false)}>{chips(true)}</Popover>
+          : <Modal title="Reply style" onClose={() => setShowStyle(false)}>{chips(false)}</Modal>;
+      })()}
 
       {showModelPick && (
         <ModelPicker
           settings={data.settings}
-          onChange={(patch) => update((d) => ({ ...d, settings: { ...d.settings, ...patch } }))}
+          anchor={showModelPick === true ? undefined : showModelPick}
+          onChange={(patch) => setSettings((s) => ({ ...s, ...patch }))}
           onClose={() => setShowModelPick(false)}
-          onProviders={() => { setShowModelPick(false); goSettings(); }}
+          onProviders={() => { setShowModelPick(false); goConnection(); }}
         />
       )}
 
       {showComposerMenu && (
         <ActionMenu
-          title="Message"
+          title="Actions"
+          anchor={showComposerMenu === true ? undefined : showComposerMenu}
           onClose={() => setShowComposerMenu(false)}
           actions={[
-            { icon: ImageIcon, label: "Attach a picture", primary: true, run: () => composerRef.current?.pickImage() },
-            { icon: Wand2, label: "Write my reply", primary: true, run: () => impersonateUser() },
-            { icon: ImageIcon, label: "Picture the scene", sub: "make an image to send or use as a backdrop", run: () => openImageGen() },
-            {
-              icon: User, label: "Send as…",
-              sub: sendAs.type === "user" ? `you, as ${userName}` : `${sendAs.name}${sendAs.lock ? " (kept)" : ""}`,
-              run: () => setShowSendAs(true),
-            },
-            {
-              icon: Zap, label: "Quick replies",
-              sub: data.settings.quickReplies?.length ? `${data.settings.quickReplies.length} above the message box` : "one-tap messages and actions",
-              run: () => setShowQrManager(true),
-            },
+            ...(phoneFeature ? [{ icon: Smartphone, label: "Phone", lead: true, sub: phoneLevel === "off" ? "Off" : phoneUnread ? `${phoneUnread} new` : undefined, run: () => openPhone(showComposerMenu === true ? undefined : { currentTarget: showComposerMenu }) }] : []),
+            { icon: Users, label: "Nova Scope", lead: true, sub: scopeActive ? inScene || "On" : isUni ? undefined : "Off", run: () => openPeople() },
+            { icon: Wand2, label: "Picture this", run: () => openImageGen() },
+            { icon: StickyNote, label: "Notes", sub: chat.authorsNote?.text?.trim() ? "On" : undefined, run: () => setShowNotes(true) },
+            { icon: Zap, label: "Quick replies", run: () => setShowQrManager(true) },
+            ...(isUni ? [{ icon: Globe, label: "Stats and world", run: () => setMenu({ tab: playing ? "stats" : "world" }) }] : []),
+            ...(playing ? [{ icon: Swords, label: "Game in the next reply", sub: forceGame ? "On" : undefined, run: () => setForceGame((v) => !v) }] : []),
+            { icon: ImageIcon, label: "Attach a picture", run: () => composerRef.current?.pickImage() },
+            { icon: Pencil, label: "Write my reply", run: () => impersonateUser() },
+            { icon: User, label: "Send as…", sub: sendAs.type === "user" ? `You, as ${userName}` : `${sendAs.name}${sendAs.lock ? " (kept)" : ""}`, run: () => setShowSendAs(true) },
+            { icon: Slash, label: "Commands", run: () => { composerRef.current?.setDraft("/"); composerRef.current?.focus(); } },
           ]}
         />
       )}
@@ -2339,6 +2419,11 @@ ${extra}` : said, {
   );
 }
 
+/* the phone and the picture window come in their own files, fetched when the chat is idle */
+const Phone = lazyPart(() => import("../components/phone/Phone.jsx"), "Phone");
+const ImageGenModal = lazyPart(() => import("../components/ImageGenModal.jsx"), "ImageGenModal");
+const PhoneSlot = ({ beside, children }) => (beside ? <div className="nv-phone-slot">{children}</div> : children);
+
 function ImageLightbox({ src, onClose }) {
   const root = useRef(null);
   useBackLayer(onClose, () => root.current);
@@ -2349,205 +2434,3 @@ function ImageLightbox({ src, onClose }) {
     </div>
   </div>;
 }
-
-/* ---------- the Memory sheet ----------
-
-   Both notes, readable and editable: a summary that got a name wrong is
-   fixed by hand rather than by arguing with it in the chat. */
-function NoteSection({ title, status, error, children }) {
-  return (
-    <section className="space-y-2">
-      <div className="flex items-baseline gap-2">
-        <h3 className="text-sm font-medium text-zinc-100">{title}</h3>
-        <span className="text-[11px] text-zinc-500 truncate">{status}</span>
-      </div>
-      {children}
-      {error && <p className="text-[11px] text-zinc-100">Last update failed: {error}</p>}
-    </section>
-  );
-}
-
-function NoteButtons({ canSave, onSave, onUpdate, updating, canUpdate, onClear }) {
-  return (
-    <div className="flex items-center gap-2">
-      <AccBtn
-        onClick={onSave}
-        disabled={!canSave}
-        className="px-3 py-1.5 rounded-lg text-xs"
-      >
-        Save
-      </AccBtn>
-      <Button size="sm" onClick={onUpdate} disabled={!canUpdate} aria-busy={updating || undefined}>
-        {updating ? "Updating…" : "Update now"}
-      </Button>
-      <Button size="sm" variant="ghost" onClick={onClear} className="ml-auto text-zinc-500 hover:text-zinc-100">
-        Clear
-      </Button>
-    </div>
-  );
-}
-
-function MemoryPanel({ chat, settings, busy, onSave, onUpdate, books, allBooks, onToggleBook }) {
-  const memory = chat.memory;
-  const scene = chat.scene;
-  const msgs = chat.messages;
-  const [mem, setMem] = useState(activeSummary(msgs, memory));
-  const [sc, setSc] = useState(scene?.text || "");
-  /* While a field is being edited, a background update does not replace it. */
-  const [memDirty, setMemDirty] = useState(false);
-  const [scDirty, setScDirty] = useState(false);
-  const memNow = activeSummary(msgs, memory);
-  const scNow = scene?.text || "";
-  useEffect(() => { if (!memDirty) setMem(memNow); }, [memNow, memDirty]);
-  useEffect(() => { if (!scDirty) setSc(scNow); }, [scNow, scDirty]);
-
-  const covered = memoryCovered(msgs, memory);
-  const memOn = settings.memoryOn !== false;
-  const sceneOn = settings.sceneEvery > 0;
-
-  return (
-      <div className="space-y-6">
-        <NoteSection
-          title="Story so far"
-          status={!memOn ? "off" : covered ? `first ${covered} message${covered === 1 ? "" : "s"}` : ""}
-          error={memory?.error}
-        >
-          <TextArea
-            rows={7}
-            value={mem}
-            onChange={(e) => { setMemDirty(true); setMem(e.target.value); }}
-            placeholder="Written automatically as old messages leave the window. You can write it too."
-          />
-          <NoteButtons
-            canSave={memDirty}
-            onSave={() => { onSave("memory", mem); setMemDirty(false); }}
-            onUpdate={() => onUpdate("memory")}
-            updating={busy === "memory"}
-            canUpdate={!busy && msgs.length > 4}
-            onClear={() => { onSave("memory", ""); setMemDirty(false); }}
-          />
-        </NoteSection>
-
-        <NoteSection
-          title="Scene"
-          status={!sceneOn ? "off" : `every ${settings.sceneEvery} replies`}
-          error={scene?.error}
-        >
-          <TextArea
-            rows={7}
-            value={sc}
-            onChange={(e) => { setScDirty(true); setSc(e.target.value); }}
-            placeholder={"Time: …\nLocation: …\nPresent: …"}
-          />
-          <NoteButtons
-            canSave={scDirty}
-            onSave={() => { onSave("scene", sc); setScDirty(false); }}
-            onUpdate={() => onUpdate("scene")}
-            updating={busy === "scene"}
-            canUpdate={!busy && msgs.length > 0}
-            onClear={() => { onSave("scene", ""); setScDirty(false); }}
-          />
-        </NoteSection>
-
-        <LoreSection chat={chat} settings={settings} books={books} allBooks={allBooks} onToggleBook={onToggleBook} />
-      </div>
-  );
-}
-
-/* Which lorebooks this chat uses, and what they would send right now. */
-function LoreSection({ chat, settings, books, allBooks, onToggleBook }) {
-  const on = settings.loreOn !== false;
-  const attached = new Set(chat.lorebookIds || []);
-  const embedded = books.filter((b) => !allBooks.some((x) => x.id === b.id));
-  const lore = on
-    ? selectLore(books, chat.messages, { depth: settings.loreDepth || DEFAULT_SCAN_DEPTH, budget: settings.loreBudget || DEFAULT_LORE_BUDGET, recursion: settings.loreRecursion, timed: chat.loreTimed })
-    : { constant: [], triggered: [] };
-  const active = [...lore.constant, ...lore.triggered];
-
-  return (
-    <NoteSection title="Lorebooks" status={!on ? "off" : active.length ? `${active.length} active` : ""}>
-      <div className="space-y-1.5">
-        {embedded.map((b) => (
-          <div key={b.id} className="flex items-center gap-3 px-3 py-2 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)]">
-            <BookMarked size={14} className="text-zinc-500 shrink-0" />
-            <span className="text-sm text-zinc-200 flex-1 min-w-0 truncate">{b.name}</span>
-            <span className="text-[10px] text-zinc-500 shrink-0">card</span>
-          </div>
-        ))}
-        {allBooks.map((b) => {
-          const sel = attached.has(b.id);
-          return (
-            <button
-              key={b.id}
-              onClick={() => onToggleBook(b.id)}
-              style={sel ? selStyle(true) : {}}
-              className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl border text-left  ${sel ? "" : "border-zinc-800 bg-[var(--nv-control)] hover:border-zinc-600"}`}
-            >
-              <BookMarked size={14} className="shrink-0" style={{ color: sel ? "var(--acc)" : "var(--nv-ink)" }} />
-              <span className="text-sm text-zinc-200 flex-1 min-w-0 truncate">{b.name}</span>
-              <span className="text-[10px] text-zinc-500 shrink-0">{b.entries.length}</span>
-              {sel && <Check size={14} style={{ color: "var(--acc)" }} className="shrink-0" />}
-            </button>
-          );
-        })}
-        {!embedded.length && !allBooks.length && (
-          <p className="text-[11px] text-zinc-600">No lorebooks yet.</p>
-        )}
-      </div>
-      {active.length > 0 && (
-        <p className="text-[11px] text-zinc-500 leading-relaxed">
-          Active: {active.map((e) => entryLabel(e)).join(" · ")}
-        </p>
-      )}
-    </NoteSection>
-  );
-}
-
-/* What one request is made of, estimated from the text (tokens.js). The
-   history is measured against its allowance (Settings → Replies), the only
-   budget Nova itself enforces; the model's own window is larger. */
-const TOKEN_PARTS = [
-  { key: "systemTokens", label: "Instructions", sub: "", color: "var(--nv-ink)", opacity: 0.28 },
-  { key: "cardTokens", label: "Card", sub: "", color: "var(--nv-ink)", opacity: 0.4 },
-  { key: "loreTokens", label: "Lore", sub: "", color: "var(--nv-ink)", opacity: 0.52 },
-  { key: "noteTokens", label: "Quick tweaks", sub: "", color: "var(--nv-ink)", opacity: 0.64 },
-  { key: "memoryTokens", label: "Memory", sub: "", color: "var(--nv-ink)", opacity: 0.78 },
-  { key: "historyTokens", label: "Conversation", sub: "", color: "var(--acc)", opacity: 1 },
-];
-
-function TokenBreakdownView({ breakdown, historyBudget }) {
-  const parts = TOKEN_PARTS.map((p) => ({ ...p, tokens: breakdown[p.key] || 0 }));
-  const sum = parts.reduce((n, p) => n + p.tokens, 0) || 1;
-  const histPct = Math.min(100, Math.round((breakdown.historyTokens / (historyBudget || 1)) * 100));
-  return (
-    <div className="space-y-4">
-      <div className="p-4 rounded-2xl bg-[var(--nv-control)] border border-[var(--nv-line)] space-y-3">
-        <div className="flex items-baseline justify-between">
-          <span className="text-xs text-zinc-400">Each request, about</span>
-          <span className="text-lg font-medium tabular-nums text-zinc-100">{formatTokens(breakdown.totalTokens)} tokens</span>
-        </div>
-        <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-[var(--nv-control)]" aria-label="Token usage by part">
-          {parts.map((p) => p.tokens > 0 && (
-            <div key={p.key} className="h-full" style={{ width: `${(p.tokens / sum) * 100}%`, background: p.color, opacity: p.opacity }} title={`${p.label}: ${formatTokens(p.tokens)}`} />
-          ))}
-        </div>
-        <p className="text-[11px] text-zinc-500">
-          Conversation {formatTokens(breakdown.historyTokens)} of {formatTokens(historyBudget)} ({histPct}%). Estimated from the text.
-        </p>
-      </div>
-      <div className="space-y-1.5">
-        {parts.map((p) => (
-          <div key={p.key} className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[var(--nv-control)] border border-[var(--nv-line)]">
-            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: p.color, opacity: p.opacity }} />
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-medium text-zinc-200">{p.label}</p>
-              {p.sub && <p className="text-[11px] text-zinc-500 truncate">{p.sub}</p>}
-            </div>
-            <span className="text-xs tabular-nums text-zinc-300 shrink-0">{formatTokens(p.tokens)}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bookFrom, newBook, newEntry, parseLorebook, selectLore, toCharacterBook, toWorldInfo } from "../src/lib/lore.js";
+import { bookFrom, keyMatches, lorePlace, newBook, newEntry, parseLorebook, selectLore, toCharacterBook, toWorldInfo } from "../src/lib/lore.js";
 import { buildApiMessages } from "../src/lib/prompt.js";
 import { emptyData } from "../src/lib/data.js";
 
@@ -207,5 +207,86 @@ describe("prompt", () => {
     });
     expect(JSON.stringify(out)).toContain("It storms.");
     expect(Object.keys(timed.sticky)).toHaveLength(1);
+  });
+});
+
+describe("what SillyTavern lorebooks can ask for", () => {
+  const wi = (entries) => parseLorebook(JSON.stringify({ entries: Object.fromEntries(entries.map((e, i) => [i, { uid: i, key: [], keysecondary: [], ...e }])) }));
+  const on = (book, h, opts) => { const r = selectLore([book], h, opts); return [...r.constant, ...r.triggered].map((e) => e.comment); };
+
+  it("keeps position, depth and role through both exports", () => {
+    const placed = { comment: "D", key: ["x"], content: "deep", position: 4, depth: 2, role: 1 };
+    const places = [wi([placed]), parseLorebook(JSON.stringify(toWorldInfo(wi([placed])))), bookFrom(toCharacterBook(wi([placed]))), parseLorebook(JSON.stringify(toWorldInfo(bookFrom(toCharacterBook(wi([placed]))))))]
+      .map((b) => lorePlace(b.entries[0]));
+    for (const p of places) expect(p).toEqual({ where: "depth", depth: 2, role: "user" });
+    expect(toWorldInfo(wi([placed])).entries[0]).toMatchObject({ position: 4, depth: 2, role: 1 });
+    expect(toWorldInfo(newBook({ entries: [ent("N", ["n"], "n")] })).entries[0]).toMatchObject({ position: 0 });
+  });
+
+  it("matches a phrase, and a key in a script without spaces, as plain text", () => {
+    expect(keyMatches("dark elf", "two dark elfs", false)).toBe(true);
+    expect(keyMatches("王都", "彼は王都へ向かった", false)).toBe(true);
+    expect(keyMatches("마왕", "그는 마왕을 보았다", false)).toBe(true);
+    expect(keyMatches("elf", "a shelf", false)).toBe(false);
+  });
+
+  it("does not take always-on entries off the keyword budget, and counts what did not fit", () => {
+    const book = newBook({ entries: [
+      ent("Always", [], "a ".repeat(400), { constant: true }),
+      ent("One", ["vale"], "b ".repeat(100), { order: 3 }),
+      ent("Two", ["vale"], "c ".repeat(100), { order: 2 }),
+      ent("Three", ["vale"], "d ".repeat(100), { order: 1 }),
+    ] });
+    const r = selectLore([book], chat("the vale"), { budget: 120 });
+    expect(pick(r)).toEqual(["Two", "One"]);
+    expect(r.dropped).toBe(1);
+    expect(r.active.map((a) => [a.label, a.why, a.key])).toEqual([["Always", "always on", ""], ["Two", "key", "vale"], ["One", "key", "vale"]]);
+  });
+
+  it("sends an entry that ignores the budget", () => {
+    const book = wi([{ comment: "Big", key: ["vale"], content: "b ".repeat(500), ignoreBudget: true }]);
+    expect(on(book, chat("the vale"), { budget: 50 })).toEqual(["Big"]);
+  });
+
+  it("honours a character filter", () => {
+    const only = wi([{ comment: "A", constant: true, content: "a", characterFilter: { isExclude: false, names: ["Mira"], tags: [] } }]);
+    const not = wi([{ comment: "B", constant: true, content: "b", characterFilter: { isExclude: true, names: ["Mira"], tags: [] } }]);
+    expect(on(only, chat("hi"), { cast: ["Mira"] })).toEqual(["A"]);
+    expect(on(only, chat("hi"), { cast: ["Tom"] })).toEqual([]);
+    expect(on(not, chat("hi"), { cast: ["Mira"] })).toEqual([]);
+    expect(on(not, chat("hi"), { cast: ["Tom"] })).toEqual(["B"]);
+    expect(on(bookFrom(toCharacterBook(only)), chat("hi"), { cast: ["Tom"] })).toEqual([]);
+  });
+
+  it("honours generation triggers", () => {
+    const book = wi([{ comment: "C", key: ["vale"], content: "c", triggers: ["continue", "regenerate"] }]);
+    expect(on(book, chat("vale"))).toEqual([]);
+    expect(on(book, chat("vale"), { trigger: "continue" })).toEqual(["C"]);
+    expect(on(book, chat("vale"), { trigger: "swipe" })).toEqual(["C"]);
+  });
+
+  it("obeys @@activate and @@dont_activate and never sends the lines", () => {
+    const book = wi([
+      { comment: "On", key: ["nothing"], content: "@@activate\nalways here" },
+      { comment: "Off", constant: true, content: "@@dont_activate\nnever here" },
+    ]);
+    const r = selectLore([book], chat("hi"));
+    expect(r.constant.map((e) => e.content)).toEqual(["always here"]);
+    expect(r.triggered).toEqual([]);
+  });
+
+  it("scans the speaker's name and fills names in keys", () => {
+    const book = wi([{ comment: "Host", key: ["{{char}}"], content: "h" }, { comment: "Guest", key: ["Tom"], content: "g" }]);
+    const h = [msg("Good evening.", "assistant"), { ...msg("Hello.", "assistant"), speaker: "Tom" }];
+    expect(on(book, h, { user: "Ann", char: "Mira" })).toEqual(["Host", "Guest"]);
+    expect(on(book, h)).toEqual([]);
+  });
+
+  it("puts an outlet's entries where {{outlet::name}} asks", () => {
+    const book = wi([{ comment: "O", constant: true, content: "The gate is {{char}}'s.", position: 7, outletName: "gate" }]);
+    const s = emptyData.settings;
+    const sys = buildApiMessages({ character: { name: "Mira", description: "Knows: {{outlet::gate}}" }, history: chat("hi"), settings: s, lorebooks: [book] })[0].content;
+    expect(sys).toContain("Knows: The gate is Mira's.");
+    expect(sys.split("The gate is").length).toBe(2);
   });
 });

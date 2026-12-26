@@ -7,9 +7,7 @@ import { installEffects } from "./effects.js";
 
 /* ---------- skins: whole new looks for the same app ----------
 
-   Nova's own look is "nova". "minimal" also comes with the app: plain black,
-   monochrome, with no grid, grain or effects (index.css, under
-   html[data-skin="minimal"]). Every other skin is a pack, checked by
+   Nova's own look is "nova". Every other skin is a pack, checked by
    pack.js: Aero and Holo ship with the app (BUNDLED_SKINS), a paid one is
    added on this device (Settings → Look) and kept by store.js. Wearing one puts its stylesheet in the page, scoped to
    html[data-skin="<id>"], draws its background and startup screen with
@@ -22,7 +20,7 @@ import { installEffects } from "./effects.js";
    restored backup without its skins, a removed skin) shows the standard
    look; the pick itself is kept, so it comes back when the skin is added. */
 
-export const STANDARD = { id: "nova", name: "Nova", note: "The standard look", thumb: "skins/nova.webp", loop: "skins/nova-loop.webp", swatch: "radial-gradient(60% 80% at 70% 45%, oklch(0.75 0 0), oklch(0.18 0 0) 45%, oklch(0 0 0) 80%)" };
+export const STANDARD = { id: "nova", name: "Nova", note: "The standard look", swatch: "radial-gradient(60% 90% at 82% 0%, color-mix(in oklch, var(--nv-key) 55%, transparent), transparent 75%), linear-gradient(90deg, var(--nv-s2) 26%, var(--nv-s1) 26%)" };
 /* Nova's own backgrounds: layered night scenes,
    served beside the app at scenes/nova/ */
 const NOVA_SCENE_BASE = () => `${import.meta.env?.BASE_URL || "/"}scenes/nova/`;
@@ -37,9 +35,7 @@ export function sceneSetOf(id, rev = 0) { // eslint-disable-line no-unused-vars
   return scenes?.length ? { scenes, base: "" } : null;
 }
 
-/* plain: no grid, grain, background picture or ambient light */
-export const MINIMAL = { id: "minimal", name: "Minimal", note: "Plain black, no grain or effects", swatch: "oklch(0 0 0)", scheme: "dark", surface: true, plain: true };
-const BUILT_IN = [STANDARD, MINIMAL];
+const BUILT_IN = [STANDARD];
 const builtIn = (id) => BUILT_IN.find((k) => k.id === id) || null;
 export const isBuiltInSkin = (id) => !!builtIn(id);
 
@@ -52,8 +48,8 @@ export const SUPPORT_URL = "https://ko-fi.com/bjmar";
    The pack's own details are written here (a test keeps them equal to the
    zip's) so the list and the startup screen know them before it loads. */
 export const BUNDLED_SKINS = [
-  { id: "aero", name: "Aero", note: "Koi, glass and clear water in Frutiger Aero light", version: "1.2.0", scheme: "light", surface: true, bundle: "skins/aero.zip", thumb: "skins/aero.webp", loop: "skins/aero-loop.webp", swatch: "linear-gradient(180deg, oklch(0.83 0.08 235), oklch(0.97 0.02 215) 58%, oklch(0.84 0.09 225))" },
-  { id: "holo", name: "Holo", note: "Liquid chrome and prism light, in dark and light", version: "1.2.0", scheme: null, surface: true, bundle: "skins/holo.zip", thumb: "skins/holo.webp", loop: "skins/holo-loop.webp", swatch: "conic-gradient(from 200deg at 55% 50%, oklch(0.3 0.08 240), oklch(0.55 0.15 200), oklch(0.85 0.1 90), oklch(0.45 0.17 300), oklch(0.3 0.08 240))" },
+  { id: "aero", name: "Aero", note: "Koi, glass and clear water in Frutiger Aero light", version: "2.0.0", scheme: "light", surface: true, bundle: "skins/aero.zip", thumb: "skins/aero.webp", loop: "skins/aero-loop.webp", swatch: "linear-gradient(180deg, oklch(0.83 0.08 235), oklch(0.97 0.02 215) 58%, oklch(0.84 0.09 225))" },
+  { id: "holo", name: "Holo", note: "Liquid chrome and prism light, in dark and light", version: "2.0.0", scheme: null, surface: true, bundle: "skins/holo.zip", thumb: "skins/holo.webp", loop: "skins/holo-loop.webp", swatch: "conic-gradient(from 200deg at 55% 50%, oklch(0.3 0.08 240), oklch(0.55 0.15 200), oklch(0.85 0.1 90), oklch(0.45 0.17 300), oklch(0.3 0.08 240))" },
 ];
 const bundled = (id) => BUNDLED_SKINS.find((k) => k.id === id) || null;
 export const isBundledSkin = (id) => !!bundled(id);
@@ -64,9 +60,9 @@ export const isBundledSkin = (id) => !!bundled(id);
    { id, name, note, thumb?, loop?, swatch, locked: true }. */
 export const PAID_SKINS = [];
 
-/* A skin's picture in Look → Skin: { still, loop } or null. Nova's, the
+/* A skin's picture in Look → Skin: { still, loop } or null. The
    bundled skins' and the paid skins' come with the app (public/skins/,
-   from their first scene: Ignition, Skylight Arcade, Prism Fold), the same
+   from their first scene: Skylight Arcade, Prism Fold), the same
    picture whether or not the skin is on this device; any other pack shows
    its first scene's still once it has loaded. `rev` as
    for sceneSetOf. */
@@ -79,7 +75,7 @@ export function skinTileArt(id, rev = 0) {
   return thumb ? { still: set.base + thumb, loop: null } : null;
 }
 
-/* Nova and Minimal first, then the bundled skins, then the added skins in
+/* Nova first, then the bundled skins, then the added skins in
    the order they were added, then the paid skins not on this device yet. */
 export function skinList(installed = installedSkins()) {
   const have = new Set(installed.map((m) => m.id));
@@ -96,10 +92,6 @@ export const skinOf = (appearance) => (canWear(appearance?.skin) ? appearance.sk
    null when Mode decides; the saved Mode is left alone, so it comes back
    when the skin comes off */
 export const skinScheme = (id) => metaOf(id)?.scheme || null;
-/* a skin that draws its own surface leaves Grid and grain with nothing to do */
-export const skinSurface = (id) => !!metaOf(id)?.surface;
-/* a plain skin shows no background picture, grid or grain at all */
-export const skinPlain = (id) => !!metaOf(id)?.plain;
 /* what the list of skins changed to, so a pick follows an updated pack */
 export const skinRevision = (id) => { const m = isBuiltInSkin(id) ? null : metaOf(id); return m ? `${m.version}:${m.addedAt || 0}` : ""; };
 

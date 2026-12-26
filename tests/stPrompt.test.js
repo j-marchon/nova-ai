@@ -252,3 +252,56 @@ describe("names and the system field, per provider", () => {
     expect(flat).toContain("Ana: Yo\n\n[Note]\n\n[Write Mira's");
   });
 });
+
+import { buildApiMessages } from "../src/lib/prompt.js";
+import { emptyData } from "../src/lib/data.js";
+
+describe("the cards inside a preset kept whole", () => {
+  const mira = { id: "c1", name: "Mira", description: "A thief.", personality: "wry", scenario: "A heist.", systemPrompt: "{{original}}\nRun a heist game.", postHistoryInstructions: "Keep {{char}} sarcastic." };
+  const tom = { id: "c2", name: "Tom", description: "A guard.", systemPrompt: "{{char}} never lies.", postHistoryInstructions: "{{char}} is brief." };
+  const onDefault = { ...emptyData.settings, memoryOn: false, stylePreset: "custom", customStyleId: DEFAULT_PRESET.id };
+  const build = (extra = {}) => buildApiMessages({ character: mira, username: "Ana", persona: { name: "Ana", description: "{{user}} is tall." }, history, settings: onDefault, ...extra });
+  const textOf = (m) => m.map((x) => x.content).join("\n---\n");
+  const count = (s, t) => s.split(t).length - 1;
+  const imported = (o) => ({ ...emptyData.settings, memoryOn: false, stylePreset: "custom", customStyleId: "p", customStyles: [{ id: "p", name: "P", text: "", st: stPresetOf(o) }] });
+
+  it("Default sends the card's own instructions, once each", () => {
+    const all = textOf(build());
+    expect(count(all, "Run a heist game.")).toBe(1);
+    expect(count(all, "Keep Mira sarcastic.")).toBe(1);
+    expect(all.indexOf("Keep Mira sarcastic.")).toBeGreaterThan(all.indexOf("Hello."));
+    expect(all).not.toContain("{{original}}");
+  });
+  it("Default sends every linked card's, by its own name", () => {
+    const all = textOf(build({ ensemble: [tom] }));
+    for (const t of ["Run a heist game.", "Tom never lies.", "Keep Mira sarcastic.", "Tom is brief."]) expect(count(all, t)).toBe(1);
+  });
+  it("sends none of it with card instructions off", () => {
+    const all = textOf(build({ settings: { ...onDefault, cardInstructions: false } }));
+    expect(all).not.toContain("Run a heist game.");
+    expect(all).not.toContain("sarcastic");
+  });
+  it("Default says which text is whose, and heads nothing empty", () => {
+    const all = textOf(build());
+    expect(all).toContain("[About Ana]\nAna is tall.");
+    expect(all).toContain("[Mira]\nA thief.");
+    expect(all).toContain("[Personality]\nwry");
+    expect(all).toContain("[Scenario]\nA heist.");
+    const bare = textOf(build({ character: { id: "c3", name: "Bo", description: "Kind." }, persona: null }));
+    for (const h of ["[About", "[Personality]", "[Scenario]"]) expect(bare).not.toContain(h);
+  });
+  it("an imported preset keeps {{original}} and gets no headings", () => {
+    const all = textOf(build({ settings: imported({ prompts: [
+      { identifier: "main", name: "Main", role: "system", content: "Main rules." },
+      { identifier: "charDescription", name: "Char", marker: true },
+      { identifier: "chatHistory", name: "Chat", marker: true },
+      { identifier: "jailbreak", name: "Post", role: "system", content: "Post rules." },
+    ], prompt_order: [{ character_id: 100001, order: ["main", "charDescription", "chatHistory", "jailbreak"].map((identifier) => ({ identifier, enabled: true })) }] }) }));
+    expect(all).toContain("Main rules.\nRun a heist game.");
+    expect(all).not.toContain("[Mira]");
+  });
+  it("{{group}} is everyone in the chat", () => {
+    const all = textOf(build({ character: { ...mira, description: "With {{group}}." }, ensemble: [tom] }));
+    expect(all).toContain("With Mira, Tom.");
+  });
+});

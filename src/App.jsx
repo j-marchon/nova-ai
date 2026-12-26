@@ -2,24 +2,36 @@ import { WebUpdate } from "./components/WebUpdate.jsx";
 import { UpdateDialog } from "./components/UpdateDialog.jsx";
 import { FallbackPopup } from "./components/FallbackEditor.jsx";
 import { watchKeyboard } from "./lib/keyboard.js";
-import { applyUiScale, normalizeBubbleScale, layoutRect, layoutViewport, toLayout } from "./lib/uiScale.js";
-import { Activity, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { applyUiScale, normalizeBubbleScale, layoutViewport, toLayout } from "./lib/uiScale.js";
+import { Activity, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { enter, gsap, motionMode, set, stop, tween } from "./components/motion/runtime.js";
-import { useNavigationMarker } from "./components/motion/navigation.js";
+import { MOTION, enter, set, stop, tween } from "./components/motion/runtime.js";
+import { withMorph } from "./components/motion/effects.js";
 import { useMotionRoot } from "./components/motion/hooks.js";
-import { Settings as Cog, MessagesSquare, Plus } from "lucide-react";
+import { BookOpen, Globe, Keyboard, LayoutGrid, MessagesSquare, Moon, Settings as Cog, SquarePen, Sun, Upload, UserPlus } from "lucide-react";
 import { useResolvedScheme } from "./components/scheme.js";
 import { PageBackdrop } from "./components/backdrops.jsx";
 import { isReordering } from "./components/reorder.js";
 import { useStableActions } from "./components/stable.js";
 import { Toasts } from "./components/Toasts.jsx";
+import { Tooltips } from "./components/Tooltips.jsx";
+import { BottomBar, TABS } from "./components/shell/BottomBar.jsx";
+import { newestFirst } from "./components/shell/chats.js";
+import { useChatTools } from "./components/shell/chatTools.jsx";
+import { CommandMenu } from "./components/shell/CommandMenu.jsx";
+import { FirstSteps } from "./components/shell/FirstSteps.jsx";
+import { NewChat } from "./components/shell/NewChat.jsx";
+import { Shortcuts } from "./components/shell/Shortcuts.jsx";
+import { Sidebar } from "./components/shell/Sidebar.jsx";
+import { openSection, useCommandKeys, useCommands } from "./lib/command.js";
+import { setKeyLight } from "./lib/keyLight.js";
+import { isWide, useWide } from "./lib/wide.js";
 import { ActivityIsland } from "./components/ActivityIsland.jsx";
 import { requestActivityOpen } from "./lib/activity.js";
 import { showToast } from "./lib/toast.js";
 import { bootUpdateCheck, installUpdate, shortVersion } from "./lib/updates.js";
 import { edgeBack, isIOS } from "./lib/platform.js";
-import { Button, ChatSkeleton, NovaMark, useNeedsSetup, PageSkeleton, ScreenSkeleton, topModal } from "./components/ui.jsx";
+import { Button, ChatSkeleton, useNeedsSetup, PageSkeleton, ScreenSkeleton, leaveForms, topModal } from "./components/ui.jsx";
 import { findBridgeOnce, pageHost } from "./lib/bridgeFind.js";
 import { activeProvider, bridgeTrusted, learnBridge, patchProvider } from "./lib/providers.js";
 import { forgetBridgeChats } from "./lib/api.js";
@@ -29,7 +41,7 @@ import { castMember } from "./lib/scope.js";
 import { emptyHandset } from "./lib/phone.js";
 import { askForPersistence, loadData, saveData } from "./lib/storage.js";
 import { backupName, backupParts, dailyBackup } from "./lib/backup.js";
-import { rememberData } from "./components/ErrorBoundary.jsx";
+import { ErrorBoundary, rememberData } from "./components/ErrorBoundary.jsx";
 import { RecoveryScreen } from "./components/RecoveryScreen.jsx";
 import { Splash } from "./components/Splash.jsx";
 import { useSkin } from "./components/useSkin.js";
@@ -38,16 +50,18 @@ import { LayeredScene } from "./skins/LayeredScene.jsx";
 import { exportPacks } from "./skins/store.js";
 import { appIconOf, applyAppIcon } from "./skins/icons.js";
 import { version } from "../package.json";
+import { forgetUnfinished, keptReplies } from "./lib/drafts.js";
 import { uid } from "./lib/util.js";
 import { normalizeStory } from "./lib/storyMode.js";
 import { isVideo } from "./lib/video.js";
 import { CreatePage } from "./pages/CreatePage.jsx";
+import { HistoryPage } from "./pages/HistoryPage.jsx";
 import { ChatDataSource } from "./pages/chat/appData.jsx";
 
-/* Create is the first screen and comes with the app. Everything else loads
-   on its own: the other tabs in the background straight after launch (they
-   are pre-rendered, hidden, below), the chat and the editors when the phone
-   is idle. A phone parses far less before the first screen can show. */
+/* Chats and the Library are the first screen and come with the app. Everything
+   else loads on its own: Settings in the background straight after launch (it
+   is pre-rendered, hidden, below), the chat and the editors when the phone is
+   idle. A phone parses far less before the first screen can show. */
 /* Once its file is in (the idle prefetch below), a page renders straight
    away: React.lazy would still suspend on its first render and hold the
    skeleton for its minimum time, which is most of a first chat open. Each
@@ -67,7 +81,6 @@ const loadChat = () => import("./pages/ChatPage.jsx");
 const loadForms = () => import("./components/forms.jsx");
 const loadLorebook = () => import("./components/LorebookForm.jsx");
 const ChatPage = named(loadChat, "ChatPage");
-const HistoryPage = named(() => import("./pages/HistoryPage.jsx"), "HistoryPage");
 const SettingsPage = named(() => import("./pages/SettingsPage.jsx"), "SettingsPage");
 const CharacterForm = named(loadForms, "CharacterForm");
 const PersonaForm = named(loadForms, "PersonaForm");
@@ -76,27 +89,23 @@ const LorebookForm = named(loadLorebook, "LorebookForm");
 const StoryPage = named(() => import("./pages/StoryPage.jsx"), "StoryPage");
 const StoryForm = named(() => import("./components/StoryForm.jsx"), "StoryForm");
 
-const TABS = ["create", "history", "settings"];
+/* A tab's first layout measures all its text, 100 to 180 ms on a slow phone.
+   Done here once, unseen and while idle, a first tap costs what later ones do. */
+function warmTabs() {
+  document.querySelectorAll(".nv-tab").forEach((el, i) => setTimeout(() => {
+    if (el.style.display !== "none") return;
+    const was = el.style.cssText;
+    el.style.cssText = "display:block;visibility:hidden;position:absolute;inset:0";
+    void el.offsetHeight;
+    el.style.cssText = was;
+  }, i * 400));
+}
+
 const SPLASH = import.meta.env?.MODE !== "test";
 
 /* A hidden tab keeps the data it last showed, so changes made elsewhere (a
    reply landing in a chat, a spend tally) do not re-render it in the
    background. It catches up the moment it is shown. */
-/* Whether the window is wide enough for the desktop layout (the rail, the
-   Chats list beside the open chat): the same 1024px as index.css. */
-const WIDE = "(min-width: 1024px)";
-function useWide() {
-  const [wide, setWide] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(WIDE).matches);
-  useEffect(() => {
-    const m = window.matchMedia?.(WIDE);
-    if (!m) return undefined;
-    const on = () => setWide(m.matches);
-    m.addEventListener?.("change", on);
-    return () => m.removeEventListener?.("change", on);
-  }, []);
-  return wide;
-}
-
 function useWhileShown(value, shown) {
   const [kept, setKept] = useState(value);
   if (shown && kept !== value) setKept(value);
@@ -105,14 +114,16 @@ function useWhileShown(value, shown) {
 
 /* ============================================================
    NOVA — AI roleplay
-   Tabs: Create · Chats · Settings (fixed at the bottom)
+   Phone: Chats · Library · Settings (the bar at the bottom).
+   Desktop: the sidebar, and everything opens at its right.
    Models: OpenRouter, Google AI Studio, or your own server
 
    Where things live:
      lib/         no React — storage, prompt assembly, the API, cards,
                   Chub, memory and scene notes, swipes, Nova Scope
-     components/  shared pieces: inputs and sheets, pickers, forms
-     pages/       one file per screen
+     components/  shared pieces: inputs and dialogs, pickers, forms
+       shell/     the sidebar, the bar, the lists of chats, Ctrl+K
+     pages/       one file per screen (create = the Library, history = Chats)
      App.jsx      navigation, the save loop, starting chats
    ============================================================ */
 
@@ -155,15 +166,17 @@ export default function App() {
 }
 
 function Nova({ data, setData }) {
-  const [page, setPage] = useState("create"); // create | history | settings | chat
-  /* a wide window (the desktop app, a laptop browser): Chats becomes a list
-     beside the open chat, and the rail stays */
+  /* a wide window (the desktop app, a laptop browser) has the sidebar and no
+     Chats page; both start on the Library */
   const desktop = useWide();
-  const [activeChatId, setActiveChatId] = useState(null);
+  const chats = useMemo(() => newestFirst(data.chats), [data.chats]);
+  const [page, setPage] = useState("create"); // create (Library) | history (Chats) | settings | chat | story
+  /* stays when a chat is left: it is the one Ctrl+1 goes back to */
+  const [activeChatId, setActiveChatId] = useState(() => (isWide() && chats[0]?.id) || null);
   /* the story open on the "story" page (StoryPage) */
   const [activeStoryId, setActiveStoryId] = useState(null);
   const [editing, setEditing] = useState(null); // { type, item }
-  const [chatOrigin, setChatOrigin] = useState("create"); // tab a chat was opened from
+  const [chatOrigin, setChatOrigin] = useState("history"); // tab a chat was opened from (phone)
   const saveTimer = useRef(null);
   const [saveError, setSaveError] = useState(false);
   const saveGeneration = useRef(0);
@@ -173,8 +186,9 @@ function Nova({ data, setData }) {
      still read current values without being re-registered constantly */
   const pageRef = useRef(page);
   const editingRef = useRef(editing);
-  const formDirty = useRef(false); // the open form reports unsaved edits here
   const originRef = useRef(chatOrigin);
+  /* back ends on the Library, the first screen */
+  const backTo = () => (isWide() ? "create" : originRef.current || "history");
   const scrollPositions = useRef(new Map());
   useEffect(() => {
     const remember = () => { if (pageRef.current !== "chat") scrollPositions.current.set(pageRef.current, window.scrollY); };
@@ -188,6 +202,15 @@ function Nova({ data, setData }) {
   useEffect(() => { pageRef.current = page; }, [page]);
   useEffect(() => { editingRef.current = editing; }, [editing]);
   useEffect(() => { originRef.current = chatOrigin; }, [chatOrigin]);
+  /* a wide window has no Chats page, and never shows a chat that is gone */
+  useLayoutEffect(() => {
+    if (!desktop || (page !== "history" && page !== "chat")) return;
+    const there = data.chats.some((c) => c.id === activeChatId);
+    if (page === "chat" && there) return;
+    if (!chats.length) { setPage("create"); return; }
+    if (!there) setActiveChatId(chats[0].id);
+    setPage("chat");
+  }, [desktop, page, activeChatId, data.chats, chats]);
 
   /* The daily backup, once per launch and a few seconds after it, so
      opening the app is not held up by writing the file. It reads the data as
@@ -257,6 +280,11 @@ function Nova({ data, setData }) {
     });
   }, [save]);
 
+  /* a reply the app was closed in the middle of */
+  useEffect(() => {
+    if (keptReplies().length) import("./pages/chat/replyJob.js").then((m) => m.putBackReplies(update)).catch((e) => console.error("Could not put a reply back", e));
+  }, [update]);
+
   /* A chat deleted here takes its threads on the Bridge's services with it,
      once its Undo has passed (a chat brought back keeps them). */
   const chatIds = useRef(null);
@@ -269,6 +297,7 @@ function Nova({ data, setData }) {
     setTimeout(() => {
       const still = gone.filter((id) => !chatIds.current.has(id));
       if (still.length) forgetBridgeChats(dataRef.current.settings, still);
+      forgetUnfinished(still);
     }, 10000);
   }, [data?.chats]);
 
@@ -330,40 +359,23 @@ function Nova({ data, setData }) {
   useEffect(() => {
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 1500));
     /* with a timeout: a screen that animates without pause would otherwise never be idle */
-    const h = idle(() => { for (const P of [ChatPage, CharacterForm, PersonaForm, UniverseForm, LorebookForm, StoryPage]) P.preload().catch(() => {}); }, { timeout: 3000 });
+    const h = idle(() => { for (const P of [ChatPage, CharacterForm, PersonaForm, UniverseForm, LorebookForm, StoryPage]) P.preload().catch(() => {}); warmTabs(); }, { timeout: 3000 });
     return () => (window.cancelIdleCallback || clearTimeout)(h);
   }, []);
 
-
-  /* Navigation commits immediately; an inert outgoing copy overlaps the new page. */
-  const navAnimation = useRef(null);
-  const navigate = (kind, fn) => {
+  /* Every change of page. A picture that was tapped travels into what opens
+     (morphFrom); a phone slides one level deeper and back, tabs and a wide
+     window only fade, and what a key started does not move at all (`still`). */
+  const navigate = (kind, fn, { still = false } = {}) => {
     if (pageRef.current !== "chat") scrollPositions.current.set(pageRef.current, window.scrollY);
-    navAnimation.current?.();
-    const outgoing = pageRef.current === "chat" ? document.querySelector(".nv-chat-root") : pageEl.current;
-    let ghost = null;
-    const leanNavigation = window.innerWidth < 640 || !!window.matchMedia?.("(pointer: coarse)").matches;
-    if (outgoing && !leanNavigation && motionMode() === "full" && document.visibilityState === "visible") {
-      ghost = outgoing.cloneNode(true);
-      ghost.setAttribute("aria-hidden", "true"); ghost.dataset.motionGhost = "1"; ghost.inert = true;
-      ghost.querySelectorAll("[id]").forEach(el => el.removeAttribute("id")); ghost.removeAttribute("id");
-      const rect = layoutRect(outgoing.getBoundingClientRect());
-      Object.assign(ghost.style, { position: "fixed", top: `${rect.top}px`, left: `${rect.left}px`, width: `${rect.width}px`, height: `${rect.height}px`, margin: "0", zIndex: "35", pointerEvents: "none", overflow: "hidden" });
-      document.querySelector(".nv-root")?.appendChild(ghost);
-    }
-    flushSync(fn);
-    const incoming = document.querySelector(".nv-chat-root:not([data-motion-ghost])") || pageEl.current;
-    // Tabs slide in their direction, a chat rises to the front, and closing drops back a layer.
-    enter(incoming, kind === "open" ? { y: 32, scale: .97, duration: .5 }
-      : kind === "close" ? { x: -24, scale: .985, duration: .46 }
-      : { x: kind === "tab-right" ? -32 : 32, duration: .46 });
-    const clean = () => { if (ghost) { stop(ghost); ghost.remove(); ghost = null; } };
-    navAnimation.current = clean;
-    if (ghost) tween(ghost, kind === "open" ? { opacity: 0, scale: .96, duration: .26, ease: "power2.in", onComplete: clean }
-      : kind === "close" ? { opacity: 0, y: 32, scale: .98, duration: .26, ease: "power2.in", onComplete: clean }
-      : { opacity: 0, x: kind === "tab-right" ? 32 : -32, duration: .28, ease: "power2.in", onComplete: clean });
+    withMorph(() => {
+      flushSync(fn);
+      const el = document.querySelector(".nv-chat-root, .nv-story") || pageEl.current;
+      if (still || !el) return;
+      const x = isWide() ? 0 : { open: 24, close: -24, left: 24, right: -24 }[kind] || 0;
+      enter(el, { x, y: 0, duration: !x ? .12 : kind === "close" ? .18 : .26, ease: x ? MOTION.drawer : "power2.out" });
+    });
   };
-  useEffect(() => () => navAnimation.current?.(), []);
 
   /* Nova Scope's default for new chats, of any kind; the card, world or
      members are read for their cast as soon as the chat opens */
@@ -402,12 +414,13 @@ function Nova({ data, setData }) {
       updatedAt: Date.now(),
       messages: g?.text ? [{ id: uid(), role: "assistant", content: fillNames(g.text, item.name, userName), at: Date.now() }] : [],
     };
-    update({ chats: [...data.chats, chat] });
+    /* the first steps are over */
+    update((d) => ({ ...d, chats: [...d.chats, chat], settings: d.settings.hideSteps ? d.settings : { ...d.settings, hideSteps: true } }));
     openNew(chat.id);
   };
 
-  /* a story opens over Create and goes back to it */
-  const openStory = (id) => navigate("open", () => { setActiveStoryId(id); setPage("story"); });
+  /* a story opens over the Library and goes back to it */
+  const openStory = (id, o) => navigate("open", () => { setActiveStoryId(id); setPage("story"); }, o);
   /* Blank story: an empty document, no premise, straight into the editor */
   const blankStory = () => {
     const story = normalizeStory({ id: uid(), name: "", text: "" });
@@ -415,12 +428,16 @@ function Nova({ data, setData }) {
     openStory(story.id);
   };
 
-  const openNew = (id) => openChatFrom(page, id);
-  const openChatFrom = (origin, id) => navigate("open", () => {
-    setActiveChatId(id);
-    setChatOrigin(origin);
-    setPage("chat");
-  });
+  const openNew = (id, o) => openChatFrom(page, id, o);
+  const openChatFrom = (origin, id, o) => {
+    if (page === "chat" && id === activeChatId) return;
+    navigate("open", () => {
+      setActiveChatId(id);
+      /* from the list at the left of a wide window: Chats, if it gets narrow */
+      if (origin !== "chat") setChatOrigin(isWide() ? "history" : origin === "story" ? "create" : origin);
+      setPage("chat");
+    }, o);
+  };
 
   /* A group chat is a chat with the first character picked (the host: its
      opening, look and lorebook), with Nova Scope already on and the others
@@ -437,14 +454,9 @@ function Nova({ data, setData }) {
     });
   };
 
-  /* leaving a chat returns you wherever you opened it from */
-  const goBackFromChat = () => navigate("close", () => setPage(chatOrigin || "history"));
-  /* on a wide window a chat opens beside the Chats list, wherever it was
-     opened from, and closing it leaves the list */
-  const split = desktop && page === "history";
-  /* with a chat open the list is out of the way and the side rail can be hidden (the chat header's button) */
-  const drawer = desktop && page === "chat";
-  const [railHidden, setRailHidden] = useState(false);
+  /* leaving a chat returns you wherever you opened it from; a wide window
+     has its list at the left and goes to the Library */
+  const goBackFromChat = () => navigate("close", () => setPage(backTo()));
   const navRef = useRef(navigate);
   navRef.current = navigate;
 
@@ -454,12 +466,11 @@ function Nova({ data, setData }) {
      killed the swipe halfway through. Touch events keep firing, and
      because we never preventDefault, vertical scrolling and the
      sideways-scrolling tab strip both keep working normally. */
-  const TAB_ORDER = ["create", "history", "settings"];
-  const [swipeDir, setSwipeDir] = useState(null);
+  const TAB_ORDER = TABS.map((t) => t.id);
   const sw = useRef(null);
   /* The page follows the finger by writing its style directly. It used to go
-     through state, which re-rendered the whole app — every card on the
-     Create page included — on every touchmove of a swipe. */
+     through state, which re-rendered the whole app — every card in the
+     Library included — on every touchmove of a swipe. */
   const pageEl = useRef(null);
   const dragTo = (x) => {
     const el = pageEl.current;
@@ -477,8 +488,10 @@ function Nova({ data, setData }) {
 
   const swipe = {
     onTouchStart: (e) => {
-      if (pageRef.current === "chat" || e.touches.length !== 1) return;
-      if (e.target?.closest?.("button, a, input, textarea, select, [data-noswipe]")) return;
+      if (isWide() || !TAB_ORDER.includes(pageRef.current) || e.touches.length !== 1) return;
+      /* rows fill the page and are buttons: a finger that moves is not a tap on them */
+      const ctl = e.target?.closest?.("button, a, input, textarea, select, [data-noswipe]");
+      if (ctl && !(ctl.matches(".nv-row-main, .nv-chat-more, .nv-continue-main") && !ctl.closest("[data-noswipe]"))) return;
       const t = e.touches[0];
       sw.current = { x: t.clientX, y: t.clientY, dx: 0, locked: null };
     },
@@ -507,19 +520,16 @@ function Nova({ data, setData }) {
       if (!s || s.locked !== "x") return;
       const i = TAB_ORDER.indexOf(pageRef.current);
       if (s.dx <= -60 && i < TAB_ORDER.length - 1) {
-        navigate("tab-left", () => { setSwipeDir("left"); setPage(TAB_ORDER[i + 1]); });
+        navigate("left", () => setPage(TAB_ORDER[i + 1]));
       } else if (s.dx >= 60 && i > 0) {
-        navigate("tab-right", () => { setSwipeDir("right"); setPage(TAB_ORDER[i - 1]); });
+        navigate("right", () => setPage(TAB_ORDER[i - 1]));
       }
     },
     onTouchCancel: settle,
   };
 
-  /* tapping the nav bar should not inherit the swipe animation */
-  const goTab = (id) => {
-    if (id === page) return;
-    const kind = TABS.indexOf(id) > TABS.indexOf(page) ? "tab-left" : "tab-right";
-    navigate(kind, () => { setSwipeDir(null); setPage(id); });
+  const goTab = (id, o) => {
+    if (id !== page) navigate("tab", () => setPage(id), o);
   };
 
   /* the fallback notice's button (lib/fallback.js): the list as a pop-up, wherever we are */
@@ -541,7 +551,7 @@ function Nova({ data, setData }) {
     if (m) { instant ? m.close() : m.dismiss(); return true; }
     if (editingRef.current) { setEditing(null); return true; }
     if (pageRef.current === "chat") {
-      const out = () => setPage(originRef.current || "history");
+      const out = () => setPage(isWide() ? "create" : originRef.current || "history");
       if (instant) out();
       else navRef.current("close", out);
       return true;
@@ -554,7 +564,7 @@ function Nova({ data, setData }) {
      While the back gesture is held, whatever back would close follows the
      finger: a pop-up sinks and shrinks, an editor or the chat slides toward
      the edge and shrinks, showing the page it will return to underneath, and
-     a tab slides toward Create. Letting go past the point commits it; going
+     a tab slides toward the first screen. Letting go past the point commits it; going
      back cancels it and everything springs back. All by style, so a gesture
      is no React renders. The plugin is on only while there is somewhere to
      go back to; otherwise back leaves the app as before. */
@@ -576,7 +586,7 @@ function Nova({ data, setData }) {
       const m = topModal();
       if (m) return { kind: m.screen ? "screen" : "sheet", el: m.el?.() };
       if (pageRef.current === "chat") return { kind: "chat", el: document.querySelector(".nv-chat-root") };
-      if (pageRef.current !== "create") return { kind: "tab", el: pageEl.current };
+      if (pageRef.current !== "create") return { kind: "tab", el: pageRef.current === "story" ? document.querySelector(".nv-story") : pageEl.current };
       return null;
     };
     const paint = (l, p) => {
@@ -689,17 +699,12 @@ function Nova({ data, setData }) {
   }, [data.appearance?.uiScale]);
   useEffect(() => () => applyUiScale(1), []);
 
-  const navItems = [
-    { id: "create", label: "Create", icon: Plus },
-    { id: "history", label: "Chats", icon: MessagesSquare },
-    { id: "settings", label: "Settings", icon: Cog },
-  ];
-
   /* a tab shows when it is the page, and under the chat while a back
      gesture is peeking at the tab the chat will return to */
-  const shows = (p) => page === p || (peek && page === "chat" && (chatOrigin || "history") === p) || (p === "history" && desktop && page === "chat");
+  const shows = (p) => page === p || (peek && page === "chat" && (desktop ? "create" : chatOrigin || "history") === p);
   const createData = useWhileShown(data, page === "create");
-  const historyData = useWhileShown(data, page === "history");
+  const historyData = useWhileShown(data, shows("history"));
+  const historyChats = useWhileShown(chats, shows("history"));
   const settingsData = useWhileShown(data, page === "settings");
   /* what the tabs call, as one object that never changes, so a hidden tab
      is not re-rendered just because a handler was made again */
@@ -707,12 +712,43 @@ function Nova({ data, setData }) {
     edit: (type, item, onSaved) => setEditing({ type, item, onSaved }),
     startChat,
     startGroupChat,
-    openFromCreate: (id) => openChatFrom("create", id),
-    openFromHistory: (id) => openChatFrom("history", id),
+    openChat: (id, o) => openChatFrom(page, id, o),
     openStory,
     blankStory,
+    goTab,
+    newChat: () => setAsk({ kind: "new" }),
+    /* Ctrl+1: the chat you were last in, else the newest, else the Library */
+    goChats: (o) => {
+      if (!desktop) { goTab("history", o); return; }
+      const last = chats.find((c) => c.id === activeChatId) || chats[0];
+      if (last) openChatFrom(page, last.id, o); else goTab("create", o);
+    },
+    nextChat: (by, o) => {
+      if (!chats.length) return;
+      const at = page === "chat" ? chats.findIndex((c) => c.id === activeChatId) : -1;
+      const to = at < 0 ? chats.find((c) => c.id === activeChatId) || chats[0] : chats[Math.max(0, Math.min(chats.length - 1, at + by))];
+      openChatFrom(page, to.id, o);
+    },
+    toggleSide: () => update((d) => ({ ...d, appearance: { ...d.appearance, sidebar: d.appearance?.sidebar === "open" ? "closed" : "open" } })),
+    toggleScheme: () => update((d) => ({ ...d, appearance: { ...d.appearance, scheme: light ? "dark" : "light" } })),
+    /* a page inside Settings, a tab of the Library, or its file picker */
+    section: (to, id, { action, byKey } = {}) => {
+      openSection(to, id, action);
+      goTab(to, { still: byKey });
+    },
   });
-  const tabClass = `nv-tab ${swipeDir === "left" ? "nv-slide-left" : swipeDir === "right" ? "nv-slide-right" : "nv-page"}`;
+  const [lookAround, setLookAround] = useState(false);
+  /* what is in front of the pages: { kind: "new" | "search" | "keys", … } */
+  const [ask, setAsk] = useState(null);
+  const { about, tools, node: chatMenus } = useChatTools({ data, update, openChat: pageActions.openChat });
+  useEffect(() => {
+    const open = (e) => setAsk({ kind: "search", query: e.detail?.query || "" });
+    const fresh = (e) => setAsk({ kind: "new", first: e.detail?.first });
+    window.addEventListener("nova-command", open);
+    window.addEventListener("nova-new-chat", fresh);
+    return () => { window.removeEventListener("nova-command", open); window.removeEventListener("nova-new-chat", fresh); };
+  }, []);
+  useCommandKeys(() => !!topModal());
 
   const needsKey = useNeedsSetup(data.settings);
   const motionRoot = useRef(null);
@@ -729,7 +765,7 @@ function Nova({ data, setData }) {
   /* its layered scenes, if it has them (Nova's own; a pack's once loaded).
      A plain chat on a phone covers the whole screen, so nothing is drawn
      behind it then (except while a back swipe peeks at the page under it);
-     on a desktop the rail beside it still sits on the scene. */
+     on a desktop the sidebar beside it still sits on the scene. */
   const behindChat = !plainChat || desktop || peek;
   const sceneSet = !behindChat ? null : worn === "nova" || skin ? sceneSetOf(worn) : null;
   /* the desktop app's Nova Bridge window wears the same skin */
@@ -753,7 +789,37 @@ function Nova({ data, setData }) {
   }, [sceneKey, sceneIx]);
   /* for the next startup screen, which shows before the saved data loads */
   useEffect(() => { try { localStorage.setItem("nova-scheme", light ? "light" : "dark"); } catch { /* private mode */ } }, [light]);
-  const navigationRef = useNavigationMarker(page);
+  setKeyLight(ap.keyLight !== false);
+
+  /* the shell's own entries of Ctrl+K and its keys; pages add theirs */
+  const twoSchemes = !skinScheme(worn);
+  useCommands(() => {
+    const go = pageActions, still = (fn) => ({ byKey } = {}) => fn({ still: byKey });
+    return [
+      { id: "new", label: "New chat", icon: SquarePen, key: "mod+n", words: "start", run: go.newChat },
+      { id: "search", label: "Search", key: "mod+k", menu: false, run: () => setAsk({ kind: "search", byKey: true }) },
+      { id: "chats", label: "Go to chats", icon: MessagesSquare, key: "mod+1", run: still(go.goChats) },
+      { id: "library", label: "Go to the library", icon: LayoutGrid, key: "mod+2", words: "create", run: still((o) => go.goTab("create", o)) },
+      { id: "settings", label: "Settings", icon: Cog, key: "mod+,", run: still((o) => go.goTab("settings", o)) },
+      { id: "settings3", label: "Settings", key: "mod+3", menu: false, run: still((o) => go.goTab("settings", o)) },
+      ...(desktop ? [
+        { id: "side", label: "Open or close the sidebar", key: "mod+b", menu: false, run: go.toggleSide },
+        { id: "next", label: "Next chat", key: "alt+ArrowDown", menu: false, run: still((o) => go.nextChat(1, o)) },
+        { id: "prev", label: "Previous chat", key: "alt+ArrowUp", menu: false, run: still((o) => go.nextChat(-1, o)) },
+      ] : []),
+      { id: "character", label: "New character", icon: UserPlus, words: "create write card", run: () => go.edit("characters") },
+      { id: "universe", label: "New universe", icon: Globe, words: "create world", run: () => go.edit("universes") },
+      { id: "story", label: "New story", icon: BookOpen, words: "create write blank", run: () => go.blankStory() },
+      { id: "card", label: "Import a card", icon: Upload, words: "file character png json charx", run: ({ byKey } = {}) => go.section("create", "characters", { action: "import", byKey }) },
+      { id: "chatfile", label: "Import a chat", icon: Upload, words: "file jsonl sillytavern", run: () => tools.pickFile() },
+      ...(twoSchemes ? [{ id: "scheme", label: light ? "Switch to dark" : "Switch to light", icon: light ? Moon : Sun, words: "theme toggle mode light dark", run: go.toggleScheme }] : []),
+      { id: "keys", label: "Keyboard shortcuts", icon: Keyboard, key: "mod+/", words: "help hotkeys", run: () => setAsk({ kind: "keys" }) },
+    ].map((c) => ({ ...c, group: "Everywhere" }));
+  }, [desktop, light, twoSchemes, pageActions, tools]);
+
+  const steps = !data.chats.length && !data.settings.hideSteps;
+  /* nothing here yet: the steps are the whole page */
+  const nothing = steps && !lookAround && !["characters", "universes", "personas", "lorebooks", "stories"].some((k) => data[k]?.length);
 
   return (
     <div
@@ -765,15 +831,9 @@ function Nova({ data, setData }) {
       data-motion={ap.motion || "full"}
       data-bubbles={ap.bubbles === "aligned" ? "aligned" : "full"}
       data-flow={ap.fx?.flow ? "1" : "0"}
-      data-split={split ? "1" : undefined}
-      data-drawer={drawer ? "closed" : undefined}
-      data-rail={drawer ? (railHidden ? "hidden" : "shown") : undefined}
-      data-scene={sceneSet ? "1" : undefined}
-      style={{
-        "--acc": light ? "#000" : "#e3e3e3",
-        "--on-acc": light ? "#fff" : "#131313",
-        "--nv-bubble-scale": normalizeBubbleScale(ap.bubbleScale),
-      }}
+      data-side={desktop && ap.sidebar !== "open" ? "closed" : undefined}
+      data-scene={sceneSet && sceneKey !== "light" ? "1" : undefined}
+      style={{ "--nv-bubble-scale": normalizeBubbleScale(ap.bubbleScale) }}
     >
       <WebUpdate prepare={async () => {
         do { await save(unsaved.current || data); } while (unsaved.current);
@@ -800,24 +860,17 @@ function Nova({ data, setData }) {
         {restoreRecovery.current && <Button size="sm" onClick={() => saveFile(backupName(), backupParts(restoreRecovery.current, version), "application/json").catch(() => showToast("Backup download failed", { tone: "warn" }))}>Export data from before restore</Button>}
       </div>}
       {/* textured backdrop everywhere but the chat, which has its own */}
-      {(page !== "chat" || peek) && !sceneSet && <PageBackdrop appearance={ap} light={light} />}
+      {(page !== "chat" || peek) && !sceneSet && <PageBackdrop />}
       {/* the skin's layered scene, behind every screen (and behind a chat,
           sitting back, unless Look → Skin in chats is off) */}
-      {sceneSet && <LayeredScene scenes={sceneSet.scenes} base={sceneSet.base} sceneId={ap.scenes?.[worn]} invert={worn === "nova" && light} />}
+      {sceneSet && <LayeredScene scenes={sceneSet.scenes} base={sceneSet.base} sceneId={ap.scenes?.[worn]} invert={worn === "nova" && light} centred={worn === "nova"} />}
       {/* a skin's own background, behind every screen and behind
           a chat with no backdrop of its own; a picture of your own covers it */}
       {SkinBackground && behindChat && <SkinBackground dark={!light} paused={ap.bgPreset === "custom" && !!ap.bgImage && page !== "chat"} />}
 
-      {/* The brand bar used to sit here. It was a fixed 56px of the screen
-          spent restating the name of the app you are already inside, on a
-          phone, above content that scrolls. Removed; the tab bar at the
-          bottom already says where you are. */}
-
       {/* pages */}
       <div
         className="nv-page-host relative min-h-screen nv-safe-x"
-        /* was 3.5rem of clearance for the brand bar; only the status bar
-           inset is needed now, and the sides in landscape */
         onTouchStart={swipe.onTouchStart}
         onTouchMove={swipe.onTouchMove}
         onTouchEnd={swipe.onTouchEnd}
@@ -829,42 +882,47 @@ function Nova({ data, setData }) {
             none of their effects. Showing a tab replays its entry animation,
             since an animation restarts when an element is shown again. */}
         <Activity mode={shows("create") ? "visible" : "hidden"}>
-          <div className={tabClass} ref={page === "create" ? pageEl : undefined}>
+          <div className="nv-tab" data-page="create" ref={page === "create" ? pageEl : undefined}>
+            {steps && (
+              <FirstSteps
+                hasModel={!needsKey} hasPeople={data.characters.length + data.universes.length > 0} alone={nothing}
+                onModel={() => pageActions.section("settings", "model")} onWrite={() => pageActions.edit("characters")}
+                onImport={() => { setLookAround(true); pageActions.section("create", "characters", { action: "import" }); }}
+                onBrowse={() => { setLookAround(true); pageActions.section("create", "characters", { action: "chub" }); }} onChat={pageActions.newChat}
+                onSkip={() => patchSettings({ hideSteps: true })}
+              />
+            )}
+            <div hidden={nothing}>
+            <ErrorBoundary inline resetKey={page}>
             <CreatePage
               data={createData}
               update={update}
               onEdit={pageActions.edit}
               startChat={pageActions.startChat}
-              startGroupChat={pageActions.startGroupChat}
-              openChat={pageActions.openFromCreate}
+              openChat={pageActions.openChat}
               openStory={pageActions.openStory}
               blankStory={pageActions.blankStory}
             />
+            </ErrorBoundary>
+            </div>
           </div>
         </Activity>
         <Activity mode={shows("history") ? "visible" : "hidden"}>
-          <div className={`${tabClass} nv-tab-history`} ref={page === "history" ? pageEl : undefined}>
-            <Suspense fallback={<PageSkeleton />}>
-              <HistoryPage data={desktop && page === "chat" ? data : historyData} update={update} openChat={pageActions.openFromHistory} activeId={drawer ? activeChatId : null} />
-            </Suspense>
+          <div className="nv-tab" data-page="history" ref={page === "history" ? pageEl : undefined}>
+            <ErrorBoundary inline resetKey={page}>
+              <HistoryPage data={historyData} chats={historyChats} about={about} tools={tools} openChat={pageActions.openChat} onNew={pageActions.newChat} />
+            </ErrorBoundary>
           </div>
         </Activity>
-        {/* the right of the Chats list on a wide window, before a chat is open */}
-        {split && page === "history" && (
-          <div className="nv-split-empty" aria-hidden>
-            <NovaMark size={34} />
-            <p className="nv-label">Pick a chat</p>
-          </div>
-        )}
         <Activity mode={shows("settings") ? "visible" : "hidden"}>
-          <div className={tabClass} ref={page === "settings" ? pageEl : undefined}>
-            <Suspense fallback={<PageSkeleton />}>
-              <SettingsPage data={settingsData} update={update} goPage={goTab} />
-            </Suspense>
+          <div className="nv-tab" data-page="settings" ref={page === "settings" ? pageEl : undefined}>
+            <ErrorBoundary inline resetKey={page}><Suspense fallback={<PageSkeleton />}>
+              <SettingsPage data={settingsData} update={update} />
+            </Suspense></ErrorBoundary>
           </div>
         </Activity>
         {page === "story" && (
-          <Suspense fallback={<ChatSkeleton />}>
+          <ErrorBoundary inline resetKey={activeStoryId} onBack={() => setPage("create")}><Suspense fallback={<ChatSkeleton />}>
             <StoryPage
               key={activeStoryId}
               data={data}
@@ -873,10 +931,10 @@ function Nova({ data, setData }) {
               goBack={() => navigate("close", () => setPage("create"))}
               goSettings={() => navigate("close", () => setPage("settings"))}
             />
-          </Suspense>
+          </Suspense></ErrorBoundary>
         )}
         {page === "chat" && (
-          <Suspense fallback={<ChatSkeleton />}>
+          <ErrorBoundary inline resetKey={activeChatId} onBack={goBackFromChat}><Suspense fallback={<ChatSkeleton />}>
             <ChatPage
               data={data}
               chatId={activeChatId}
@@ -885,41 +943,47 @@ function Nova({ data, setData }) {
               goSettings={() => navigate("close", () => setPage("settings"))}
               openChat={(id) => setActiveChatId(id)}
               onEdit={pageActions.edit}
-              onToggleRail={drawer ? () => setRailHidden((v) => !v) : undefined}
-              railHidden={railHidden}
               plain={plainChat ? (light ? "light" : "dark") : undefined}
             />
-          </Suspense>
+          </Suspense></ErrorBoundary>
         )}
       </div>
 
-      {/* The dock: a floating instrument strip the pages scroll under. A
-          block of accent slides to the current tab, with a hairline beam
-          along its top edge. */}
-      {((page !== "chat" && page !== "story") || desktop) && (
-        <nav className="nv-nav" aria-label="Main navigation">
-          <div className="nv-dock nv-nav-dock nv-hair">
-          <div className="nv-rail-brand"><NovaMark size={26} /></div>
-          <div className="nv-nav-inner" ref={navigationRef}>
-            <span className="nv-nav-marker" aria-hidden />
-            <span className="nv-nav-trail" aria-hidden />
-            {navItems.map(n => { const here = page === n.id || (page === "chat" && n.id === "history") || (page === "story" && n.id === "create"); return <button key={n.id} onClick={() => goTab(n.id)} aria-current={here ? "page" : undefined}>
-              <n.icon size={20} strokeWidth={here ? 1.9 : 1.5} /><span>{n.label}</span>
-              {n.id === "settings" && needsKey && <span className="nv-nav-badge nv-beacon" role="img" aria-label="Provider setup needed" />}
-            </button>; })}
-          </div>
-          </div>
-        </nav>
+      {desktop
+        ? <Sidebar
+            data={data} chats={chats} about={about} tools={tools} page={page} activeChatId={activeChatId} closed={ap.sidebar !== "open"} needsKey={needsKey}
+            onToggle={pageActions.toggleSide} onNew={pageActions.newChat} onPage={pageActions.goTab} onOpen={pageActions.openChat}
+          />
+        : page !== "chat" && page !== "story" && <BottomBar page={page} onPage={pageActions.goTab} needsKey={needsKey} />}
+
+      {chatMenus}
+      {ask?.kind === "new" && (
+        <NewChat
+          data={data} last={chats[0]} first={ask.first} onClose={() => setAsk(null)}
+          onStart={pageActions.startChat} onStartGroup={pageActions.startGroupChat}
+          onWrite={() => pageActions.edit("characters")} onImport={() => pageActions.section("create", "characters", { action: "import" })}
+        />
       )}
+      {ask?.kind === "search" && (
+        <CommandMenu
+          data={data} chats={chats} about={about} query={ask.query} byKey={ask.byKey} onClose={() => setAsk((a) => (a?.kind === "search" ? null : a))}
+          go={{
+            openChat: (id, { byKey } = {}) => pageActions.openChat(id, { still: byKey }),
+            start: (kind, item) => setAsk({ kind: "new", first: { kind, item } }),
+            edit: pageActions.edit, openStory: pageActions.openStory, section: pageActions.section,
+          }}
+        />
+      )}
+      {ask?.kind === "keys" && <Shortcuts onClose={() => setAsk(null)} />}
 
       {/* create / edit modals */}
       {editing && (
-        <Suspense fallback={<ScreenSkeleton />}>
+        <ErrorBoundary popup resetKey={editing} onBack={() => setEditing(null)}><Suspense fallback={<ScreenSkeleton />}>
           {editing.type === "personas" && (
-            <PersonaForm initial={editing.item} dirtyRef={formDirty} settings={data.settings} onSave={(f) => saveEntity("personas", f)} onSettings={patchSettings} onClose={() => setEditing(null)} />
+            <PersonaForm key={editing.item?.id} initial={editing.item} settings={data.settings} onSave={(f) => saveEntity("personas", f)} onSettings={patchSettings} onClose={() => setEditing(null)} />
           )}
           {editing.type === "characters" && (
-            <CharacterForm initial={editing.item} dirtyRef={formDirty} settings={data.settings} onSave={(f) => saveEntity("characters", f)} onSettings={patchSettings} onClose={() => setEditing(null)} />
+            <CharacterForm key={editing.item?.id} initial={editing.item} settings={data.settings} onSave={(f) => saveEntity("characters", f)} onSettings={patchSettings} onClose={() => setEditing(null)} />
           )}
           {editing.type === "lorebooks" && (
             <LorebookForm initial={editing.item} onSave={(b) => saveEntity("lorebooks", b)} onClose={() => setEditing(null)} />
@@ -928,9 +992,9 @@ function Nova({ data, setData }) {
             <StoryForm initial={editing.item} onSave={(f) => saveEntity("stories", f)} onClose={() => setEditing(null)} />
           )}
           {editing.type === "universes" && (
-            <UniverseForm initial={editing.item} dirtyRef={formDirty} existingCharacters={data.characters} settings={data.settings} onSave={(f) => saveEntity("universes", f)} onSettings={patchSettings} onClose={() => setEditing(null)} />
+            <UniverseForm key={editing.item?.id} initial={editing.item} existingCharacters={data.characters} settings={data.settings} onSave={(f) => saveEntity("universes", f)} onSettings={patchSettings} onClose={() => setEditing(null)} />
           )}
-        </Suspense>
+        </Suspense></ErrorBoundary>
       )}
 
       <ChatDataSource data={data} />
@@ -946,24 +1010,25 @@ function Nova({ data, setData }) {
             window.dispatchEvent(new CustomEvent("nova-card-studio", { detail }));
             return;
           }
-          /* another form is open: its edits are not thrown away unasked */
-          const unsaved = open && (open.type === "lorebooks" || formDirty.current);
-          if (unsaved && !window.confirm("Leave this form? Its unsaved changes will be lost.")) return;
           const item = itemId ? (data[type] || []).find((x) => x.id === itemId) || null : null;
           if (itemId && !item) { showToast("That card is gone. Its draft is still on the island."); return; }
-          requestActivityOpen(job.id);
-          setEditing({ type, item });
-          window.dispatchEvent(new CustomEvent("nova-card-studio", { detail }));
+          /* another form may be open: its edits are not thrown away unasked */
+          leaveForms(() => {
+            requestActivityOpen(job.id);
+            setEditing({ type, item });
+            window.dispatchEvent(new CustomEvent("nova-card-studio", { detail }));
+          });
           return;
         }
         const id = job.owner?.chatId;
         if (id) {
-          if (page === "chat") setActiveChatId(id);
-          else openChatFrom(page, id);
+          openChatFrom(page, id);
         }
       }} />
       <Toasts scene={page} />
       </div>
+      <Tooltips />
     </div>
   );
 }
+

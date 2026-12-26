@@ -1,0 +1,341 @@
+/* CHAT: the conversation, its header, the message box and the message tools. */
+
+.nv-root .nv-chat-root { --nv-control-edge: var(--nv-chat-edge); --nv-control: var(--nv-chat-control); --nv-pane: var(--nv-chat-panel); --color-zinc-700: var(--nv-chat-control); --color-zinc-800: var(--nv-chat-control); --color-zinc-900: var(--nv-chat-control); }
+/* a chat over the scene is see-through */
+.nv-root[data-scene="1"] .nv-chat-root { background: transparent !important; }
+/* Look, Skin in chats off (ChatPage `plain`): only the background, which is
+   Nova's page colour in place of the skin's (a chat's own picture still
+   shows). Its header, messages, buttons and message box keep the skin. */
+:root .nv-root .nv-chat-root.nv-chat-root[data-plain="dark"] { background: radial-gradient(70% 380px at var(--lit-x) -60px, oklch(.6 calc(1.1 * var(--nv-c)) var(--nv-h) / .26), transparent), oklch(.162 calc(.004 + .04 * var(--nv-c)) var(--nv-h)) !important; }
+:root .nv-root .nv-chat-root.nv-chat-root[data-plain="light"] { background: radial-gradient(70% 380px at var(--lit-x) -60px, oklch(.8 calc(1.1 * var(--nv-c)) var(--nv-h) / .4), transparent), oklch(.975 calc(.002 + .04 * var(--nv-c)) var(--nv-h)) !important; }
+
+/* ---------- the keyboard ----------
+   The chat is never resized for the keyboard (adjustNothing). The keyboard
+   slides up over its foot; the message box rides up on top of it, a
+   transform on the keyboard's own curve (--nv-kb-ms, KEYBOARD in
+   motion/runtime.js), and nothing above it moves. The list gets the same
+   room at its end at once, so its last lines can still be scrolled clear;
+   lib/keyboard.js scrolls it and glides its content on the same curve, so
+   what was above the box rises with it. */
+.nv-chat-root { --nv-kb-lift: max(0px, calc(var(--kb, 0px) / var(--nv-ui-scale) - var(--sa-b0))); --nv-kb-room: var(--nv-kb-lift); }
+/* a message edited in place has the keyboard to itself: the dock stays down
+   behind it and the list gets the whole keyboard's room (lib/keyboard.js) */
+html[data-kb-for="edit"] .nv-chat-root { --nv-kb-lift: 0px; --nv-kb-room: calc(var(--kb, 0px) / var(--nv-ui-scale)); }
+.nv-chat-dock { padding-bottom: calc(0.75rem + var(--sa-b0)); transform: translateY(calc(-1 * var(--nv-kb-lift))); transition: transform var(--nv-kb-ms) var(--nv-kb-ease); will-change: transform; }
+.nv-chat-messages { padding-bottom: calc(1.5rem + var(--nv-kb-room)) !important; }
+/* The conversation ends at the box's top edge, which travels with it, so
+   nothing shows through or under the box while it is lifted: the space
+   around it is the chat's own background, as when the keyboard is down. */
+.nv-chat-list { clip-path: inset(0 0 var(--nv-kb-lift) 0); transition: clip-path var(--nv-kb-ms) var(--nv-kb-ease); }
+/* going down they land with the keyboard (KEYBOARD.hideMs) */
+html:not([data-kb="1"]) .nv-chat-dock, html:not([data-kb="1"]) .nv-chat-list { transition-duration: var(--nv-kb-hide-ms); }
+[data-motion="off"] .nv-chat-dock, [data-motion="off"] .nv-chat-list { transition: none; }
+/* a phone on its side has room above the keyboard for the box alone */
+@media (max-height: 480px) and (min-width: 560px) { html[data-kb="1"]:not([data-kb-for="edit"]) .nv-chat-header { visibility: hidden; } }
+
+/* ---------- the screen ---------- */
+.nv-chat-root { --lit-x: 50%; }
+.nv-chat-root.nv-lit { background: radial-gradient(70% 380px at var(--lit-x) -60px, var(--nv-glow), transparent 100%), var(--nv-bg); }
+.nv-chat-main { position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; height: 100%; }
+/* everything in the conversation shares one centre line: 760px, the avatars inside it */
+.nv-chat-column { width: 100%; max-width: 808px; margin-inline: auto; padding-inline: 24px; }
+.nv-chat-dock { padding-top: 6px; }
+@media (max-width: 1023px) { .nv-chat-column { padding-inline: 12px; } }
+
+/* ---------- header ---------- */
+.nv-chat-header { position: relative; z-index: 10; flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-content: center; min-height: calc(60px + var(--sa-t)); padding: var(--sa-t) 14px 0 24px; }
+.nv-chat-head { border-bottom: 1px solid var(--nv-line) !important; }
+.nv-chat-who { grid-area: 1 / 1; display: flex; align-items: center; gap: 11px; min-width: 0; justify-self: start; max-width: 100%; text-align: left; }
+.nv-chat-name { font-size: 16.5px; line-height: 1.25; font-weight: 700; color: var(--nv-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nv-chat-icons { grid-area: 1 / 2; display: flex; align-items: center; gap: 2px; }
+.nv-chat-icons .nv-btn { color: var(--nv-muted); }
+.nv-chat-icons .nv-btn:hover { color: var(--nv-ink); }
+.nv-chat-icons .nv-btn[data-off] { opacity: .55; }
+.nv-chat-icons .nv-btn.nv-chat-gear { margin-left: 4px; color: var(--nv-ink); background: color-mix(in oklch, var(--nv-key) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--nv-key) 34%, transparent); }
+.nv-chat-icons .nv-btn.nv-chat-gear:hover { background: color-mix(in oklch, var(--nv-key) 28%, transparent); }
+.nv-chat-count { position: absolute; top: 3px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--nv-key); color: var(--nv-on-key); font-size: 11px; line-height: 16px; font-weight: 700; text-align: center; pointer-events: none; }
+.nv-chat-pic { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; overflow: hidden; background: var(--nv-s2); color: var(--nv-muted); }
+.nv-chat-pic img { object-position: 50% 18%; }
+@media (max-width: 1023px) {
+  .nv-chat-header { grid-template-columns: 44px 38px minmax(0, 1fr) auto; column-gap: 8px; min-height: calc(56px + var(--sa-t)); padding: var(--sa-t) 4px 0; }
+  .nv-chat-back { grid-area: 1 / 1; align-self: center; }
+  .nv-chat-who { display: contents; }
+  .nv-chat-pic { grid-area: 1 / 2; align-self: center; }
+  .nv-chat-name { grid-area: 1 / 3; margin-left: 4px; align-self: center; justify-self: start; max-width: calc(100% - 4px); font-size: 15.5px; }
+  .nv-chat-icons { grid-area: 1 / 4; }
+}
+
+/* ---------- find in chat ---------- */
+.nv-find { position: relative; z-index: 9; flex: none; display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 2px 12px 2px 24px; background: var(--nv-s1); border-bottom: 1px solid var(--nv-line); color: var(--nv-faint); }
+.nv-find input { flex: 1 1 0; min-width: 0; height: 44px; padding: 0 8px; background: transparent; border: 0; outline: 0; box-shadow: none; font-size: 16px; color: var(--nv-ink); }
+.nv-find .nv-meta { white-space: nowrap; margin-right: 4px; }
+@media (max-width: 1023px) { .nv-find { padding-left: 14px; } }
+::highlight(nova-find) { background-color: oklch(.8 .12 85 / .35); }
+::highlight(nova-find-now) { background-color: oklch(.85 .15 85); color: oklch(.2 .02 85); }
+
+/* ---------- messages ---------- */
+.nv-chat-messages { padding-top: 20px; }
+/* the column stands under the header and over the box, scroll bar or not */
+@media (min-width: 640px) { .nv-chat-messages { scrollbar-gutter: stable both-edges; scrollbar-width: thin; scrollbar-color: var(--nv-line-strong) transparent; } }
+/* few messages stand at the foot, next to the box you answer in */
+.nv-chat-rows { display: flex; flex-direction: column; min-height: 100%; }
+.nv-chat-rows > :first-child { margin-top: auto; }
+.nv-chat-rows > * { flex: none; }
+.nv-chat-rows > * + .nv-bubble { margin-top: 22px; }
+.nv-chat-rows > * + .nv-bubble[data-run] { margin-top: 14px; }
+.nv-day { display: flex; align-items: center; gap: 14px; margin-top: 26px; font-size: 12.5px; color: var(--nv-faint); }
+.nv-day::before, .nv-day::after { content: ""; flex: 1; height: 1px; background: var(--nv-line); }
+
+.nv-voices { display: flex; flex-direction: column; gap: 14px; }
+.nv-voice { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 12px; }
+.nv-voice-pic { width: 40px; }
+.nv-voice-size { width: 40px; height: 40px; border-radius: 12px; }
+.nv-voice-pic :is(img, .nv-voice-size) { border-radius: 12px; object-position: 50% 18%; }
+.nv-voice-body { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: 100%; }
+.nv-voice[data-wide] .nv-voice-body, .nv-voice-card { align-items: stretch; }
+.nv-voice[data-mine] { display: flex; justify-content: flex-end; }
+.nv-voice[data-mine] .nv-voice-body { align-items: flex-end; max-width: 82%; }
+.nv-voice[data-mine][data-wide] .nv-voice-body { width: 82%; align-items: stretch; }
+/* nobody here has a picture: no empty column */
+[data-nopics] .nv-voice:not([data-mine]) { grid-template-columns: minmax(0, 1fr); }
+[data-nopics] .nv-voice-pic { display: none; }
+@media (max-width: 1023px) {
+  .nv-voice { grid-template-columns: 34px minmax(0, 1fr); column-gap: 9px; }
+  .nv-voice-pic { width: 34px; }
+  .nv-voice-size { width: 34px; height: 34px; }
+  .nv-voice-pic :is(img, .nv-voice-size) { border-radius: 11px; }
+  .nv-voice[data-mine] .nv-voice-body { max-width: 86%; }
+}
+.nv-msg-head { display: flex; align-items: center; gap: 8px; min-height: 18px; margin-bottom: 5px; max-width: 100%; }
+/* a speaker's name takes the hue of their picture */
+.nv-msg-label { --mh: var(--nv-h); --mc: var(--nv-c); font-size: 13px; line-height: 18px; font-weight: 600; font-stretch: 115%; color: oklch(.84 min(.1, calc(var(--mc) * 1.2)) var(--mh)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-theme="light"] .nv-msg-label { color: oklch(.48 min(.13, calc(var(--mc) * 1.3)) var(--mh)); }
+
+.nv-msg, .nv-msg-stream, .nv-msg-edit { position: relative; border-radius: 6px 20px 20px 20px; }
+html:not([data-skin]) .nv-root :is(.nv-msg, .nv-msg-stream) { box-shadow: var(--nv-rim); }
+.nv-msg, .nv-msg-stream { padding: 12px 16px; max-width: 100%; overflow-wrap: anywhere; }
+.nv-voice:not([data-head]):not([data-mine]) .nv-msg { border-radius: 14px 20px 20px 20px; }
+.nv-voice[data-mine] :is(.nv-msg, .nv-msg-edit) { border-radius: 20px 20px 6px 20px; }
+@media (max-width: 1023px) { .nv-msg, .nv-msg-stream { padding: 11px 14px; } }
+/* Look, Chat bubble size: the text only, so bubbles keep their corners and padding */
+.nv-chat-messages :is(.nv-msg, .nv-msg-stream) { font-family: var(--nv-font-read); font-size: calc(16px * var(--nv-bubble-scale, 1)); line-height: 1.58; font-variant-numeric: normal; }
+@media (max-width: 1023px) { .nv-chat-messages :is(.nv-msg, .nv-msg-stream) { line-height: 1.55; } }
+.nv-root .nv-msg :where(button, span, p) { color: inherit; }
+.nv-root .nv-msg button { background: transparent; }
+/* chosen in Settings (data-bubbles on .nv-root). "aligned": a bubble is as
+   wide as its text, yours on the right. "full": the picture and name sit on
+   their own line and every bubble takes the whole column under them. */
+.nv-root[data-bubbles="full"] .nv-voice { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 0; align-items: center; }
+.nv-root[data-bubbles="full"] .nv-voice-body { display: contents; }
+.nv-root[data-bubbles="full"] .nv-voice-body > * { grid-column: 1 / -1; min-width: 0; }
+.nv-root[data-bubbles="full"] .nv-voice[data-head]:not([data-mine]) .nv-msg-head { grid-area: 1 / 2; }
+.nv-root[data-bubbles="full"] .nv-voice:not([data-head]) .nv-voice-pic, [data-nopics] .nv-voice-pic { display: none; }
+.nv-root[data-bubbles="full"] .nv-voice-pic { grid-area: 1 / 1; margin: 0 10px 6px 0; }
+.nv-root[data-bubbles="full"] .nv-voice[data-mine] .nv-msg-head { justify-self: end; }
+.nv-root[data-bubbles="full"] .nv-under, .nv-root[data-bubbles="full"] .nv-bubble[data-role="user"] .nv-under { padding-left: 0; }
+.nv-bubble-box[data-dim] { opacity: .5; }
+.nv-bubble[data-highlight] :is(.nv-msg) { outline: 2px solid var(--nv-key); outline-offset: 2px; }
+
+/* waiting for the first words, and the thinking behind a reply */
+.nv-waiting { display: inline-flex; vertical-align: top; align-items: center; gap: 9px; min-height: 26px; font-size: 13.5px; color: var(--nv-muted); }
+.nv-thought { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; font-size: 12.5px; font-weight: 500; color: var(--nv-muted) !important; }
+
+/* ---------- under a message ---------- */
+.nv-under { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding-left: 52px; }
+[data-nopics] .nv-under { padding-left: 0; }
+.nv-bubble[data-role="user"] .nv-under { align-items: flex-end; padding-left: 0; }
+@media (max-width: 1023px) { .nv-under { padding-left: 43px; } }
+.nv-translation { margin-top: 8px; padding: 10px 14px; max-width: 100%; border-radius: 14px; background: var(--nv-s1); border: 1px solid var(--nv-line); font-family: var(--nv-font-read); font-size: 15px; line-height: 1.55; color: var(--nv-ink); }
+.nv-openings, .nv-message-actions, .nv-versions { display: flex; align-items: center; }
+.nv-openings, .nv-message-actions { margin: 4px 0 0 -8px; }
+.nv-openings { max-width: calc(100% + 8px); }
+.nv-bubble[data-role="user"] .nv-message-actions { margin: 4px -8px 0 0; }
+.nv-versions { margin-right: 4px; }
+.nv-tool { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; border-radius: 10px; color: var(--nv-faint); transition: color .15s var(--ease-out), background-color .15s var(--ease-out); }
+.nv-tool:disabled { opacity: .35; }
+.nv-tool--text { width: auto; min-width: 0; padding: 0 8px; gap: 7px; font-size: 13px; font-weight: 500; flex-shrink: 1; }
+.nv-version-count { padding: 0 2px; color: var(--nv-muted); }
+@media (hover: hover) { .nv-tool:not(:disabled):hover { color: var(--nv-ink); background: var(--nv-s2); } }
+/* the newest reply shows its tools; the others on hover, focus, or a tap */
+.nv-message-actions[data-open="0"] { opacity: 0; position: relative; z-index: 1; margin-block: 1px -33px !important; border-radius: 10px; background: var(--nv-s1); }
+.nv-bubble:hover .nv-message-actions, .nv-bubble:focus-within .nv-message-actions { opacity: 1; }
+@media (pointer: coarse) {
+  .nv-message-actions[data-open="0"] { display: none; }
+  .nv-tool { width: calc(44px / var(--nv-ui-scale)); height: calc(44px / var(--nv-ui-scale)); }
+  .nv-tool--text { width: auto; }
+  .nv-openings, .nv-message-actions { margin: 0 0 0 -13px; }
+  .nv-bubble[data-role="user"] .nv-message-actions { margin: 0 -13px 0 0; }
+}
+/* the row fits the narrowest phone, versions and all */
+@media (pointer: coarse) and (max-width: 479px) {
+  .nv-under:has(.nv-versions) { padding-left: 0; }
+  .nv-under:has(.nv-versions) .nv-message-actions { margin-left: 30px; }
+  .nv-versions .nv-tool:not(.nv-version-count) { width: 38px; }
+}
+@media (pointer: coarse) and (max-width: 374px) { .nv-under:has(.nv-versions) .nv-message-actions { margin-left: 0; } }
+
+/* on a picture the names and tools need something under them */
+.nv-chat-root[data-bg] .nv-msg-label { padding: 1px 9px 1px 8px; border-radius: 9px; background: color-mix(in oklab, var(--nv-bg) 78%, transparent); }
+/* the bar over a picture is clear: the name and the buttons each on a card */
+.nv-chat-root[data-bg] :is(.nv-chat-name, .nv-chat-icons, .nv-chat-back) { background: color-mix(in oklab, var(--nv-bg) 76%, transparent); border-radius: 14px; }
+.nv-chat-root[data-bg] .nv-chat-name { padding: 7px 14px; }
+.nv-chat-root[data-bg] .nv-chat-icons { padding: 3px; }
+.nv-chat-root[data-bg] .nv-chat-icons .nv-btn { color: var(--nv-ink); }
+@media (min-width: 1024px) {
+  .nv-chat-root[data-bg] .nv-chat-header { padding-left: 14px; }
+  /* what scrolls up under the clear bar fades out instead of being cut */
+  .nv-chat-root[data-bg] .nv-chat-messages { -webkit-mask-image: linear-gradient(transparent, #000 22px); mask-image: linear-gradient(transparent, #000 22px); }
+}
+@media (max-width: 1023px) {
+  .nv-chat-root[data-bg] .nv-chat-name { margin-left: 0; padding: 5px 10px; max-width: 100%; }
+  .nv-chat-root[data-bg] .nv-chat-icons { padding: 0; }
+}
+/* ---------- the picture behind the chat (backdrops.jsx) ---------- */
+.nv-backdrop { background: oklch(.15 .005 270); }
+.nv-backdrop-wash { position: absolute; inset: -80px; width: calc(100% + 160px); height: calc(100% + 160px); max-width: none; object-fit: cover; filter: blur(56px) saturate(1.35); opacity: .8; }
+.nv-backdrop-whole { position: absolute; top: 50%; left: 0; width: 100%; height: auto; max-width: none; transform: translateY(-50%); -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); }
+.nv-backdrop-tall { top: 0; left: 50%; width: auto; height: 100%; transform: translateX(-50%); -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); }
+.nv-chat-root[data-bg] .nv-quick { background: color-mix(in oklab, var(--nv-bg) 82%, transparent); }
+.nv-chat-root[data-bg] .nv-message-actions { border-radius: 10px; background: color-mix(in oklab, var(--nv-bg) 72%, transparent); }
+.nv-chat-root[data-bg] .nv-tool { color: var(--nv-ink); }
+/* the pills above the message box; a finger gets the space around them too */
+.nv-chip, .nv-quick { position: relative; min-height: calc(30px / var(--nv-ui-scale)); font-size: 13px; }
+.nv-quick--more { width: calc(30px / var(--nv-ui-scale)); }
+@media (pointer: coarse) {
+  .nv-chip, .nv-quick { min-height: calc(34px / var(--nv-ui-scale)); }
+  .nv-quick--more { width: calc(34px / var(--nv-ui-scale)); }
+  .nv-chip::after, .nv-quick::after { content: ""; position: absolute; inset: -5px -3px; }
+}
+.nv-newest { position: absolute; right: 24px; top: -52px; z-index: 2; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 999px; background: var(--nv-s3); color: var(--nv-ink); border: 1px solid var(--nv-line-strong); box-shadow: 0 8px 20px -8px oklch(0 0 0 / .5); animation: nv-newest-in .16s var(--ease-out); }
+.nv-newest::after { content: ""; position: absolute; inset: -3px; }
+@keyframes nv-newest-in { from { opacity: 0; transform: translateY(6px); } }
+@media (max-width: 1023px) { .nv-newest { right: 12px; } }
+[data-motion="off"] .nv-newest { animation: none; }
+
+/* ---------- editing a message in place ---------- */
+.nv-msg-edit { outline: none; user-select: text; -webkit-user-select: text; caret-color: currentColor; }
+.nv-msg-edit:focus { outline: 1px dashed currentColor; outline-offset: 3px; }
+.nv-root .nv-msg-edit { outline: none; }
+.nv-edit-box { width: 100%; border: 1px solid var(--nv-edge-ink) !important; border-radius: var(--nv-r-card); background: var(--nv-pane-base); }
+.nv-edit-box textarea { display: block; width: 100%; border: 0 !important; box-shadow: none !important; background: transparent !important; resize: none; outline: none; padding: 12px 14px; font-family: var(--nv-font-read); font-size: 16px; line-height: 1.58; min-height: 72px; border-radius: var(--nv-r-card); }
+.nv-edit-bar { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; min-height: 44px; border-top: 1px solid var(--nv-line) !important; }
+.nv-edit-tip { font-size: 12px; line-height: 1.3; color: var(--nv-faint); }
+@media (max-width: 639px) { .nv-edit-bar { padding-right: 14px; } }
+/* The edit's floating confirm on a phone: a green check and a red cross on a
+   small pill above the line being edited, so the two read at a glance. */
+.nv-edit-float { position: fixed; z-index: 60; display: flex; align-items: center; gap: 8px; padding: 4px; border-radius: 999px; background: var(--nv-pane-base); border: 1px solid var(--nv-line-strong); }
+.nv-root .nv-edit-float .nv-btn { --nv-btn-h: 44px; width: 44px; min-width: 44px; padding: 0; border-radius: 999px; border: 0 !important; }
+.nv-root .nv-edit-float .nv-btn.nv-edit-yes { background: var(--nv-ok) !important; color: var(--nv-on-ok) !important; }
+.nv-root .nv-edit-float .nv-btn.nv-edit-no { background: var(--nv-no) !important; color: var(--nv-on-no) !important; }
+.nv-root .nv-edit-float .nv-btn .nv-btn-icon { width: 19px; height: 19px; stroke-width: 2.6; }
+/* Aero: the same pair as glossy gel, deep enough for white glyphs */
+:root[data-skin="aero"] .nv-root .nv-edit-float { --nv-ok: oklch(0.5 0.14 150); --nv-on-ok: oklch(1 0 0); --nv-no: oklch(0.5 0.18 25); --nv-on-no: oklch(1 0 0); background: oklch(1 0 0 / .9); border-color: oklch(1 0 0 / .9); box-shadow: 0 8px 20px -10px oklch(0.3 0.13 245 / .55); }
+
+/* ---------- the message box ---------- */
+.nv-root .nv-chat-root .nv-composer { position: relative; border: 1px solid var(--nv-control-edge); border-radius: var(--nv-r-composer); backdrop-filter: var(--nv-chat-blur); -webkit-backdrop-filter: var(--nv-chat-blur); }
+.nv-root .nv-composer textarea { display: block; width: 100%; min-width: 0; background: transparent; border: 0; box-shadow: none; outline: 0; resize: none; field-sizing: content; font-size: 16px; line-height: 1.5; color: var(--nv-ink); }
+.nv-root .nv-composer textarea::placeholder { color: var(--nv-faint); }
+.nv-root .nv-composer:focus-within { outline: none; }
+.nv-root:is([data-motion="calm"], [data-motion="off"]) .nv-chat-root .nv-composer, [data-moving="1"] .nv-chat-root .nv-composer { backdrop-filter: none; -webkit-backdrop-filter: none; }
+@media (prefers-reduced-motion: reduce) { .nv-composer { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } }
+/* the arc round the box while you write in it or a reply is being written: a
+   ring cut out of the gradient, so it also stands round a see-through box */
+.nv-composer-arc { position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none; opacity: 0; background: var(--nv-arc); -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); transition: opacity .2s var(--ease-out); }
+.nv-composer:focus-within .nv-composer-arc, .nv-composer[data-busy] .nv-composer-arc { opacity: 1; }
+[data-motion="off"] .nv-composer-arc { transition: none; }
+.nv-composer-note { display: flex; align-items: center; gap: 8px; padding: 10px 14px 0; font-size: 13px; color: var(--nv-muted); }
+
+/* a wide window: the words over the whole width, the actions in one row under them */
+.nv-composer-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; padding: 0 10px 9px; }
+.nv-composer-actions textarea { grid-column: 1 / -1; padding: 13px 8px 9px; max-height: 240px; min-height: 46px; }
+.nv-composer-tools { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.nv-composer-chips { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.nv-root .nv-composer-tools button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: none; height: 34px; min-width: 34px; border-radius: 10px; color: var(--nv-muted); font-size: 13px; font-weight: 500; transition: color .15s var(--ease-out), background-color .15s var(--ease-out); }
+.nv-root .nv-composer-tools .nv-composer-chip { flex: 0 1 auto; min-width: 0; max-width: 230px; gap: 6px; padding: 0 9px; }
+.nv-composer-chip svg { flex: none; }
+.nv-composer-chip[aria-pressed="true"] { background: var(--nv-key) !important; color: var(--nv-on-key) !important; }
+@media (hover: hover) { .nv-root .nv-composer-tools button:hover { color: var(--nv-ink); background: var(--nv-s3); } }
+.nv-root .nv-composer-actions > .nv-composer-go { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 36px; min-width: 44px; padding: 0 16px; border-radius: 18px; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.nv-root .nv-composer-actions > .nv-composer-go[data-send] { padding: 0; }
+.nv-root .nv-composer-stop { background: var(--nv-s3); color: var(--nv-ink); }
+/* a phone: one line that grows, + at its left; people, phone and world are in the header, the strip and + */
+@media (max-width: 1023px) {
+  .nv-chat-dock > .nv-chat-column { padding-inline: 10px; }
+  .nv-root .nv-chat-root .nv-composer { border-radius: 26px; }
+  .nv-composer-actions { grid-template-columns: max(44px, 44px / var(--nv-ui-scale)) minmax(0, 1fr) auto; column-gap: 0; align-items: end; padding: 3px 5px 3px 2px; min-height: 50px; }
+  .nv-composer-actions textarea { grid-area: 1 / 2; align-self: center; padding: 10px 6px 10px 2px; min-height: 44px; max-height: 38vh; }
+  .nv-composer-tools { display: contents; }
+  .nv-root .nv-composer-tools > button { grid-area: 1 / 1; width: 44px; height: 44px; }
+  .nv-composer-chips { grid-area: 2 / 1 / 3 / -1; padding: 0 8px 2px; }
+  .nv-root .nv-composer-tools .nv-composer-chip { position: relative; height: max(34px, 34px / var(--nv-ui-scale)); min-height: 0; font-size: 12.5px; }
+  .nv-composer-chip::after { content: ""; position: absolute; inset: -5px 0; }
+  .nv-root .nv-composer-actions > .nv-composer-go { grid-area: 1 / 3; height: max(40px, 40px / var(--nv-ui-scale)); min-width: max(44px, 44px / var(--nv-ui-scale)); border-radius: 99px; margin-bottom: max(2px, 2px / var(--nv-ui-scale)); position: relative; }
+  .nv-composer-go::after { content: ""; position: absolute; inset: min(0px, calc(50% - 22px / var(--nv-ui-scale))) 0; }
+}
+.nv-slash { position: absolute; inset: auto 0 calc(100% + 8px); z-index: 20; max-height: min(320px, 42vh); overflow-y: auto; padding: 6px; }
+.nv-slash-row { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 9px 12px; border-radius: 10px; text-align: left; font-size: 14px; }
+.nv-slash-row:is([aria-selected="true"], :hover) { background: var(--nv-s3); }
+
+/* ---------- the chat's settings, and a story's panel ---------- */
+.nv-chat-panel { position: relative; display: flex; flex-direction: column; background: var(--nv-s1); color: var(--nv-ink); }
+.nv-chat-panel:is([data-shell="dock"], [data-shell="drawer"]) { flex: none; width: 348px; height: 100%; border-left: 1px solid var(--nv-line); }
+.nv-chat-panel[data-shell="drawer"] { position: absolute; inset: 0 0 0 auto; z-index: 30; box-shadow: -24px 0 60px -30px oklch(0 0 0 / .6); }
+/* the in-chat phone in the panel's place: transform makes this the box its fixed layers fill */
+.nv-phone-slot { position: relative; flex: none; width: 390px; height: 100%; transform: translateZ(0); border-left: 1px solid var(--nv-line); background: var(--nv-s1); z-index: 30; }
+.nv-phone-slot .nv-phone-scrim { display: none; }
+@media (max-width: 1199.98px) { .nv-phone-slot { position: absolute; inset: 0 0 0 auto; box-shadow: -24px 0 60px -30px oklch(0 0 0 / .6); } }
+.nv-chat-panel[data-shell="page"] { position: fixed; inset: 0; z-index: 50; background: var(--nv-bg); }
+.nv-panel-scroll { flex: 1 1 0; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding-bottom: calc(28px + var(--sa-b)); scrollbar-width: thin; scrollbar-color: var(--nv-line-strong) transparent; }
+.nv-panel-bar { flex: none; display: flex; align-items: center; gap: 6px; min-height: 60px; padding: 0 12px 0 10px; border-bottom: 1px solid var(--nv-line); }
+[data-shell="page"] .nv-panel-bar { min-height: calc(56px + var(--sa-t)); padding: var(--sa-t) 8px 0 4px; }
+.nv-panel-title { flex: 1; min-width: 0; font-size: 16px; font-weight: 700; }
+
+.nv-chat-panel .nv-panel-tabs { gap: 20px; padding: 8px 20px 0; border-bottom: 1px solid var(--nv-line); }
+.nv-panel-tabs button { min-height: 40px; font-size: 14px; font-weight: 600; color: var(--nv-muted); white-space: nowrap; }
+.nv-panel-tabs button[aria-pressed="true"] { color: var(--nv-ink); }
+.nv-chat-panel[data-shell="page"] .nv-panel-tabs { gap: 0; padding-inline: 8px; }
+[data-shell="page"] .nv-panel-tabs button { flex: 1 1 0; min-height: 44px; }
+
+.nv-panel-page { padding: 18px 20px 0; }
+.nv-panel-rows .nv-row { width: 100%; margin: 0; padding-inline: 0; border-radius: 0; background: transparent; }
+.nv-panel-rows .nv-row + .nv-row { border-top: 1px solid var(--nv-line); }
+/* the chat's settings: tabs down the side of the box, a row over it on a phone */
+.nv-root .nv-chat-set.nv-chat-panel { display: grid; grid-template-columns: 168px minmax(0, 1fr); align-items: start; gap: 22px; background: none !important; }
+.nv-chat-set .nv-panel-page { padding: 0; }
+.nv-chat-set .nv-chat-set-tabs { position: sticky; top: 0; z-index: 2; flex-direction: column; gap: 2px; }
+.nv-chat-set-tabs button { display: flex; align-items: center; gap: 11px; padding: 0 12px; border-radius: var(--nv-r-control); font-size: 14px; font-weight: 500; color: var(--nv-muted); }
+.nv-chat-set-tabs button svg { flex: none; }
+.nv-chat-set-tabs button[aria-pressed="true"] { color: var(--nv-ink); background: var(--nv-s3); box-shadow: var(--nv-rim); }
+@media (hover: hover) { .nv-chat-set-tabs button:hover { color: var(--nv-ink); } }
+@media (max-width: 767px) {
+  .nv-root .nv-chat-set.nv-chat-panel { display: flex; align-items: stretch; gap: 14px; }
+  .nv-chat-set .nv-chat-set-tabs { flex-direction: row; margin-inline: -20px; padding: 2px 20px 8px; background: var(--nv-pane-base); }
+  .nv-chat-set-tabs button { gap: 7px; }
+}
+.nv-cast-row { padding: 10px 0; }
+.nv-cast-row + .nv-cast-row { border-top: 1px solid var(--nv-line); }
+.nv-lore-list > li { display: flex; flex-direction: column; gap: 1px; padding: 9px 0; font-size: 14.5px; font-weight: 500; }
+.nv-lore-list > li + li { border-top: 1px solid var(--nv-line); }
+.nv-token-list > li { display: flex; align-items: center; gap: 10px; min-height: 36px; font-size: 14px; }
+.nv-token-list > li + li { border-top: 1px solid var(--nv-line); }
+/* Token use: what was sent, piece by piece */
+.nv-root .nv-sent-head { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 1px; width: 100%; min-height: 44px; text-align: start; }
+.nv-root .nv-sent-part { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; font-size: 14px; font-weight: 400; text-align: start; }
+.nv-sent-list > li + li { border-top: 1px solid var(--nv-line); }
+.nv-sent-text { max-height: 340px; margin: 0 0 10px; padding: 10px 12px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 12.5px/1.5 var(--nv-mono, ui-monospace, monospace); border-radius: var(--nv-r-control); background: var(--nv-control); }
+.nv-chat-panel .nv-style-bare { height: auto; overflow: visible; padding: 0; }
+.nv-chat-panel .nv-picker-bare { padding: 0; }
+.nv-chat-panel .nv-toggle-row { max-width: none; border: 0; background: none; box-shadow: none; padding-inline: 0; }
+.nv-chat-panel .nv-style-bare .nv-toggle-row { padding-inline: 16px; }
+.nv-root .nv-chat-panel .nv-panel-page h3.nv-title { font-size: 15px; font-weight: 600; font-stretch: 100%; }
+/* one page, no frame inside it */
+.nv-chat-panel .nv-panel-page > .nv-block > :first-child:has(.nv-rule) { display: none; }
+/* eight colours stand in one line at the panel's 348px */
+.nv-chat-panel .nv-panel-page .gap-2\.5:has(> .rounded-full) { gap: 6px; }
+.nv-chat-panel .nv-panel-page > .nv-block { padding: 0 !important; background: none; box-shadow: none; border: 0; }
+.nv-choice.nv-row--ui { width: calc(100% + 20px); margin: 0 -10px; padding: 8px 10px; border-radius: 12px; background: none; min-height: 56px; }
+.nv-choice .nv-row-pic { width: 40px; height: 40px; border-radius: 12px; }
+.nv-choice .nv-row-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.nv-chat-panel .nv-cast-row .nv-hair, .nv-scope-pics .nv-hair { border-radius: 12px; }
+.nv-scope-pics .nv-hair { background: var(--nv-s3) !important; }
+.nv-cast-row img, .nv-scope-pics img { object-position: 50% 18%; }

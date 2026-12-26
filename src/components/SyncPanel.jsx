@@ -1,11 +1,11 @@
 import { version } from "../../package.json";
 import { useEffect, useState } from "react";
 import { CloudDownload, CloudUpload, RefreshCw } from "lucide-react";
-import { AccBtn, Button } from "./ui.jsx";
+import { AccBtn, Block, Button, Row } from "./ui.jsx";
 import { backupSummary } from "../lib/backup.js";
 import { cancelWhere } from "../lib/activity.js";
 import { timeAgo } from "../lib/util.js";
-import { SyncBehind, applySync, chatStamps, mergeLibrary, syncEndpoint, syncGet, syncSend, syncStatus } from "../lib/sync.js";
+import { SyncBehind, applySync, chatStamps, mergeLibrary, syncEndpoint, syncGet, syncNote, syncSend, syncStatus } from "../lib/sync.js";
 import { exportPacks, importPacks, skinNote } from "../skins/store.js";
 
 /* ---------- Sync through Nova Bridge (lib/sync.js) ----------
@@ -30,7 +30,7 @@ export function SyncPanel({ data, update }) {
   const check = async (signal) => {
     setBusy("status");
     try { setMeta(await syncStatus(s, { signal })); }
-    catch (e) { if (e.name !== "AbortError") setNote({ ok: false, text: e.message }); }
+    catch (e) { if (e.name !== "AbortError") setNote({ ok: true, text: e.message }); } // nobody asked: said, not raised as an error
     finally { setBusy((b) => (b === "status" ? null : b)); }
   };
   useEffect(() => {
@@ -52,7 +52,7 @@ export function SyncPanel({ data, update }) {
         onProgress: (f, phase) => { const pc = Math.floor(f * 100); if (pc !== shown || phase === "upload") { shown = pc; setProgress({ f: pc, phase }); } },
       });
       setMeta(next);
-      update((d) => ({ ...d, settings: { ...d.settings, syncRev: next.rev, syncAt: Date.now(), syncSeen: chatStamps(data.chats) } }));
+      update((d) => ({ ...d, settings: { ...d.settings, syncRev: next.rev, syncAt: Date.now(), ...syncNote(data) } }));
       const what = [s.backupCredentials && "API keys", skins?.length && "skins"].filter(Boolean).join(" and ");
       setNote({ ok: true, text: `Sent ${next.bytes ? mb(next.bytes) : "the backup"} in ${secs(performance.now() - t0)}${what ? `, with ${what}` : ""}. Your other devices can get it from the Bridge now.` });
     } catch (e) {
@@ -98,58 +98,49 @@ export function SyncPanel({ data, update }) {
   };
 
   const upToDate = meta?.rev > 0 && s.syncRev === meta.rev;
+  const state = !hasBridge ? "Connect Nova Bridge on each device first"
+    : !meta ? (busy === "status" ? "Asking the Bridge…" : null)
+    : meta.rev ? `${meta.summary || "A library"} from ${meta.device || "a device"}${meta.at ? `, ${timeAgo(meta.at)}` : ""}${upToDate ? " · this device is up to date" : ""}`
+    : "Nothing on the Bridge yet. Send from the device with your library first.";
   return (
-    <div className="p-4 rounded-3xl nv-glass space-y-3">
-      <div className="flex items-start gap-3">
-        <div className="flex-1 min-w-0">
-          <p className="text-sm text-zinc-100">Sync with Nova Bridge</p>
+    <Block title="Sync">
+      <Row
+        label="Sync with Nova Bridge"
+        sub={state && <span aria-live="polite">{state}</span>}
+        trailing={hasBridge && <Button size="sm" variant="ghost" icon={RefreshCw} aria-label="Check the Bridge again" onClick={() => check()} disabled={!!busy} />}
+      />
+      {(hasBridge || note) && <div className="nv-set-pad">
+        <div className="nv-set-actions">
+          <Button icon={CloudUpload} onClick={() => send(false)} disabled={!hasBridge || !!busy}>
+            {busy === "send" ? (progress?.phase === "upload" ? `Sending... ${progress.f}%` : progress?.f ? `Preparing... ${progress.f}%` : "Preparing...") : "Send"}
+          </Button>
+          <Button icon={CloudDownload} onClick={get} disabled={!hasBridge || !!busy || meta?.rev === 0}>
+            {busy === "get" ? "Getting..." : "Get"}
+          </Button>
         </div>
-        {hasBridge && <Button size="sm" icon={RefreshCw} aria-label="Check the Bridge again" onClick={() => check()} disabled={!!busy} />}
-      </div>
 
-      {!hasBridge ? (
-        <p className="text-[11px] text-zinc-400">Connect Nova Bridge on each device first.</p>
-      ) : (
-        <div className="text-[11px] text-zinc-400 space-y-0.5" aria-live="polite">
-          {busy === "status" && !meta ? <p>Asking the Bridge…</p>
-            : !meta ? null
-            : meta.rev ? <>
-              <p className="text-zinc-200">On the Bridge: {meta.summary || "a library"}</p>
-              <p>From {meta.device || "a device"}{meta.at ? `, ${timeAgo(meta.at)}` : ""}{upToDate ? " · this device is up to date" : ""}</p>
-            </> : <p>Nothing on the Bridge yet. Send from the device with your library first.</p>}
-        </div>
-      )}
-
-      <div className="flex gap-2">
-        <Button size="lg" icon={CloudUpload} onClick={() => send(false)} disabled={!hasBridge || !!busy} className="flex-1">
-          {busy === "send" ? (progress?.phase === "upload" ? `Sending... ${progress.f}%` : progress?.f ? `Preparing... ${progress.f}%` : "Preparing...") : "Send"}
-        </Button>
-        <Button size="lg" icon={CloudDownload} onClick={get} disabled={!hasBridge || !!busy || meta?.rev === 0} className="flex-1">
-          {busy === "get" ? "Getting..." : "Get"}
-        </Button>
-      </div>
-
-      {behind && !pending && (
-        <div className="flex gap-2">
-          <AccBtn onClick={get} disabled={!!busy} className="flex-1">Get and merge first</AccBtn>
-          <Button onClick={() => send(true)} disabled={!!busy} className="flex-1">Send anyway</Button>
-        </div>
-      )}
-
-      {pending && (
-        <div className="px-3.5 py-3 rounded-2xl border border-[var(--nv-edge-ink)] bg-zinc-900 space-y-2.5">
-          <p className="text-sm text-zinc-100">The Bridge's copy{meta?.device ? ` from ${meta.device}` : ""}</p>
-          <p className="text-[11px] text-zinc-100">{backupSummary(pending.state, pending.skins)}{pending.took ? ` · got in ${secs(pending.took)}` : ""}</p>
-          <p className="text-[11px] text-zinc-400">Merge keeps both, newer wins, nothing deleted. Replace matches the Bridge exactly. Settings and look come from the copy.</p>
-          <div className="flex gap-2">
-            <AccBtn onClick={() => apply("merge")} disabled={!!busy} className="flex-1">{busy === "merge" ? "Merging..." : "Merge"}</AccBtn>
-            <Button onClick={() => apply("replace")} disabled={!!busy} className="flex-1">{busy === "replace" ? "Replacing..." : "Replace"}</Button>
-            <Button onClick={() => setPending(null)} disabled={!!busy}>Cancel</Button>
+        {behind && !pending && (
+          <div className="nv-set-actions">
+            <AccBtn onClick={get} disabled={!!busy}>Get and merge first</AccBtn>
+            <Button onClick={() => send(true)} disabled={!!busy}>Send anyway</Button>
           </div>
-        </div>
-      )}
+        )}
 
-      {note && <p role="status" data-motion-state={note.text} className={`text-[11px] ${note.ok ? "text-zinc-500" : "text-zinc-100"}`}>{note.text}</p>}
-    </div>
+        {pending && (
+          <div className="nv-set-ask" role="group" aria-label="The Bridge's copy">
+            <p className="nv-set-strong">The Bridge's copy{meta?.device ? ` from ${meta.device}` : ""}</p>
+            <p>{backupSummary(pending.state, pending.skins)}{pending.took ? ` · got in ${secs(pending.took)}` : ""}</p>
+            <p>Merge keeps both, newer wins, nothing deleted. Replace matches the Bridge exactly. Settings and look come from the copy, except what you changed here since the last sync when merging.</p>
+            <div className="nv-set-actions">
+              <AccBtn onClick={() => apply("merge")} disabled={!!busy}>{busy === "merge" ? "Merging..." : "Merge"}</AccBtn>
+              <Button onClick={() => apply("replace")} disabled={!!busy}>{busy === "replace" ? "Replacing..." : "Replace"}</Button>
+              <Button variant="ghost" onClick={() => setPending(null)} disabled={!!busy}>Cancel</Button>
+            </div>
+          </div>
+        )}
+
+        {note && <p role="status" data-motion-state={note.text} className={note.ok ? "nv-set-note" : "nv-form-error"}>{note.text}</p>}
+      </div>}
+    </Block>
   );
 }

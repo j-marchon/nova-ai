@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { Disclosure } from "../../components/motion/Disclosure.jsx";
 import { MotionList } from "../../components/motion/MotionList.jsx";
-import { AccBtn, Button, Field, PickRow, TextArea, TextInput } from "../../components/ui.jsx";
+import { AccBtn, Button, Field, TextArea, TextInput } from "../../components/ui.jsx";
+import { ChoiceRow } from "./ChoiceRow.jsx";
 import { showToast, undoToast } from "../../lib/toast.js";
 import { restoreList } from "../../lib/undo.js";
 import { uid } from "../../lib/util.js";
@@ -26,6 +27,11 @@ const quiet = "text-zinc-400 hover:text-zinc-100";
 export function NotesTab({ text = "", onText, presets, onPresets }) {
   const list = Array.isArray(presets) ? presets : [];
   const hasText = !!text.trim();
+  /* a note typed here and saved nowhere else can be brought back */
+  const pick = (next) => {
+    onText(next);
+    if (hasText && !list.some((x) => x.text === text)) undoToast("Note replaced", () => onText(text));
+  };
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
   const [draft, setDraft] = useState(null); // { id, name, text } of the preset being edited
@@ -59,7 +65,7 @@ export function NotesTab({ text = "", onText, presets, onPresets }) {
     setDraft(null);
   };
   const editor = () => (
-    <div className="p-3.5 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)] space-y-3">
+    <div className="nv-block p-3.5 space-y-3">
       <Field label="Preset name">
         <TextInput
           value={draft.name}
@@ -75,7 +81,7 @@ export function NotesTab({ text = "", onText, presets, onPresets }) {
           onKeyDown={keys(null, () => setDraft(null))}
         />
       </Field>
-      {draftClash && <p className="text-[11px] text-zinc-400">Another preset already has this name.</p>}
+      {draftClash && <p className="nv-meta">Another preset already has this name.</p>}
       <div className="flex items-center justify-end gap-2">
         <Button type="button" variant="ghost" onClick={() => setDraft(null)} className={quiet}>Cancel</Button>
         <AccBtn onClick={saveDraft} disabled={!canSaveDraft}>Save</AccBtn>
@@ -104,7 +110,7 @@ export function NotesTab({ text = "", onText, presets, onPresets }) {
         <Disclosure open={naming}>
           <div>
             {naming && (
-              <div className="p-3.5 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)] space-y-3">
+              <div className="nv-block p-3.5 space-y-3">
                 <TextInput
                   aria-label="Preset name"
                   placeholder="Preset name"
@@ -113,7 +119,7 @@ export function NotesTab({ text = "", onText, presets, onPresets }) {
                   onChange={(e) => setName(e.target.value)}
                   onKeyDown={keys(confirm, closeNaming)}
                 />
-                {clash && <p className="text-[11px] text-zinc-400">A preset named “{clash.name}” exists. Replace it with this note?</p>}
+                {clash && <p className="nv-meta">A preset named “{clash.name}” exists. Replace it with this note?</p>}
                 <div className="flex items-center justify-end gap-2">
                   <Button type="button" variant="ghost" onClick={closeNaming} className={quiet}>Cancel</Button>
                   <AccBtn onClick={confirm} disabled={!name.trim() || !hasText}>
@@ -127,17 +133,16 @@ export function NotesTab({ text = "", onText, presets, onPresets }) {
       </div>
 
       {list.length > 0 && (
-        <MotionList className="space-y-2">
+        <MotionList className="nv-choices">
           {list.map((x) => {
             const on = hasText && x.text === text;
             return (
               <React.Fragment key={x.id}>
-                <PickRow
+                <ChoiceRow
                   on={on}
-                  onPick={() => onText(on ? "" : x.text)}
-                  title={<span className="flex-1 min-w-0 truncate">{x.name}</span>}
+                  onPick={() => pick(on ? "" : x.text)}
+                  label={x.name}
                   sub={firstLine(x.text) || null}
-                  editLabel={x.name}
                   onEdit={() => setDraft(draft?.id === x.id ? null : { id: x.id, name: x.name, text: x.text })}
                   onRemove={() => remove(x.id)}
                 />

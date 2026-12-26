@@ -26,7 +26,7 @@ function put(who, baseRev) {
   const answer = new Promise((resolve, reject) => {
     const req = http.request({
       host: "127.0.0.1", port: server.address().port, path: "/sync", method: "PUT",
-      headers: { Authorization: "Bearer test-bridge-key", "Content-Type": "application/json", "X-Nova-Base-Rev": String(baseRev) },
+      headers: { Authorization: "Bearer test-bridge-key", "Content-Type": "application/json", ...(baseRev == null ? {} : { "X-Nova-Base-Rev": String(baseRev) }) },
     }, (res) => {
       let text = "";
       res.on("data", (c) => { text += c; });
@@ -42,12 +42,21 @@ function put(who, baseRev) {
 it("refuses an upload another device overtook while it was being sent", async () => {
   const slow = put("phone", 0);
   while (!fs.existsSync(process.env.NOVA_BRIDGE_SYNC_DIR) || !fs.readdirSync(process.env.NOVA_BRIDGE_SYNC_DIR).length) await new Promise((r) => setTimeout(r, 10));
-  expect(await put("desktop", 0).finish()).toMatchObject({ status: 200, body: { rev: 1 } });
-  expect(await slow.finish()).toMatchObject({ status: 409, body: { rev: 1, error: { message: expect.stringMatching(/Get its changes first/) } } });
+  const first = await put("desktop", 0).finish();
+  expect(first).toMatchObject({ status: 200, body: { rev: expect.any(Number) } });
+  expect(await slow.finish()).toMatchObject({ status: 409, body: { rev: first.body.rev, error: { message: expect.stringMatching(/Get its changes first/) } } });
   /* the desktop's copy stands, and nothing half-sent is left behind */
   expect(fs.readFileSync(path.join(process.env.NOVA_BRIDGE_SYNC_DIR, "library.json"), "utf8")).toBe(backup("desktop"));
   expect(fs.readdirSync(process.env.NOVA_BRIDGE_SYNC_DIR).sort()).toEqual(["library.json", "library.meta.json"]);
   /* and an old revision is refused before anything is stored */
   expect((await put("phone", 0).finish()).status).toBe(409);
-  expect((await put("phone", 1).finish()).body.rev).toBe(2);
+  expect((await put("phone", first.body.rev).finish()).body.rev).toBeGreaterThan(first.body.rev);
+});
+
+it("a new Bridge takes any first send, then refuses a revision seen on the old one", async () => {
+  fs.rmSync(process.env.NOVA_BRIDGE_SYNC_DIR, { recursive: true });
+  expect((await put("tablet", 2).finish()).status).toBe(200);
+  await put("tablet", (await put("tablet", null).finish()).body.rev).finish();
+  for (const old of [1, 2, 3]) expect((await put("phone", old).finish()).status).toBe(409);
+  expect(fs.readFileSync(path.join(process.env.NOVA_BRIDGE_SYNC_DIR, "library.json"), "utf8")).toBe(backup("tablet"));
 });

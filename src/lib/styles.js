@@ -4,7 +4,7 @@
    Nova's scene machinery and nothing else; "Your prompts" adds one you wrote
    or imported (a SillyTavern preset included). */
 
-import { activeModel, sourceOf } from "./api.js";
+import { activeModel, givenSampler, sourceOf } from "./api.js";
 import { readTavernPreset, stPresetOf } from "./tavern.js";
 import { DEFAULT_PRESET, DEFAULT_PRESET_ID } from "./defaultPreset.js";
 
@@ -52,16 +52,17 @@ export const STYLE_TUNING = [
    writes; what is sent is held to the selected model's own limit. The table
    is the published output limits by family, most specific first. */
 const OUTPUT_LIMITS = [
-  [/gemini-(2\.5|[3-9])/i, 65536],
-  [/gemini/i, 8192],
+  [/gemini-(1|2\.0)/i, 8192],
+  [/gemini/i, 65536],
   [/claude-(opus|sonnet|haiku)-(4|5)|(^|\/)claude-(opus|sonnet|haiku)-(4|5)|opus-4|sonnet-4|haiku-4|opus-5|sonnet-5|haiku-5|fable/i, 64000],
   [/claude-3-7|sonnet-3\.7/i, 64000],
-  [/claude/i, 8192],
-  [/gpt-5|o[1-9](-|$)|gpt-oss/i, 128000],
+  [/claude-?(3|2|instant)/i, 8192],
+  [/claude/i, 64000],
+  [/gpt-[5-9]|o[1-9](-|$)|gpt-oss/i, 128000],
   [/gpt-4\.1/i, 32768],
   [/gpt-4o|gpt-4-turbo|gpt-4/i, 16384],
   [/deepseek.*(reason|r1)/i, 64000],
-  [/deepseek/i, 8192],
+  [/deepseek/i, 65536],
   [/grok/i, 32768],
   [/qwen|glm|kimi|minimax|mimo|mistral|llama|gemma|nemotron/i, 32768],
 ];
@@ -166,7 +167,9 @@ export function normalizeAdvancedSamplers(src = {}) {
 }
 
 
-/* What a style that brings no sampler of its own is sent with, by where it
+/* What a style that brings no sampler of its own is sent with: the settings
+   the server or service gives for the model (`given`), whole, with nothing of
+   Nova's added under them. Where it gives none, Nova's own, by where it
    goes. The request (api.js samplerBody) and the panel (styleDefaults) both
    read it here.
 
@@ -183,7 +186,8 @@ export function normalizeAdvancedSamplers(src = {}) {
    min_p drops any word less than 5% as likely as the top choice. That cuts
    the incoherent tail, which is what makes a higher temperature safe, and
    leaves the plausible alternatives, where variety comes from, alone. */
-export function lightSampler(src, bare) {
+export function lightSampler(src, bare, given) {
+  if (given) return given;
   if (src === "local") {
     const { dry_base, dry_allowed_length, dry_sequence_breakers } = DEFAULT_ADVANCED_SAMPLERS;
     return { min_p: 0.05, repetition_penalty: 1.05, dry_multiplier: 0.8, dry_base, dry_allowed_length, dry_sequence_breakers };
@@ -206,7 +210,7 @@ export function styleDefaults(preset, src) {
     repetition_penalty: 1,
     max_tokens: preset.maxTokens,
     ...DEFAULT_ADVANCED_SAMPLERS,
-    ...lightSampler(preset.sampler ? "openrouter" : src, preset.bare),
+    ...lightSampler(preset.sampler ? "openrouter" : src, preset.bare, preset.given),
     ...preset.sampler,
   };
 }
@@ -314,17 +318,23 @@ export function activeCustomStyle(settings) {
 }
 
 /* The active style with Custom's sampler filled in from the picked prompt,
-   which may carry its own temperature and cap. Fine tuning starts from, and
-   resets to, these. */
+   which may carry its own temperature and cap. A style with no sampler of its
+   own takes the one the server or service gives (`given`). Fine tuning starts
+   from, and resets to, these. */
 export function samplerPreset(settings) {
   const p = activePreset(settings);
-  if (!p.custom) return p;
-  const c = activeCustomStyle(settings);
+  const c = p.custom ? activeCustomStyle(settings) : null;
+  /* how long a reply may be stays the style's: a server's own cap is about its room, not the prose */
+  const found = c?.sampler ? null : readSampler(givenSampler(settings));
+  const { temperature, max_tokens: _cap, ...given } = found || {};
+  /* the built-in Default's temperature is Nova's choice, a written prompt's is its author's */
+  const own = c?.id === DEFAULT_PRESET_ID ? null : c?.temperature;
   return {
     ...p,
-    temperature: c?.sampler?.temperature ?? c?.temperature ?? p.temperature,
+    temperature: c?.sampler?.temperature ?? own ?? temperature ?? c?.temperature ?? p.temperature,
     maxTokens: c?.sampler?.max_tokens ?? c?.maxTokens ?? p.maxTokens,
     sampler: c?.sampler,
+    given: found && given,
   };
 }
 
@@ -381,7 +391,7 @@ export function readSampler(o) {
         const raw = src[name];
         if (raw === "" || raw == null || typeof raw === "boolean") continue;
         const v = Number(raw);
-        if (Number.isFinite(v)) out[f.key] = Math.min(f.max, Math.max(f.min, f.step >= 1 ? Math.round(v) : v));
+        if (Number.isFinite(v)) out[f.key] = Math.min(f.max, Math.max(f.min, f.step >= 1 ? Math.round(v) : Math.round(v * 1e4) / 1e4)); // llama.cpp says 0.05000000074505806
       }
     }
   }
@@ -586,22 +596,23 @@ export function genParams(settings) {
 }
 
 function genParamsOf(settings) {
-  const preset = activePreset(settings);
+  const preset = samplerPreset(settings);
   if (preset.custom) {
     const c = activeCustomStyle(settings);
     /* An empty prompt sends nothing useful, so it writes as the default
        until text is added. The picker says so; it is never silent. */
     if (!c) return genParamsOf({ ...settings, stylePreset: DEFAULT_STYLE });
-    const sp = samplerPreset(settings);
-    const tune = styleTuning(settings, sp);
+    const tune = styleTuning(settings, preset);
     /* A prompt that brought its own sampler sends it as it is, fine tuning
        off or not, so the app's own light penalties stay out from under
        numbers somebody chose. */
-    const rawTuned = tune.on ? tune : sp.sampler ? { ...styleDefaults(sp), on: false, strict: false } : null;
-    const advanced = normalizeAdvancedSamplers(tune.on ? tune : sp.sampler || {});
+    const rawTuned = tune.on ? tune : preset.sampler ? { ...styleDefaults(preset), on: false, strict: false } : null;
+    const advanced = normalizeAdvancedSamplers(tune.on ? tune : preset.sampler || {});
     const tuned = rawTuned ? { ...rawTuned, ...advanced } : null;
     return {
+      presetId: c.id,
       tuned,
+      given: preset.given,
       /* the post-history block, sent at the end of the prompt */
       post: c.post?.trim() || "",
       /* an imported SillyTavern preset's deeper in-chat blocks and its
@@ -627,7 +638,7 @@ function genParamsOf(settings) {
          buildApiMessages, but it points at the prompt rather than
          restating a shape of its own */
       reminder: `${c.name}: follow the instructions under [Style] in the system prompt.`,
-      temperature: tuned ? tuned.temperature : c.temperature ?? preset.temperature,
+      temperature: tuned ? tuned.temperature : preset.temperature,
       max_tokens: tuned ? tuned.max_tokens : c.maxTokens ?? preset.maxTokens,
       ...advanced,
     };
@@ -637,6 +648,7 @@ function genParamsOf(settings) {
   const tuned = tune.on ? { ...tune, ...advanced } : null;
   return {
     tuned,
+    given: preset.given,
     prompt: stylePrompt(preset),
     frame: preset.frame,
     limit: preset.limit,

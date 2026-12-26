@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useReducer, useState } from "react";
-import { RefreshCw, Search, Server } from "lucide-react";
-import { Button } from "./ui.jsx";
-import { fetchLocalServer, localServerOf, subscribeLocal } from "../lib/localServer.js";
+import { RefreshCw, Search } from "lucide-react";
+import { Button, Row } from "./ui.jsx";
+import { SelectRow } from "./SettingRows.jsx";
+import { fetchLocalServer, localName, localServerOf, subscribeLocal, templateForModel } from "../lib/localServer.js";
 import { findKobold } from "../lib/bridgeFind.js";
 import { INSTRUCT_TEMPLATES } from "../lib/instruct.js";
 import { textTemplateOf } from "../lib/api.js";
@@ -36,10 +37,11 @@ export function useLocalServer(base, key = "", { poll = 0 } = {}) {
 }
 
 /* what has to be true for Nova to reach it, for someone who has never run one */
-const SETUP_STEPS = ["Open KoboldCpp on your computer and load a model", "Keep this device on the same Wi-Fi", "Allow KoboldCpp if Windows asks about networks"];
-export const SetupSteps = () => (
-  <ol className="space-y-1.5 text-[12px] text-zinc-400 list-decimal pl-5 marker:text-zinc-500">
-    {SETUP_STEPS.map((t) => <li key={t}>{t}</li>)}
+export const SetupSteps = ({ name = "KoboldCpp" }) => (
+  <ol className="nv-set-note list-decimal pl-5 space-y-1">
+    <li>Open {name} on your computer and load a model</li>
+    <li>Keep this device on the same Wi-Fi</li>
+    <li>Allow {name} if Windows asks about networks</li>
   </ol>
 );
 
@@ -52,17 +54,20 @@ export function serverLine(info) {
   return [info.server, info.ctx ? `${kTokens(info.ctx)} context` : "", info.perf?.speed ? `${info.perf.speed.toFixed(1)} tok/s` : ""].filter(Boolean).join(" · ");
 }
 
-/* In place of the model list for a server on your own machine: it serves
+/* Rows for a Block, under the model of a server on your own machine: it serves
    the one model it was started with, so this shows that model, the server,
    its context and last speed, and the prompt format, picked from the
-   model's name unless chosen by hand. */
+   model's own template or its name unless chosen by hand. */
 export function LocalServerCard({ provider, onChange, bridgeLan }) {
   const { info, checking, refresh } = useLocalServer(provider.base, provider.key, { poll: 15000 });
   const [looking, setLooking] = useState(false);
-  const [formats, setFormats] = useState(false);
   const tpl = textTemplateOf(provider);
   const auto = provider.instructAuto !== false;
   const text = provider.protocol === "text";
+  const format = !info?.model ? "Automatic"
+    : info.template ? `${tpl.name} · from the model`
+    : templateForModel(info.model) ? `${tpl.name} · from the model's name`
+    : `Model not recognised, using ${tpl.name}`;
 
   const search = async () => {
     setLooking(true);
@@ -72,41 +77,23 @@ export function LocalServerCard({ provider, onChange, bridgeLan }) {
     } finally { setLooking(false); }
   };
 
+  const name = localName(provider);
   return (
-    <div className="space-y-3">
-      <div className="nv-hair rounded-xl px-3.5 py-3 flex items-center gap-3">
-        <Server size={17} strokeWidth={1.6} className="shrink-0" style={{ color: info?.online ? "var(--nv-ink)" : "var(--nv-muted)" }} />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm text-zinc-100 truncate">{info?.online ? info.model || "Model loaded" : checking || looking ? "Connecting…" : "Not answering"}</p>
-          <p className="text-[11px] text-zinc-500 truncate">{info?.online ? serverLine(info) : `${hostOf(provider.base)} · start KoboldCpp on the computer`}</p>
-        </div>
-        <Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => refresh(true)} disabled={checking} aria-label="Check again" />
-      </div>
+    <>
+      <Row
+        label={info?.online ? info.model || "Model loaded" : checking || looking ? "Connecting…" : `${name} is not answering`}
+        sub={info?.online ? serverLine(info) : `${hostOf(provider.base)} · start ${name === "Local server" ? "it" : name} on the computer`}
+        trailing={<Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => refresh(true)} disabled={checking} aria-label="Check again" />}
+      />
       {!info?.online && !checking && (
-        <div className="space-y-3">
-          <SetupSteps />
-          <Button className="w-full" icon={Search} onClick={search} disabled={looking}>{looking ? "Looking on your Wi-Fi…" : "Find on Wi-Fi"}</Button>
+        <div className="nv-set-pad">
+          <SetupSteps name={name === "Local server" ? "the server" : name} />
+          <Button className="justify-self-start" icon={Search} onClick={search} disabled={looking}>{looking ? "Looking on your Wi-Fi…" : "Find on Wi-Fi"}</Button>
         </div>
       )}
-      {text && (
-        <div className="nv-hair rounded-xl px-3.5 py-3 space-y-2.5">
-          <button type="button" onClick={() => setFormats((o) => !o)} className="w-full flex items-center justify-between gap-3 text-left" aria-expanded={formats}>
-            <span className="min-w-0">
-              <span className="block text-sm text-zinc-100">Prompt format</span>
-              <span className="block text-[11px] text-zinc-500 truncate">{auto ? (info?.model ? `${tpl.name} · from the model's name` : "Automatic") : tpl.name}</span>
-            </span>
-            <span className="text-[11px] text-zinc-500 shrink-0">{formats ? "Done" : "Change"}</span>
-          </button>
-          {formats && (
-            <div className="flex flex-wrap gap-1.5">
-              <Button size="sm" selected={auto} onClick={() => onChange({ instructAuto: true })}>Automatic</Button>
-              {INSTRUCT_TEMPLATES.map((t) => (
-                <Button key={t.name} size="sm" selected={!auto && tpl.name === t.name} onClick={() => onChange({ instructAuto: false, instruct: t })}>{t.name}</Button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+      {text && <SelectRow label="Prompt format" sub={auto ? format : null} value={auto ? "" : tpl.name}
+        onChange={(v) => onChange(v ? { instructAuto: false, instruct: INSTRUCT_TEMPLATES.find((t) => t.name === v) } : { instructAuto: true })}
+        options={[{ value: "", label: "Automatic" }, ...(auto || INSTRUCT_TEMPLATES.some((t) => t.name === tpl.name) ? [] : [{ value: tpl.name, label: tpl.name }]), ...INSTRUCT_TEMPLATES.map((t) => ({ value: t.name, label: t.name }))]} />}
+    </>
   );
 }

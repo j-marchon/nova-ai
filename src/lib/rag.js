@@ -1,3 +1,5 @@
+import { UNSPACED } from "./lore.js";
+
 /* ---------- recalling older messages ----------
 
    "Recall related messages" (Settings → Memory). Messages that have fallen
@@ -5,7 +7,8 @@
    overlap (TF-IDF over stemmed words, stopwords left out) and the closest few
    passages ride along with it. Word matching, not meaning: no embeddings, nothing
    leaves the device. The stemmer and stopwords are English; other languages
-   still match on whole words. */
+   match on whole words, and Chinese, Japanese, Korean and Thai on pairs of
+   characters. */
 
 export const STOPWORDS = new Set([
   "a", "about", "above", "after", "again", "against", "all", "am", "an", "and", "any", "are", "aren't",
@@ -56,13 +59,22 @@ export function tokenize(text, { filterStopwords = true, useStem = true } = {}) 
   const normalized = String(text)
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    /* hangul and kana whole again, taken apart by NFD */
+    .normalize("NFC")
     .toLowerCase()
     .replace(/[*_"“”`~[\](){}:;,.<>?!+=|/\\-]/g, " ")
-    .replace(/[^\p{L}\p{N}\s]/gu, " ");
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ");
 
   const rawTokens = normalized.split(/\s+/).filter(Boolean);
   const out = [];
   for (const t of rawTokens) {
+    /* no spaces between words: every two characters stand in for one */
+    if (UNSPACED.test(t)) {
+      const c = [...t];
+      if (c.length === 1) out.push(t);
+      for (let i = 1; i < c.length; i++) out.push(c[i - 1] + c[i]);
+      continue;
+    }
     if (filterStopwords && STOPWORDS.has(t)) continue;
     if (t.length < 2) continue;
     const token = useStem ? stem(t) : t;

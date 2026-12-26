@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { AlertCircle, ChevronRight, Download, Image as ImageIcon, MessageSquare, RefreshCw, ImagePlus, Wallpaper } from "lucide-react";
+import { AlertCircle, ChevronRight, Download, MessageSquare, RefreshCw, ImagePlus, Wallpaper } from "lucide-react";
 import { AccBtn, Button, Field, Modal, Skeleton, TextArea, TextInput, inputCls } from "./ui.jsx";
 import { ModelPicker } from "./models.jsx";
 import {
@@ -76,7 +76,7 @@ export function ImageGenModal({
 
       const backend = resolveImageBackend(settings, { provider, apiKey, endpoint, model });
       if (!backend) throw new Error(provider.startsWith("saved:")
-        ? "That provider is gone or has no key. Pick another, or set it up in Settings → Model."
+        ? "That provider is gone or has no key. Pick another, or set it up in Settings → Connection."
         : "Add an OpenAI key, or pick another provider.");
 
       const result = await generateImage({
@@ -126,8 +126,69 @@ export function ImageGenModal({
   };
 
   return (
-    <Modal title="Visualize Scene" onClose={onClose} wide>
+    <Modal title="Picture this" onClose={onClose}>
       <div className="space-y-4">
+        {/* where the picture will appear, while it is being made */}
+        {loading && !generatedImage && (
+          <div aria-busy="true" aria-label="Making the picture">
+            <Skeleton className="w-full h-56 rounded-2xl" />
+          </div>
+        )}
+
+        {/* Generated Image Preview & Actions */}
+        {generatedImage && (
+          <div className="nv-media-entry space-y-3">
+            <div className="relative rounded-2xl overflow-hidden border border-[var(--nv-edge-ink)] bg-[var(--nv-control)]">
+              <img
+                src={generatedImage}
+                alt="The picture that was made"
+                className="max-h-[46vh] w-full object-contain"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                icon={MessageSquare}
+                onClick={() => {
+                  onSendToChat?.(generatedImage, prompt);
+                  onClose();
+                }}
+              >
+                Send to chat
+              </Button>
+
+              <Button
+                type="button"
+                icon={Wallpaper}
+                onClick={() => {
+                  onSetBackdrop?.(generatedImage);
+                  onClose();
+                }}
+              >
+                Set as backdrop
+              </Button>
+
+              <Button
+                type="button"
+                icon={Download}
+                onClick={handleSaveImage}
+              >
+                Save image
+              </Button>
+            </div>
+          </div>
+        )}
+        {/* Prompt Field */}
+        <Field label="What to show">
+          <TextArea
+            rows={4}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            placeholder="The character, the place, the light"
+          />
+        </Field>
+
         {/* Provider selection: saved providers (their keys reused), then services */}
         <Field label="Provider">
           <select
@@ -139,14 +200,14 @@ export function ImageGenModal({
             {!choices.some((c) => c.id === provider) && provider !== "openai" && <option value={provider}>Removed provider</option>}
             {choices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
           </select>
-          <p className="mt-1.5 text-[11px] text-zinc-500 leading-relaxed">
+          <p className="mt-1.5 text-xs text-zinc-500 leading-relaxed">
             {choices.find((c) => c.id === provider)?.sub || "Pick where pictures are made."}
-            {!choices.some((c) => c.id.startsWith("saved:")) && " Add Nova Bridge (ChatGPT) or an OpenAI key in Settings → Model to use them here."}
+            {!choices.some((c) => c.id.startsWith("saved:")) && " Add Nova Bridge (ChatGPT) or an OpenAI key in Settings → Connection to use them here."}
           </p>
         </Field>
 
         {/* Aspect Ratio */}
-        <Field label="Aspect Ratio">
+        <Field label="Shape">
           <select
             value={aspectRatio}
             onChange={(e) => setAspectRatio(e.target.value)}
@@ -159,12 +220,12 @@ export function ImageGenModal({
         {savedProvider ? (
           /* picture models only, from the provider's own list; the pick is kept as the new default */
           <Field label="Model">
-            <button type="button" onClick={() => setPicking(true)} className={inputCls + " cursor-pointer flex items-center justify-between gap-2 text-left"}>
+            <button type="button" onClick={() => setPicking(true)} style={{ background: "var(--nv-s3)", border: "1px solid var(--nv-line)", borderRadius: "var(--nv-r-control)" }} className={inputCls + " cursor-pointer flex items-center justify-between gap-2 text-left"}>
               <span className="truncate">{model || (savedProvider?.preset === "nova-bridge" ? "Auto (the Bridge picks)" : "Provider's default")}</span>
               <ChevronRight size={15} className="text-zinc-600 shrink-0" />
             </button>
             {model && (
-              <button type="button" className="mt-1.5 text-[11px] text-zinc-400 underline underline-offset-2" onClick={() => { setModel(""); onSaveSettings?.({ provider, model: "" }); }}>
+              <button type="button" className="mt-1.5 text-xs text-zinc-400 underline underline-offset-2" onClick={() => { setModel(""); onSaveSettings?.({ provider, model: "" }); }}>
                 Pick automatically
               </button>
             )}
@@ -172,36 +233,23 @@ export function ImageGenModal({
         ) : (
           <Field label="Model (optional)"><TextInput value={model} onChange={(e) => setModel(e.target.value)} onBlur={() => onSaveSettings?.({ provider, model: model.trim() })} placeholder="Backend model or ComfyUI checkpoint filename" /></Field>
         )}
-        {/* Prompt Field */}
-        <Field label="Scene Visual Prompt">
-          <TextArea
-            rows={3}
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Describe the character, atmosphere, and surroundings..."
-            className="text-sm"
-          />
-        </Field>
-
         {/* Negative Prompt Field */}
-        <Field label="Negative prompt">
+        <Field label="What to leave out">
           <TextInput
             value={negativePrompt}
             onChange={(e) => setNegativePrompt(e.target.value)}
-            placeholder="Negative prompt / elements to avoid..."
-            className="text-xs"
+            placeholder="Blurry, extra people"
           />
         </Field>
 
         {/* Provider Specific Options */}
         {provider === "openai" && (
-          <Field label="OpenAI API Key (optional if configured in Settings)">
+          <Field label="OpenAI key (not needed when it is in Settings)">
             <TextInput
               type="password"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               placeholder="sk-..."
-              className="text-xs"
             />
           </Field>
         )}
@@ -210,8 +258,8 @@ export function ImageGenModal({
           <Field
             label={
               provider === "sd_webui"
-                ? "AUTOMATIC1111 / SD.Next API URL"
-                : "ComfyUI API URL"
+                ? "AUTOMATIC1111 or SD.Next address"
+                : "ComfyUI address"
             }
           >
             <TextInput
@@ -222,7 +270,6 @@ export function ImageGenModal({
                   ? "http://127.0.0.1:7860"
                   : "http://127.0.0.1:8188"
               }
-              className="text-xs"
             />
           </Field>
         )}
@@ -245,69 +292,9 @@ export function ImageGenModal({
             icon={loading ? undefined : ImagePlus}
           >
             {loading && <RefreshCw className="nv-spin nv-btn-icon" aria-hidden="true" />}
-            {loading ? "Generating scene art..." : "Generate Art"}
+            {loading ? "Making the picture" : generatedImage ? "Make it again" : "Make the picture"}
           </AccBtn>
         </div>
-
-        {/* where the picture will appear, while it is being made */}
-        {loading && !generatedImage && (
-          <div className="mt-4 pt-4 border-t border-[var(--nv-line)]" aria-busy="true" aria-label="Generating">
-            <Skeleton className="w-full h-56 rounded-2xl" />
-          </div>
-        )}
-
-        {/* Generated Image Preview & Actions */}
-        {generatedImage && (
-          <div className="nv-media-entry mt-4 pt-4 border-t border-[var(--nv-line)] space-y-3">
-            <p className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
-              <ImageIcon size={14} className="text-[var(--acc)]" />
-              Generated scene artwork
-            </p>
-
-            <div className="relative rounded-2xl overflow-hidden border border-[var(--nv-edge-ink)] bg-[var(--nv-control)] flex items-center justify-center p-2 min-h-48">
-              <img
-                src={generatedImage}
-                alt="Generated scene"
-                className="max-h-72 w-full object-contain rounded-xl"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <Button
-                type="button"
-                icon={MessageSquare}
-                onClick={() => {
-                  onSendToChat?.(generatedImage, prompt);
-                  onClose();
-                }}
-                className="text-xs"
-              >
-                Send to Chat
-              </Button>
-
-              <Button
-                type="button"
-                icon={Wallpaper}
-                onClick={() => {
-                  onSetBackdrop?.(generatedImage);
-                  onClose();
-                }}
-                className="text-xs"
-              >
-                Set as backdrop
-              </Button>
-
-              <Button
-                type="button"
-                icon={Download}
-                onClick={handleSaveImage}
-                className="text-xs"
-              >
-                Save image
-              </Button>
-            </div>
-          </div>
-        )}
       </div>
       {picking && savedProvider && (
         <ModelPicker

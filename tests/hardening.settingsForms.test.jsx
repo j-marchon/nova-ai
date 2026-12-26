@@ -12,7 +12,10 @@ import { makeBackup, readBackup } from "../src/lib/backup.js";
 import { SettingsPage } from "../src/pages/SettingsPage.jsx";
 import { CreatePage } from "../src/pages/CreatePage.jsx";
 import { ChatPage } from "../src/pages/ChatPage.jsx";
-import { UniverseForm, withIds } from "../src/components/forms.jsx";
+import { CharacterForm, PersonaForm, UniverseForm, withIds } from "../src/components/forms.jsx";
+import { LorebookForm } from "../src/components/LorebookForm.jsx";
+import { StoryForm } from "../src/components/StoryForm.jsx";
+import { leaveForms, topModal } from "../src/components/ui.jsx";
 import { clearActivity } from "../src/lib/activity.js";
 import { clearToasts, toasts } from "../src/lib/toast.js";
 import { resetStorageForTests } from "../src/lib/storage.js";
@@ -59,26 +62,29 @@ function harness(initial, renderPage) {
 }
 
 describe("tab orders", () => {
-  it("Settings tabs run Info, Nova Bridge, model, replies, memory, look, usage, backup, update", async () => {
+  const list = () => [...host.querySelectorAll(".nv-set-list button")];
+  it("Settings lists its sections with what each is set to now", async () => {
     await mount(<SettingsPage data={emptyData} update={() => {}} />);
-    const labels = [...host.querySelectorAll("[aria-label='Settings tabs'] button")].map(b => b.textContent.trim());
-    expect(labels).toEqual(["Info", "Nova Bridge", "Model", "Replies", "Memory", "Look", "Usage", "Backup", "Update"]);
-  });
-
-  it("opens on Model while a provider is still needed, on Info once one works", async () => {
-    const pressed = () => host.querySelector("[aria-label='Settings tabs'] button[aria-pressed='true']").textContent.trim();
-    await mount(<SettingsPage data={emptyData} update={() => {}} />);
-    expect(pressed()).toBe("Model");
+    const rows = list().map(b => b.textContent.trim());
+    expect(rows.map(t => ["Connection", "Writing", "Chats", "Look", "Data", "About"].find(n => t.startsWith(n)))).toEqual(["Connection", "Writing", "Chats", "Look", "Data", "About"]);
+    expect(rows[0]).toContain("Not set up");
     act(() => root.unmount()); root = createRoot(host);
     await mount(<SettingsPage data={{ ...emptyData, settings: keyed() }} update={() => {}} />);
-    expect(pressed()).toBe("Info");
-    expect(host.querySelector("a[href='https://ko-fi.com/bjmar']")).not.toBeNull();
+    expect(list()[0].textContent).toContain("test-model");
   });
 
-  it("Look has a switch for the phone in every chat", async () => {
+  it("a section is a page with a way back, and About has the Ko-fi link", async () => {
+    await mount(<SettingsPage data={{ ...emptyData, settings: keyed() }} update={() => {}} />);
+    await click(btnStarts("About"));
+    expect(host.querySelector("a[href='https://ko-fi.com/bjmar']")).not.toBeNull();
+    await click(btn("Back to Settings"));
+    expect(list().length).toBe(6);
+  });
+
+  it("Chats has a switch for the phone in every chat", async () => {
     const { box, el } = harness({ ...emptyData, settings: keyed() }, (data, update) => <SettingsPage data={data} update={update} />);
     await mount(el);
-    await click(btn("Look"));
+    await click(btnStarts("Chats"));
     const sw = [...document.querySelectorAll('[role="switch"]')].find((b) => b.textContent.includes("Phone in chats"));
     expect(sw.getAttribute("aria-checked")).toBe("true");
     await click(sw);
@@ -104,14 +110,14 @@ describe("chat screen after the social feature's removal", () => {
     return harness(normalizeData(initial), (data, update) => <ChatPage data={data} chatId="c1" update={update} goBack={() => {}} goSettings={() => {}} />);
   };
 
-  it("has no social shortcut and no Social section in chat settings", async () => {
+  it("has no social shortcut and no Social row in the chat's panel", async () => {
     const { box, el } = chatHost();
     await mount(el);
     expect(host.querySelector("[aria-label='Open social media']")).toBeNull();
     await click(host.querySelector("[aria-label='Chat settings']"));
-    const sections = [...document.querySelectorAll("[aria-label='Chat settings sections'] button")].map(b => b.textContent);
+    const sections = [...document.querySelectorAll(".nv-chat-panel button")].map(b => b.textContent);
     expect(sections.length).toBeGreaterThan(0);
-    expect(sections).not.toContain("Social");
+    expect(sections.some(s => s.startsWith("Social"))).toBe(false);
     expect(box.data.characters[0]).not.toHaveProperty("social");
     expect(box.data.chats[0]).not.toHaveProperty("socialMode");
     expect(box.data.chats[0]).not.toHaveProperty("socialWorldId");
@@ -125,16 +131,19 @@ describe("universes with 0, 1 and 50 characters and places", () => {
     locations: Array.from({ length: places }, (_, i) => ({ id: `l${i}`, name: `Place ${i}`, description: "" })),
   });
   const open = async (initial, onSave = () => {}) => mount(<UniverseForm initial={initial} existingCharacters={[]} settings={keyed()} onSave={onSave} onSettings={() => {}} onClose={() => {}} />);
-  const step = label => click(btn(label));
+  const step = label => click(btnStarts(label));
+  const rows = section => document.querySelectorAll(`section[aria-label='${section}'] .nv-ed-item-main`);
+  /* the arrows of an open row are off at the ends of the list */
+  const off = () => [...document.querySelectorAll("button:disabled")].filter(b => !b.getAttribute("aria-label")?.startsWith("Move"));
 
   it("0, 1 and 10 characters and places show no warning", async () => {
     for (const n of [0, 1, 10]) {
       await open(universe(n, n));
-      await step("Characters");
-      expect(document.body.textContent).toContain(`Characters (${n})`);
+      await step("People");
+      expect(rows("People")).toHaveLength(n);
       expect(document.body.textContent).not.toContain(WARNING);
       await step("Places");
-      expect(document.body.textContent).toContain(`Places (${n})`);
+      expect(rows("Places")).toHaveLength(n);
       expect(document.body.textContent).not.toContain(WARNING);
       act(() => root.unmount()); root = createRoot(host);
     }
@@ -143,8 +152,8 @@ describe("universes with 0, 1 and 50 characters and places", () => {
   it("an empty new universe can add its first character and place", async () => {
     let saved;
     await mount(<UniverseForm initial={null} existingCharacters={[]} settings={keyed()} onSave={u => { saved = u; }} onSettings={() => {}} onClose={() => {}} />);
-    await type(document.querySelector("input[placeholder^='e.g. Overwatch']"), "Vale");
-    await step("Characters"); await click(btn("New"));
+    await type(document.querySelector("input[placeholder='The Drowned City']"), "Vale");
+    await step("People"); await click(btn("New"));
     await type(document.querySelector("input[placeholder='Name']"), "Rook");
     await step("Places"); await click(btnStarts("Add place"));
     await type(document.querySelector("input[placeholder='Place name']"), "Ford");
@@ -155,7 +164,7 @@ describe("universes with 0, 1 and 50 characters and places", () => {
 
   it("11 places alone warn on both list steps", async () => {
     await open(universe(0, 11));
-    await step("Characters");
+    await step("People");
     expect(document.body.textContent).toContain(WARNING);
     await step("Places");
     expect(document.body.textContent).toContain(WARNING);
@@ -165,15 +174,15 @@ describe("universes with 0, 1 and 50 characters and places", () => {
   it("50 characters and 50 places warn, disable nothing, and save every row", async () => {
     let saved;
     await open(universe(50, 50), u => { saved = u; });
-    await step("Characters");
+    await step("People");
     expect(document.body.textContent).toContain(WARNING);
-    expect(document.querySelectorAll("[aria-label='Remove character']")).toHaveLength(50);
-    expect(document.querySelectorAll("button:disabled")).toHaveLength(0);
+    expect(rows("People")).toHaveLength(50);
+    expect(off()).toHaveLength(0);
     await click(btn("New"));
-    expect(document.querySelectorAll("[aria-label='Remove character']")).toHaveLength(51);
+    expect(rows("People")).toHaveLength(51);
     await step("Places");
-    expect(document.querySelectorAll("[aria-label='Remove place']")).toHaveLength(50);
-    expect(document.querySelectorAll("button:disabled")).toHaveLength(0);
+    expect(rows("Places")).toHaveLength(50);
+    expect(off()).toHaveLength(0);
     await click(btn("Save"));
     expect(saved.characters).toHaveLength(50);
     expect(saved.locations).toHaveLength(50);
@@ -181,8 +190,9 @@ describe("universes with 0, 1 and 50 characters and places", () => {
 
   it("removing characters below the threshold clears the warning", async () => {
     await open(universe(11, 0));
-    await step("Characters");
+    await step("People");
     expect(document.body.textContent).toContain(WARNING);
+    await click(rows("People")[0]);
     await click(document.querySelector("[aria-label='Remove character']"));
     expect(document.body.textContent).not.toContain(WARNING);
   });
@@ -213,7 +223,7 @@ describe("AI fill keeps extra fields", () => {
     vi.stubGlobal("fetch", vi.fn(jsonFetch(reply)));
     let saved;
     await mount(<UniverseForm initial={initial} existingCharacters={[]} settings={keyed()} onSave={u => { saved = u; }} onSettings={() => {}} onClose={() => {}} />);
-    await click(btnStarts("Card studio"));
+    await click(btnStarts("Fill with AI"));
     await click(btn("Rewrite"));
     await flush();
     await click(btn("Save"));
@@ -273,7 +283,7 @@ describe("AI fill keeps extra fields", () => {
       characters: [{ id: "c0", name: "Rook", description: "A guard.", personality: "", avatar: "pic", age: "41", secrets: "Owes the queen." }],
       locations: [{ id: "l0", name: "Ford", description: "Water.", danger: "Bandits" }] };
     await mount(<UniverseForm initial={initial} existingCharacters={[]} settings={keyed()} onSave={u => { saved = u; }} onSettings={() => {}} onClose={() => {}} />);
-    await click(btnStarts("Card studio"));
+    await click(btnStarts("Fill with AI"));
     await click(buttons().find(b => b.getAttribute("role") === "radio" && b.textContent.trim() === "Tagline"));
     await click(btn("Rewrite tagline"));
     await flush();
@@ -296,18 +306,18 @@ describe("author's note presets", () => {
   const openNote = async (initial) => {
     const h = harness(initial, (data, update) => <ChatPage data={data} chatId="chat-test" update={update} goBack={() => {}} goSettings={() => {}} />);
     await mount(h.el);
-    await click(host.querySelector("button[aria-label='Chat settings']"));
-    await click(btn("Quick tweaks"));
+    await click(host.querySelector("button[aria-label='More options']"));
+    await click(btnStarts("Notes"));
     return h.box;
   };
-  const noteBox = () => document.querySelector(".nv-sheet-body textarea");
+  const noteBox = () => document.querySelector('[role="dialog"] textarea');
   const nameBox = () => document.querySelector("input[aria-label='Preset name']");
-  const presetRow = name => buttons().find(b => b.hasAttribute("aria-pressed") && b.closest("[data-inverted], .nv-glass") && b.textContent.startsWith(name));
+  const presetRow = name => buttons().find(b => b.hasAttribute("aria-pressed") && b.closest(".nv-choice") && b.textContent.startsWith(name));
 
   it("there is no Author's note tab, Sent as or slider left", async () => {
     await openNote({ ...emptyData, characters: [mira], chats: [chat()] });
     expect(btnStarts("Author's note")).toBeFalsy();
-    const body = document.querySelector(".nv-sheet-body");
+    const body = document.querySelector('[role="dialog"][aria-label="Notes"]');
     expect(body.textContent).not.toMatch(/Sent as|Placed|every turn/);
     expect(body.querySelectorAll("input[type='range']")).toHaveLength(0);
   });
@@ -374,5 +384,64 @@ describe("author's note presets", () => {
     const { state } = readBackup(makeBackup(data));
     expect(state.settings.authorNotePresets).toEqual(presets);
     expect(normalizeNotePresets(state.settings.authorNotePresets)).toEqual(presets);
+  });
+});
+
+describe("leaving a form with something typed in it", () => {
+  const FORMS = { PersonaForm, CharacterForm, UniverseForm, LorebookForm, StoryForm };
+  const ask = () => document.querySelector('[role="dialog"][aria-label="Leave this form?"]');
+  const open = async (Form) => {
+    const onClose = vi.fn();
+    await mount(<Form initial={null} settings={emptyData.settings} existingCharacters={[]} onSave={() => {}} onSettings={() => {}} onClose={onClose} />);
+    return onClose;
+  };
+  const escape = async () => { await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))); await flush(); };
+  const slide = () => act(async () => { await new Promise(r => setTimeout(r, 400)); });
+  const typeIn = () => type([...document.querySelectorAll('[role="dialog"] input')].find(i => ["text", ""].includes(i.type)), "An hour of work");
+
+  for (const [name, Form] of Object.entries(FORMS)) {
+    it(`${name}: closes at once untouched, asks first once typed in`, async () => {
+      const untouched = await open(Form);
+      await escape(); await slide();
+      expect(untouched).toHaveBeenCalledTimes(1);
+      act(() => root.unmount()); root = createRoot(host);
+
+      const onClose = await open(Form);
+      await typeIn();
+      await escape();
+      expect(ask().textContent).toContain("Its unsaved changes will be lost.");
+      expect([...ask().querySelectorAll(".flex-1")].filter(b => b.tagName === "BUTTON").map(b => b.textContent)).toEqual(["Keep editing", "Leave"]);
+      await click(btn("Keep editing")); await slide();
+      expect(ask()).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      /* the back gesture, after it has already moved the form away */
+      await act(async () => topModal().close()); await flush();
+      expect(ask()).toBeTruthy();
+      await click(btn("Leave")); await slide();
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  }
+
+  it("an edge swipe asks too and leaves the form where it was", async () => {
+    const onClose = await open(PersonaForm);
+    await typeIn();
+    const el = document.querySelector(".nv-screen");
+    const touch = (name, x) => { const e = new Event(name, { bubbles: true, cancelable: true }); e.touches = [{ clientX: x, clientY: 10 }]; return act(async () => el.dispatchEvent(e)); };
+    await touch("touchstart", 5); await touch("touchmove", 60); await touch("touchmove", 900); await touch("touchend", 900);
+    await slide();
+    expect(ask()).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    await click(btn("Keep editing")); await slide();
+    expect(el.style.transform).toBe("");
+  });
+
+  it("another card opening over it asks, and opens only after Leave", async () => {
+    await open(CharacterForm);
+    const go = vi.fn();
+    await typeIn();
+    act(() => leaveForms(go)); await flush();
+    expect(go).not.toHaveBeenCalled();
+    await click(btn("Leave"));
+    expect(go).toHaveBeenCalledTimes(1);
   });
 });

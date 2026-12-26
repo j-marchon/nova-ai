@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React, { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ChatPage } from "../src/pages/ChatPage.jsx";
+import "../src/components/phone/Phone.jsx"; // comes when first used: here at once
 import { emptyData } from "../src/lib/data.js";
 import { clearActivity } from "../src/lib/activity.js";
 import { startChatSide } from "../src/pages/chat/replyJob.js";
@@ -76,7 +77,7 @@ function Harness({ initial }) {
 }
 const chat = () => Harness.data.chats[0];
 const mount = async (data = seed()) => { await act(async () => root.render(<Harness initial={data} />)); await flush(); };
-const openPhone = async () => { await click(byLabel("Open phone")); expect(q('[data-testid="phone"]')).toBeTruthy(); };
+const openPhone = async () => { await click(q('.nv-chat-header [aria-label^="In-chat phone"]')); expect(q('[data-testid="phone"]')).toBeTruthy(); };
 const openApp = async (name) => { await click(buttons().find((b) => (b.getAttribute("aria-label") || "").startsWith(name) && b.closest('[aria-label="Apps"]'))); };
 
 beforeEach(() => {
@@ -122,14 +123,14 @@ describe("setup by itself", () => {
   it("switched off in Settings, no chat shows the phone button", async () => {
     const d = seed(); d.settings.phoneOn = false;
     await mount(d);
-    expect(byLabel("Open phone")).toBeNull();
-    expect(byLabel("Phone off. Turn on")).toBeNull();
+    expect(q('[aria-label^="In-chat phone"]')).toBeNull();
+    expect(byLabel("In-chat phone, off")).toBeNull();
   });
 
   it("turning the phone on from Off shows the card, which sets the phone up", async () => {
     const d = notSetUp(); d.chats[0].handset.level = "off";
     await mount(d);
-    await click(byLabel("Phone off. Turn on"));
+    await click(byLabel("In-chat phone, off"));
     expect(q('[data-testid="phone"]')).toBeNull();
     expect(requests()).toBe(0);
     await click([...document.querySelectorAll("button")].find((b) => b.textContent.includes("Turn phone on")));

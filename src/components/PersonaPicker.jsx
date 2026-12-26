@@ -40,10 +40,10 @@ export function PersonaPicker({ personas, username = "You", current, onPick, onC
 }
 
 /* Playing as yourself (no persona): the name the characters call you in
-   this chat. Use keeps the typed name; Cancel plays on without one. */
+   this chat. Use keeps the typed name, or none when it is empty. */
 export function NamePrompt({ initial = "", onUse, onCancel }) {
   const [name, setName] = useState(initial);
-  const use = () => (name.trim() ? onUse(name.trim()) : onCancel());
+  const use = () => onUse(name.trim());
   return (
     <Modal title="Your name in this chat" onClose={onCancel} scrimCloses={false}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); use(); }}>

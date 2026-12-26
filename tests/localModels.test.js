@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { INSTRUCT_TEMPLATES, canThink, renderInstruct } from "../src/lib/instruct.js";
-import { _resetLocalServers, fetchLocalServer, templateForModel } from "../src/lib/localServer.js";
-import { completeJson, completeText, streamChat } from "../src/lib/api.js";
+import { _resetLocalServers, fetchLocalServer, localName, templateForModel, templateFromChat } from "../src/lib/localServer.js";
+import { completeJson, completeText, fetchProviderModels, sentSampler, streamChat, textTemplateOf, thinkingControl } from "../src/lib/api.js";
 import { buildApiMessages, historyBudget, memoryRoom, withPromptRoom } from "../src/lib/prompt.js";
 import { estTokens, msgTokens } from "../src/lib/window.js";
 import { emptyData } from "../src/lib/data.js";
+import { samplerPreset, styleTuning, withTuning } from "../src/lib/styles.js";
 import { stageLine } from "../src/pages/chat/StreamingBubble.jsx";
 import { activityModelLabel, clearActivity } from "../src/lib/activity.js";
 
@@ -12,15 +13,16 @@ const gemma4 = INSTRUCT_TEMPLATES.find((t) => t.name === "Gemma 4");
 const kcpp = (extra = {}) => ({ ...structuredClone(emptyData.settings), providers: [{ id: "k", preset: "custom", name: "KoboldCpp", base: "http://192.168.1.73:5001/v1", protocol: "text", local: true, model: "" }], activeProvider: "k", ...extra });
 
 /* a fake KoboldCpp: its info endpoints, and a stream for /v1/completions */
-function fakeKobold({ ctx = 8192, model = "koboldcpp/RPBizkit-Gemma4-v2-26B-A4B.i1-IQ3_M", frames = [] } = {}) {
+function fakeKobold({ jinja, story = {}, ctx = 8192, model = "koboldcpp/RPBizkit-Gemma4-v2-26B-A4B.i1-IQ3_M", frames = [] } = {}) {
   const calls = [];
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     calls.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : null });
     const u = String(url);
     const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
     if (u.endsWith("/v1/models")) return json({ data: [{ id: model }] });
-    if (u.endsWith("/api/extra/version")) return json({ result: "KoboldCpp", version: "1.126.2" });
+    if (u.endsWith("/api/extra/version")) return json({ result: "KoboldCpp", version: "1.126.2", jinja });
     if (u.endsWith("/api/extra/true_max_context_length")) return json({ value: ctx });
+    if (u.endsWith("/api/extra/preloadstory")) return json(story);
     if (u.endsWith("/api/extra/perf")) return json({ last_input_count: 10, last_token_count: 2, last_process_speed: 160, last_eval_speed: 14.5 });
     if (u.endsWith("/api/extra/tokencount")) return json({ value: 12 });
     if (u.endsWith("/v1/completions")) return new Response(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join(""), { status: 200 });
@@ -78,6 +80,88 @@ describe("a local server", () => {
     expect(templateForModel("Muse-Glimmer-1.5-30B-Uncensored.i1-IQ3_M")).toBe("Muse");
     expect(templateForModel("Qwen3.6-Fallen-Fabulist-35B-A3B-heretic.i1-Q2_K")).toBe("Qwen");
     expect(templateForModel("Qwen2.5-32B-Instruct")).toBe("ChatML");
+    expect(templateForModel("G4-MeroMero-26B-A4B-it-uncensored-heretic")).toBe("Gemma 4");
+    expect(templateForModel("GLM-4.5-Air")).toBe("GLM-4");
+    expect(templateForModel("Magistral-Small-2509")).toBe("Mistral V7");
+    expect(templateForModel("Hermes-3-Llama-3.1-8B")).toBe("ChatML");
+  });
+
+  /* a llama.cpp server: its /props, and a stream for /v1/completions */
+  const llamaCpp = (props = {}) => {
+    const sent = [];
+    vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+      const u = String(url);
+      if (u.endsWith("/v1/models")) return Response.json({ data: [{ id: "Llama-3-tune" }] });
+      if (u.endsWith("/props")) return Response.json({ default_generation_settings: { n_ctx: 8192 }, ...props });
+      if (u.endsWith("/v1/completions")) { sent.push(JSON.parse(init.body)); return new Response(`data: ${JSON.stringify({ choices: [{ text: "ok" }] })}\n\n`, { status: 200 }); }
+      return new Response("", { status: 404 });
+    }));
+    return sent;
+  };
+
+  it("trusts the model's own chat template over its name, and a template picked by hand over both", async () => {
+    llamaCpp({ chat_template: "{% if enable_thinking %}<|im_start|>" });
+    const p = kcpp().providers[0];
+    await fetchLocalServer(p.base);
+    expect(textTemplateOf(p).name).toBe("Qwen");
+    expect(textTemplateOf({ ...p, instructAuto: false, instruct: gemma4 }).name).toBe("Gemma 4");
+    expect(["<|turn>", "<start_of_turn>", "<|start_header_id|>", "[SYSTEM_PROMPT]", "<|im_start|>", "[gMASK]<sop>", "{{ messages }}"].map(templateFromChat))
+      .toEqual(["Gemma 4", "Gemma", "Llama 3", "Mistral V7", "ChatML", "GLM-4", null]);
+  });
+
+  it("sends llama.cpp a repetition penalty it reads, and no DRY window of 0", async () => {
+    const sent = llamaCpp();
+    const s = kcpp();
+    await fetchLocalServer(s.providers[0].base);
+    await streamChat({ settings: s, messages: [{ role: "user", content: "Hi" }], onToken: () => {} });
+    expect(sent[0].repetition_penalty).toBe(sent[0].rep_pen);
+    expect(sent[0]).not.toHaveProperty("dry_penalty_last_n");
+  });
+
+  it("follows the settings the server gives, in every built-in style, with nothing of Nova's own added", async () => {
+    const calls = fakeKobold({ story: { savedsettings: { temperature: 0.9, top_k: 64, top_p: 0.95, min_p: 0.05, rep_pen: 1, dry_multiplier: 0, max_length: 512 } } });
+    for (const stylePreset of ["neutral", "custom"]) {
+      const s = kcpp({ stylePreset });
+      await fetchLocalServer(s.providers[0].base);
+      await streamChat({ settings: s, messages: [{ role: "user", content: "Hi" }], onToken: () => {} }).catch(() => {});
+      expect(calls.findLast((c) => c.url.endsWith("/v1/completions")).body)
+        .toMatchObject({ temperature: 0.9, top_k: 64, top_p: 0.95, min_p: 0.05, rep_pen: 1, dry_multiplier: 0 });
+    }
+  });
+
+  it("leaves a sampler you set, or one your prompt came with, alone", async () => {
+    fakeKobold({ story: { savedsettings: { temperature: 0.9, top_k: 64, rep_pen: 1 } } });
+    const s = kcpp();
+    await fetchLocalServer(s.providers[0].base);
+    const imported = { ...s, stylePreset: "custom", customStyleId: "i", customStyles: [{ id: "i", name: "I", text: "x", sampler: { temperature: 0.7, repetition_penalty: 1.1 } }] };
+    expect(sentSampler(imported).sent).toMatchObject({ temperature: 0.7, rep_pen: 1.1 });
+    expect(sentSampler(imported).sent.top_k).toBeUndefined();
+    const written = { ...imported, customStyles: [{ id: "i", name: "I", text: "x", temperature: 0.6 }] };
+    expect(sentSampler(written).sent).toMatchObject({ temperature: 0.6, top_k: 64 });
+    const preset = samplerPreset(s);
+    const on = withTuning(s, preset.id, { ...styleTuning(s, preset), on: true });
+    expect(sentSampler(on).sent).toMatchObject({ temperature: 0.9, top_k: 64, rep_pen: 1 });
+    expect(sentSampler(withTuning(s, preset.id, { on: true, temperature: 0.5, top_k: 20 })).sent).toMatchObject({ temperature: 0.5, top_k: 20 });
+  });
+
+  it("reads llama.cpp's own settings, and falls back to Nova's where a server gives none", async () => {
+    llamaCpp({ default_generation_settings: { n_ctx: 8192, params: { temperature: 0.800000011920929, top_k: 40, min_p: 0.05000000074505806, repeat_penalty: 1, max_tokens: -1 } } });
+    const s = kcpp();
+    await fetchLocalServer(s.providers[0].base);
+    expect(sentSampler(s).sent).toMatchObject({ temperature: 0.8, top_k: 40, min_p: 0.05, rep_pen: 1, max_tokens: 1000 });
+    expect(sentSampler(s).sent.dry_multiplier).toBeUndefined();
+    _resetLocalServers();
+    fakeKobold();
+    await fetchLocalServer(s.providers[0].base);
+    expect(sentSampler(s).sent).toMatchObject({ temperature: 1, min_p: 0.05, rep_pen: 1.05, dry_multiplier: 0.8 });
+  });
+
+  it("does not send a chat the server has no room for", async () => {
+    const calls = fakeKobold({ ctx: 130 });
+    const s = kcpp();
+    await fetchLocalServer(s.providers[0].base);
+    await expect(streamChat({ settings: s, messages: [{ role: "user", content: "Hi" }], onToken: () => {} })).rejects.toThrow(/does not fit your server/);
+    expect(calls.some((c) => c.url.endsWith("/v1/completions"))).toBe(false);
   });
 
   it("holds the history window under its context, less the reply and the card", async () => {
@@ -149,6 +233,20 @@ describe("a local server", () => {
   });
 });
 
+describe("a hosted model", () => {
+  it("is sent the settings OpenRouter lists for it, or Nova's own where it lists none", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url) => (String(url).endsWith("/models")
+      ? Response.json({ data: [{ id: "g/listed", default_parameters: { temperature: 0.7, top_p: 0.95, top_k: 64, frequency_penalty: null } }, { id: "g/plain", default_parameters: {} }] })
+      : new Response("", { status: 404 }))));
+    const on = (model) => ({ ...structuredClone(emptyData.settings), stylePreset: "custom", providers: [{ id: "o", preset: "openrouter", key: "k", model }], activeProvider: "o" });
+    await fetchProviderModels(on("g/listed").providers[0], { fresh: true });
+    const { sent } = sentSampler(on("g/listed"));
+    expect(sent).toMatchObject({ temperature: 0.7, top_p: 0.95, top_k: 64 });
+    expect(sent).not.toHaveProperty("frequency_penalty");
+    expect(sentSampler(on("g/plain")).sent).toMatchObject({ temperature: 1, min_p: 0.05, frequency_penalty: 0.3 });
+  });
+});
+
 describe("the stage line in the reply bubble", () => {
   const t = 1_000_000;
   it("reads the prompt with the server's count and how long it should take", () => {
@@ -205,5 +303,26 @@ describe("the reply's length on a local server", () => {
     /* a long prompt the character guess would put near the whole context */
     await completeText({ settings: kcpp(), system: "x".repeat(23000), user: "Go", maxTokens: 1200 });
     expect(calls.find((c) => c.url.endsWith("/v1/completions")).body.max_tokens).toBe(1200);
+  });
+});
+
+describe("a local server says what it is", () => {
+  const over = (protocol) => { const s = kcpp(); s.providers = [{ ...s.providers[0], protocol }]; return s; };
+  it("KoboldCpp without --jinja has no thinking switch in chat completions, only in text completions", async () => {
+    fakeKobold({ jinja: false });
+    await fetchLocalServer("http://192.168.1.73:5001/v1", "", { fresh: true });
+    expect(thinkingControl(over("openai"))).toMatchObject({ levels: [], fixed: expect.stringContaining("--jinja") });
+    expect(thinkingControl(over("text")).fixed).toBeFalsy();
+    fakeKobold({ jinja: true });
+    await fetchLocalServer("http://192.168.1.73:5001/v1", "", { fresh: true });
+    expect(thinkingControl(over("openai")).fixed).toBeFalsy();
+  });
+  it("is named by its program, not by the entry's first name", async () => {
+    expect(localName({ name: "KoboldCpp", base: "http://localhost:1234/v1" })).toBe("LM Studio");
+    expect(localName({ name: "Attic PC", base: "http://localhost:1234/v1" })).toBe("Attic PC");
+    expect(localName({ name: "KoboldCpp", base: "http://localhost:9999/v1" })).toBe("Local server");
+    fakeKobold();
+    await fetchLocalServer("http://localhost:9999/v1", "", { fresh: true });
+    expect(localName({ name: "LM Studio", base: "http://localhost:9999/v1" })).toBe("KoboldCpp");
   });
 });

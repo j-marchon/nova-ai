@@ -165,7 +165,9 @@ let statusRun = null;
 /* { installed, loggedIn, org }; cached for a minute. `hoplite auth status`
    fails (exit 1) when no key is stored. `org` names the workspace the CLI
    uses (its key is per workspace; Hoplite tells no e-mail): the default
-   one in its credentials file. */
+   one in its credentials file. A check that failed without saying "signed
+   out" (WSL still starting, no network) is `unsure` and not kept: the last
+   good answer stands, unless `fresh`. */
 export function hopliteStatus({ fresh = false } = {}) {
   if (!fresh && statusCache && Date.now() - statusCache.at < 60000) return Promise.resolve(statusCache.value);
   if (!fresh && statusRun) return statusRun;
@@ -179,10 +181,15 @@ export function hopliteStatus({ fresh = false } = {}) {
     if (r?.code && /multiple stored organizations/i.test(r.err) && /^org_\w{1,100}$/.test(def?.orgId || "")) {
       r = await run(["auth", "status", "--org-id", def.orgId], { timeout: 45000 }).catch(() => null);
     }
-    const loggedIn = !!r && r.code === 0 && !/not (signed|logged) in|no (api )?key|signed out|logged out/i.test(r.out + r.err);
-    return { installed: true, loggedIn, org: loggedIn ? def?.orgName || def?.orgId || null : null };
+    const signedOut = !!r && /not (signed|logged) in|no (stored )?(api )?(key|credentials?)|signed out|logged out|hoplite login/i.test(r.out + r.err);
+    const loggedIn = !!r && r.code === 0 && !signedOut;
+    return { installed: true, loggedIn, org: loggedIn ? def?.orgName || def?.orgId || null : null, ...(loggedIn || signedOut ? {} : { unsure: true }) };
   })();
-  statusRun = check.then((value) => { statusCache = { at: Date.now(), value }; return value; }).finally(() => { statusRun = null; });
+  statusRun = check.then((value) => {
+    if (value.unsure) return !fresh && statusCache?.value.loggedIn ? statusCache.value : value;
+    statusCache = { at: Date.now(), value };
+    return value;
+  }).finally(() => { statusRun = null; });
   return statusRun;
 }
 /* the last status checked, without checking (the Bridge window's account name) */
@@ -467,6 +474,10 @@ export async function hopliteChat({ prompt, model, resume, signal, emit, open, s
         if (p.result) result = p.result;
         if (p.threadId) threadId = p.threadId;
       },
+    }).catch((e) => {
+      /* stopped: the thread it opened would keep its sandbox */
+      if (!resume && threadId) hopliteArchive(threadId).catch(() => {});
+      throw e;
     });
     if (!result || result.error || result.failure || num(result.exit_code, code) !== 0) {
       /* a failed run still opened a thread (and a sandbox): archived, or each retry leaves one behind */

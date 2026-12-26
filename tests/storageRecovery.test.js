@@ -81,6 +81,18 @@ describe("a failed load never becomes an overwrite", () => {
     expect(back.chats.map((c) => c.id)).toEqual(["r"]);
   });
 
+  it("a save that breaks halfway leaves what was stored as it was", async () => {
+    await saveData(state());
+    /* no id is no key: the store refuses it after the old chats were cleared or deleted */
+    const broken = { ...structuredClone(emptyData), username: "New", chats: [{ id: "n", kind: "character", messages: [] }, { kind: "character", messages: [] }] };
+    await expect(saveData(broken)).rejects.toThrow();
+    await expect(saveData(broken, { replace: true })).rejects.toThrow();
+    resetStorageForTests();
+    const back = await loadData();
+    expect(back.username).toBe("Ana");
+    expect(back.chats.map((c) => c.id)).toEqual(["x"]);
+  });
+
   it("opens the database again when the browser closed it", async () => {
     await saveData(state());
     (await openDb()).close();

@@ -34,7 +34,7 @@ if (process.platform === "win32") app.setAppUserModelId(bridgeMode ? "com.nova.r
    "synthesis-failed"). Needs speech-dispatcher and a voice such as espeak-ng. */
 if (process.platform === "linux") app.commandLine.appendSwitch("enable-speech-dispatcher");
 const NOVA_DIR = packed ? path.join(__dirname, "nova") : path.join(ROOT, "dist");
-const ICON = path.join(NOVA_DIR, "icon-512.png");
+const ICON = path.join(NOVA_DIR, process.platform === "win32" ? "icon.ico" : "icon-512.png");
 const PORT = Number(process.env.NOVA_DESKTOP_PORT) || 47615;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 /* Windows: no system title bar. The window is frameless (Windows 11 rounds
@@ -181,7 +181,7 @@ const SKIN_ICONS = ["nova", "minimal", "aero", "holo"];
 const ENTRIES = ["nova.desktop", "nova-bridge.desktop"];
 function skinIcon(skin, window) {
   const id = SKIN_ICONS.includes(skin) ? skin : "nova";
-  const file = path.join(NOVA_DIR, "icons", `${id}.png`);
+  const file = id === "nova" ? ICON : path.join(NOVA_DIR, "icons", `${id}.png`);
   if (fs.existsSync(file)) window?.setIcon?.(file);
   if (process.platform !== "linux" || !app.isPackaged) return;
   const userEntries = path.join(process.env.XDG_DATA_HOME || path.join(app.getPath("home"), ".local", "share"), "applications");
@@ -321,7 +321,7 @@ else {
       height: 820,
       minWidth: 360,
       minHeight: 520,
-      backgroundColor: "#131313",
+      backgroundColor: "#0d0e0f",
       title: "Nova",
       icon: ICON,
       autoHideMenuBar: true,

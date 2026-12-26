@@ -61,10 +61,12 @@ export function createDeviceAccess(file, now = Date.now) {
       if (isBlocked(digest, address)) throw fail("This device is blocked in the Bridge window.", 403);
       const existing = approved.find(d => d.hash === digest) || [...requests.values()].find(d => d.hash === digest);
       if (existing) return publicRecord(existing);
-      /* per address, for the network; this computer is held by the overall cap */
-      const rate = attempts.get(address) || { count: 0, until: now() + 60000 };
-      if ((address !== "localhost" && rate.count >= 5) || requests.size >= 20 || attempts.size >= 1000 || approved.length >= 100) throw fail("Too many device requests. Try again later.", 429);
-      rate.count++; attempts.set(address, rate);
+      /* per address, and on this computer per website: no page may flood the window */
+      const web = address === "localhost" && !auto && /^https?:/.test(origin || "");
+      const key = web ? origin : address;
+      const rate = attempts.get(key) || { count: 0, until: now() + 60000 };
+      if (((address !== "localhost" || web) && rate.count >= 5) || requests.size >= 20 || attempts.size >= 1000 || approved.length >= 100) throw fail("Too many device requests. Try again later.", 429);
+      rate.count++; attempts.set(key, rate);
       const request = { id: crypto.randomUUID(), hash: digest, name: String(name || "Nova device").slice(0, 60), address, origin: origin || "Local client", net, code: String(crypto.randomInt(100000, 1000000)), status: "pending", expiresAt: now() + TTL };
       if (auto) {
         const { expiresAt, ...record } = request;

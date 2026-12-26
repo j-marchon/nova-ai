@@ -86,25 +86,25 @@ export function TxRow({ ctx, tx }) {
     <>
       <PhoneAvatar src={other.key ? ctx.avatarOf?.(other.key) : null} name={other.name} size={40} />
       <span className="flex-1 min-w-0 leading-tight">
-        <span className="block text-sm font-medium text-zinc-100 truncate">{other.name}</span>
-        <span className="block text-xs text-zinc-500 truncate" data-tx-sub="">
-          {tx.category && <span className="mr-1 px-1.5 rounded-full text-[10px] font-medium uppercase tracking-wide text-zinc-200 bg-[var(--nv-control)] border border-[var(--nv-line)]" data-category={tx.category}>{tx.category}</span>}
+        <span className="block text-[15px] font-medium text-zinc-100 truncate">{other.name}</span>
+        <span className="block text-[13px] text-zinc-500 truncate" data-tx-sub="">
+          {tx.category && <span className="mr-1.5 px-1.5 rounded-full text-[11px] capitalize text-zinc-200 bg-[var(--nv-control)]" data-category={tx.category}>{tx.category}</span>}
           {[source, tx.note].filter(Boolean).join(" · ") || (tx.category ? "" : sub)}
         </span>
       </span>
       <span className="shrink-0 text-right leading-tight">
-        <span className="block text-sm font-semibold tabular-nums" style={{ color: sent ? SENT : RECEIVED }} data-amount="">
+        <span className="block text-[15px] font-semibold tabular-nums" style={{ color: sent ? SENT : RECEIVED }} data-amount="">
           {sent ? "−" : "+"}{cash(tx.amount)}
         </span>
         {age && <span className="block text-xs text-zinc-500 tabular-nums">{age}</span>}
       </span>
     </>
   );
-  const cls = "w-full flex items-center gap-3 px-4 py-2.5 min-h-[56px] min-w-0 text-left";
+  const cls = "w-full flex items-center gap-3 px-4 py-2.5 min-h-[64px] min-w-0 text-left";
   return (
     <div role="listitem" data-tx={tx.id} data-kind={sent ? "sent" : "received"}>
       {story ? (
-        <button type="button" onClick={() => openAccount(ctx, other.key)} aria-label={`${other.name}, ${sent ? "sent" : "received"} ${cash(tx.amount)}`} className={`${cls} hover:bg-[var(--nv-control)]`}>{body}</button>
+        <button type="button" onClick={() => openAccount(ctx, other.key)} aria-label={`${other.name}, ${sent ? "sent" : "received"} ${cash(tx.amount)}`} className={`nv-phone-row ${cls}`}>{body}</button>
       ) : <div className={cls}>{body}</div>}
     </div>
   );
@@ -121,17 +121,12 @@ function BankHome({ ctx }) {
   return (
     <div>
       <section className="px-5 pt-6 pb-5 text-center" aria-label="Balance">
-        <p className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">Balance</p>
-        <p className="mt-1 text-4xl font-bold text-zinc-100 tabular-nums truncate" data-testid="bank-balance">{moneyIn(ctx)(balance)}</p>
-        <button
-          type="button"
-          onClick={() => ctx.open({ app: "bank", pick: true })}
-          className="mt-4 h-11 px-6 rounded-full inline-flex items-center justify-center gap-2 text-sm font-medium text-white"
-          style={{ backgroundImage: "linear-gradient(140deg, #c084fc, #7c3aed)", backgroundColor: "#7c3aed" }}
-        >
-          <Send size={15} aria-hidden /> Send money
-        </button>
-        <div role="radiogroup" aria-label="Currency" className="mt-3 inline-flex p-0.5 rounded-full bg-[var(--nv-control)] border border-[var(--nv-line)]">
+        <p className="nv-label">Balance</p>
+        <p className="nv-wide mt-1 text-4xl text-zinc-100 tabular-nums truncate" data-testid="bank-balance">{moneyIn(ctx)(balance)}</p>
+        <Button type="button" variant="primary" icon={Send} onClick={() => ctx.open({ app: "bank", pick: true })} className="mt-4 px-6">
+          Send money
+        </Button>
+        <div role="radiogroup" aria-label="Currency" className="mx-auto mt-3 flex w-fit p-0.5 rounded-xl bg-[var(--nv-control)]">
           {CURRENCIES.map((c) => {
             const on = currencyOf(ctx) === c.id;
             return (
@@ -141,8 +136,7 @@ function BankHome({ ctx }) {
                 role="radio"
                 aria-checked={on}
                 onClick={() => !on && ctx.onSettings?.({ bankCurrency: c.id })}
-                className={`h-8 px-3.5 rounded-full text-xs font-medium ${on ? "text-white" : "text-zinc-400"}`}
-                style={on ? { background: "#7c3aed" } : undefined}
+                className={`h-10 px-4 text-[13px] font-medium ${on ? "bg-[var(--nv-s3)] text-zinc-100" : "text-zinc-400"}`}
                 data-currency={c.id}
               >
                 {c.label}
@@ -160,10 +154,10 @@ function BankHome({ ctx }) {
             aria-selected={filter === id}
             onClick={() => setFilter(id)}
             data-filter={id}
-            className={`relative flex-1 min-w-0 h-11 text-sm truncate ${filter === id ? "font-semibold text-zinc-100" : "text-zinc-500"}`}
+            className={`relative flex-1 min-w-0 h-11 text-[15px] truncate ${filter === id ? "font-semibold text-zinc-100" : "text-zinc-500"}`}
           >
             {label}
-            {filter === id && <span aria-hidden className="absolute bottom-0 left-1/2 -translate-x-1/2 w-12 h-[3px] rounded-full" style={{ background: "#7c3aed" }} />}
+            {filter === id && <span aria-hidden className="absolute bottom-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full bg-[var(--nv-key)]" />}
           </button>
         ))}
       </div>
@@ -209,14 +203,14 @@ function PickContact({ ctx }) {
   return (
     <div>
       <div className="px-4 pt-3 pb-2">
-        <label className="flex items-center gap-2 h-10 px-4 rounded-full bg-[var(--nv-control)] border border-[var(--nv-line)] focus-within:border-[var(--nv-ink)]">
+        <label className="flex items-center gap-2 h-10 px-4 rounded-full bg-[var(--nv-control)] border border-[var(--nv-line)] focus-within:border-[var(--nv-key)]">
           <Search size={15} className="shrink-0 text-zinc-500" aria-hidden />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search"
             aria-label="Search contacts"
-            className="flex-1 min-w-0 bg-transparent text-sm text-zinc-100 placeholder-zinc-500 outline-none"
+            className="flex-1 min-w-0 bg-transparent text-[15px] text-zinc-100 placeholder-zinc-500 outline-none"
           />
         </label>
       </div>
@@ -227,13 +221,13 @@ function PickContact({ ctx }) {
               <button
                 type="button"
                 onClick={() => ctx.replace({ app: "bank", to: p.key })}
-                className="w-full flex items-center gap-3 px-4 py-2.5 min-h-[56px] text-left hover:bg-[var(--nv-control)]"
+                className="nv-phone-row w-full flex items-center gap-3 px-4 py-2.5 min-h-[56px] text-left"
                 data-contact={p.key}
               >
                 <PhoneAvatar src={ctx.avatarOf?.(p.key)} name={p.name} size={40} />
                 <div className="min-w-0 flex-1 leading-tight">
-                  <p className="text-sm font-medium text-zinc-100 truncate">{p.name}</p>
-                  {p.handle && <p className="text-xs text-zinc-500 truncate">@{p.handle}</p>}
+                  <p className="text-[15px] font-medium text-zinc-100 truncate">{p.name}</p>
+                  {p.handle && <p className="text-[13px] text-zinc-500 truncate">@{p.handle}</p>}
                 </div>
               </button>
             </div>
@@ -272,7 +266,7 @@ function SendTo({ ctx, to }) {
         <PhoneAvatar src={ctx.avatarOf?.(to)} name={name} size={44} />
         <div className="min-w-0 flex-1 leading-tight">
           <p className="text-xs text-zinc-500">Send to</p>
-          <p className="text-sm font-semibold text-zinc-100 truncate">{name}</p>
+          <p className="text-[15px] font-semibold text-zinc-100 truncate">{name}</p>
         </div>
       </div>
       <div>
@@ -285,19 +279,13 @@ function SendTo({ ctx, to }) {
             aria-label="Amount"
             enterKeyHint="send"
             aria-invalid={over}
-            className="flex-1 min-w-0 h-12 px-4 rounded-2xl bg-[var(--nv-control)] border border-[var(--nv-line)] text-2xl font-semibold tabular-nums text-zinc-100 placeholder-zinc-500 outline-none focus:border-[var(--nv-ink)]"
+            className="flex-1 min-w-0 h-12 px-4 rounded-2xl bg-[var(--nv-control)] border border-[var(--nv-line)] text-2xl font-semibold tabular-nums text-zinc-100 placeholder-zinc-500 outline-none focus:border-[var(--nv-key)]"
           />
-          <button
-            type="button"
-            onClick={send}
-            disabled={!can}
-            className="h-12 px-5 shrink-0 rounded-2xl inline-flex items-center gap-1.5 text-sm font-semibold text-white disabled:opacity-40"
-            style={{ backgroundImage: "linear-gradient(140deg, #c084fc, #7c3aed)", backgroundColor: "#7c3aed" }}
-          >
-            <Send size={15} aria-hidden /> Send
-          </button>
+          <Button type="button" variant="primary" icon={Send} onClick={send} disabled={!can} className="h-12 px-5 shrink-0">
+            Send
+          </Button>
         </div>
-        <p className="mt-1.5 px-1 text-xs text-zinc-400 truncate" aria-live="polite" data-testid="bank-remaining">
+        <p className="mt-1.5 px-1 text-[13px] text-zinc-400 truncate" aria-live="polite" data-testid="bank-remaining">
           Balance after: <span className="tabular-nums text-zinc-200">{cash(balance - amount)}</span>
         </p>
       </div>
@@ -309,7 +297,7 @@ function SendTo({ ctx, to }) {
           maxLength={NOTE_MAX}
           placeholder="Note (optional)"
           aria-label="Note"
-          className="w-full h-10 px-4 rounded-full bg-[var(--nv-control)] border border-[var(--nv-line)] text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-[var(--nv-ink)]"
+          className="w-full h-10 px-4 rounded-full bg-[var(--nv-control)] border border-[var(--nv-line)] text-[15px] text-zinc-100 placeholder-zinc-500 outline-none focus:border-[var(--nv-key)]"
         />
       </label>
       {shownError && (
@@ -328,12 +316,12 @@ function Sent({ ctx, done }) {
   useLayoutEffect(() => { enter(box.current, { y: 12, scale: 0.96, duration: MOTION.feedback }); }, []);
   return (
     <div ref={box} role="status" className="px-6 pt-10 pb-8 flex flex-col items-center text-center" data-testid="bank-sent">
-      <span className="w-14 h-14 rounded-full flex items-center justify-center text-white" style={{ backgroundImage: "linear-gradient(140deg, #4ade80, #059669)", backgroundColor: "#059669" }}>
+      <span className="w-14 h-14 rounded-full flex items-center justify-center bg-[var(--nv-control)]" style={{ color: RECEIVED }}>
         <Check size={26} aria-hidden />
       </span>
       <p className="mt-4 text-base font-semibold text-zinc-100">Sent {moneyIn(ctx)(done.amount)}</p>
-      <p className="mt-1 text-sm text-zinc-400 truncate max-w-full">to {done.name}</p>
-      <Button type="button" onClick={() => ctx.back()} className="mt-6 px-6 text-zinc-200 border border-[var(--nv-line)]">
+      <p className="mt-1 text-[15px] text-zinc-400 truncate max-w-full">to {done.name}</p>
+      <Button type="button" variant="secondary" onClick={() => ctx.back()} className="mt-6 px-6">
         Done
       </Button>
     </div>

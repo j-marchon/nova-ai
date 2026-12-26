@@ -1,5 +1,6 @@
 import { installActionFeedback } from "./actions.js";
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { lightPass, pageSlide } from "./effects.js";
 import { enter, gsap, MOTION, pop, respond, motionMode, onMotionChange, set, setMotionPreference, settleMotion, skinEntryOf, stop, track, tween } from "./runtime.js";
 
 export function useMotionValue(ref, vars, deps) {
@@ -17,51 +18,21 @@ export function useStage(value, order = []) {
     if (previous.current === value) return;
     const direction = order.indexOf(value) < order.indexOf(previous.current) ? -1 : 1;
     previous.current = value;
-    const target = ref.current;
-    stop(target); enter(target, { x: direction * 28, y: 0, scale: .985 });
-    return () => stop(target);
+    pageSlide(ref.current, { back: direction < 0 });
   }, [value]);
+  useLayoutEffect(() => { const target = ref.current; return () => stop(target); }, []);
   return ref;
 }
 
 // Each kind of surface arrives in its own way; a skin may restyle it.
 function entryOf(el, delay) { return skinEntryOf(el, standardEntryOf(el, delay)); }
 function standardEntryOf(el, delay) {
-  if (el.matches(".nv-dock")) return { y: 24, scale: 1, delay, duration: .8, ease: "expo.out" };
-  if (el.matches(".nv-popup")) return { y: -8, scale: .9, delay, duration: .36, ease: MOTION.spring, origin: "50% 0%" };
-  if (el.matches(".nv-chip,.nv-pop")) return { y: 6, scale: .8, delay, duration: .45, ease: MOTION.spring };
-  if (el.matches(".nv-tile")) return { y: 16, scale: .97, delay, duration: .7, ease: MOTION.spring };
-  if (el.matches(".nv-bubble")) return { y: 14, scale: .985, delay, duration: .6, ease: "expo.out", origin: "50% 100%" };
-  if (el.matches(".nv-slide-left")) return { x: -28, y: 0, delay };
-  if (el.matches(".nv-slide-right,.nv-screen")) return { x: 32, y: 0, scale: .985, delay };
-  if (el.matches(".nv-fade")) return { y: 0, delay, duration: .3 };
-  return { y: 14, scale: 1, delay, duration: .7 };
-}
-
-// A hairline draws itself across from its start, like the trailer's rules.
-function drawLine(el, delay = 0) {
-  if (motionMode() === "off" || document.visibilityState === "hidden") return;
-  if (motionMode() !== "full") return enter(el, { y: 0, duration: .2 });
-  const vertical = el.offsetHeight > el.offsetWidth;
-  set(el, vertical ? { scaleY: 0, transformOrigin: "50% 0%" } : { scaleX: 0, transformOrigin: "0% 50%" });
-  tween(el, { ...(vertical ? { scaleY: 1 } : { scaleX: 1 }), duration: 1.1, delay: delay + .05, ease: "expo.inOut", clearProps: "transform,transformOrigin" });
-}
-
-// A line of type rises out of its own baseline (the parent clips it).
-function revealText(el, delay = 0) {
-  if (motionMode() === "off" || document.visibilityState === "hidden") return;
-  if (motionMode() !== "full") return enter(el, { y: 0, duration: .2 });
-  set(el, { yPercent: 105, opacity: 1 });
-  tween(el, { yPercent: 0, duration: .9, delay, ease: "expo.out", clearProps: "transform" });
-}
-
-// Sheets rise from the bottom on phones and zoom in as dialogs on wide screens;
-// their first rows follow in a short cascade.
-function arriveSheet(el) {
-  enter(el, { y: 0, scale: .92, duration: .48, ease: "expo.out" });
-  if (motionMode() !== "full") return;
-  const rows = [...(el.querySelector(".nv-sheet-body")?.firstElementChild?.children || [])].slice(0, 8);
-  rows.forEach((row, n) => { if (!row.matches(".nv-tile,.nv-rise")) enter(row, { y: 12, delay: .06 + n * .035, duration: .4 }); });
+  if (el.matches(".nv-sheet")) return { y: 0, scale: .96, duration: .22 };
+  if (el.matches(".nv-screen")) return { x: 24, y: 0, duration: MOTION.transition, ease: MOTION.drawer };
+  if (el.matches(".nv-popup")) return { y: 0, scale: .96, duration: .16, origin: "50% 100%" };
+  if (el.matches(".nv-chip,.nv-pop")) return { y: 0, scale: .96, delay, duration: .16 };
+  if (el.matches(".nv-fade")) return { y: 0, delay, duration: MOTION.feedback };
+  return { y: 8, delay, duration: .22 };
 }
 
 // Observes only element insertion and animation markers, never streamed text.
@@ -74,7 +45,10 @@ export function useMotionRoot(ref, preference = "full") {
     const seen = new WeakSet();
     const loops = new Map();
     const owned = new Set();
-    const entry = ".nv-draw,.nv-reveal,.nv-page,.nv-rise,.nv-tile,.nv-bubble,.nv-fade,.nv-sheet,.nv-screen,.nv-pop,.nv-slide-left,.nv-slide-right,.nv-dock,.nv-popup,.nv-attachment,.nv-media-entry,.nv-chip,.nv-scope-label";
+    const entry = ".nv-rise,.nv-tile,.nv-bubble,.nv-fade,.nv-sheet,.nv-screen,.nv-pop,.nv-popup,.nv-attachment,.nv-media-entry,.nv-chip,.nv-scope-label";
+    /* what brings a whole page with it: its parts are simply there, the shell
+       moves the page as one */
+    const whole = ".nv-tab,.nv-page-wrap,.nv-chat-root";
     const looping = ".nv-spin,.nv-pulse,.nv-breathe,.nv-think,.nv-wait,.nv-shimmer,.nv-caret,.nv-skel";
     const kids = el => el.matches(".nv-think,.nv-wait") ? el.children : el;
     const visible = (el) => el.isConnected && !el.closest('[style*="display: none"],[hidden]');
@@ -89,14 +63,12 @@ export function useMotionRoot(ref, preference = "full") {
       }
       // Waiting for the first token: dots breathe one after another, no lift.
       else if (el.matches(".nv-wait")) t = gsap.fromTo(el.children, { scale: .55, opacity: .2 }, { scale: 1, opacity: .85, duration: .9, stagger: .3, yoyo: true, repeat: -1, ease: "sine.inOut" });
-      // A soft light travelling across the activity words.
-      else if (el.matches(".nv-shimmer")) t = gsap.fromTo(el, { backgroundPosition: "100% 0" }, { backgroundPosition: "-100% 0", duration: 2.6, repeat: -1, ease: "none" });
       // Caret at the tip of the streaming text: a hard blink.
       else if (el.matches(".nv-caret")) t = gsap.fromTo(el, { opacity: 1 }, { opacity: 0, duration: .01, delay: .5, repeat: -1, repeatDelay: .5, ease: "none" });
       else if (el.matches(".nv-skel")) {
         const bar = el.querySelector(".nv-skel-bar");
         if (bar) t = gsap.fromTo(bar, { xPercent: -100 }, { xPercent: 100, duration: 1.3, repeat: -1, ease: "power1.inOut" });
-      } else t = gsap.to(el, { opacity: .45, duration: .65, yoyo: true, repeat: -1 });
+      } else t = gsap.to(el, { opacity: .45, duration: .65, yoyo: true, repeat: -1, ease: "sine.inOut" });
       if (t) { loops.set(el, t); track(t); }
     };
     const refreshLoop = (el) => {
@@ -114,24 +86,21 @@ export function useMotionRoot(ref, preference = "full") {
       /* rows drawn in place (older messages above a long chat): already seen, no entry */
       if (node.closest("[data-motion-hold]")) { for (const el of [node, ...node.querySelectorAll(entry)]) seen.add(el); return; }
       if (settling && node.matches(".nv-bubble,[data-chat-message]")) { for (const el of [node, ...node.querySelectorAll(entry)]) seen.add(el); return; }
-      const mountingChat = node.matches(".nv-chat-root") || !!node.querySelector(".nv-chat-root");
       const elements = [node, ...node.querySelectorAll(`${entry},${looping}`)];
+      /* nothing arrives on the first render, with a page, or in a long list,
+         except a pop-up or full screen of its own */
+      const still = initial || node.matches(whole) || !!node.querySelector(whole) || elements.length > 9;
+      if (!still) for (const el of node.matches("[data-await]") ? [node] : node.querySelectorAll("[data-await]")) lightPass(el);
       let i = 0;
       for (const el of elements) {
         if (seen.has(el)) continue;
         seen.add(el);
         if (el.matches(looping)) { owned.add(el); playLoop(el); }
-        // Existing transcript is already visible; only new messages enter.
-        if (el.matches(entry) && visible(el) && !((initial || mountingChat) && el.closest("[id^='msg-']"))) {
-          if (el.closest("[data-motion-list]")) continue;
-          if (el.parentElement?.closest(entry) && !el.matches(".nv-tile,.nv-rise,.nv-draw,.nv-reveal")) continue;
-          owned.add(el);
-          const delay = Math.min(i++ * MOTION.stagger, MOTION.staggerCap);
-          if (el.matches(".nv-sheet")) { arriveSheet(el); continue; }
-          if (el.matches(".nv-draw")) { drawLine(el, delay); continue; }
-          if (el.matches(".nv-reveal")) { revealText(el, delay); continue; }
-          enter(el, entryOf(el, delay));
-        }
+        if (!el.matches(entry) || (still && (initial || !el.matches(".nv-sheet,.nv-screen"))) || !visible(el)) continue;
+        /* one thing arrives, not the thing and everything in it */
+        if (el.closest("[data-motion-list]") || el.parentElement?.closest(entry)) continue;
+        owned.add(el);
+        enter(el, entryOf(el, Math.min(i++ * MOTION.stagger, MOTION.staggerCap)));
       }
     };
     scan(root, true);
@@ -141,7 +110,7 @@ export function useMotionRoot(ref, preference = "full") {
       for (const record of records) {
         if (record.target.nodeType === 1 && !record.target.closest('[data-motion-ghost],.nv-msg,.nv-msg-edit,[contenteditable="true"]')) {
           const control = record.target.closest('button,[data-motion-state],[role="status"],[role="alert"]');
-          if (control && ((record.type === "childList" && record.addedNodes.length) || ["aria-pressed", "aria-selected", "aria-busy", "data-motion-state"].includes(record.attributeName))) responses.add(control);
+          if (control && ((record.type === "childList" && [...record.addedNodes].some((n) => !n.dataset?.motionGhost)) || ["aria-pressed", "aria-selected", "aria-busy", "data-motion-state"].includes(record.attributeName))) responses.add(control);
         }
         if (record.type === "childList") {
           for (const node of record.addedNodes) scan(node);
@@ -155,21 +124,23 @@ export function useMotionRoot(ref, preference = "full") {
           const el = record.target, child = el.firstElementChild;
           if (!child) continue;
           owned.add(child); stop(child);
-          if (el.dataset.open === "1") { el.style.gridTemplateRows = ""; enter(child, { y: 10, duration: .32 }); }
+          if (el.dataset.open === "1") { el.style.gridTemplateRows = ""; enter(child, { y: 6, duration: .22 }); }
           else {
             el.style.gridTemplateRows = "1fr";
-            tween(child, { opacity: 0, y: -6, duration: .12, onComplete: () => { el.style.gridTemplateRows = ""; set(child, { clearProps: "opacity,transform" }); } });
+            tween(child, { opacity: 0, y: -4, duration: .12, onComplete: () => { el.style.gridTemplateRows = ""; set(child, { clearProps: "opacity,transform" }); } });
           }
         } else if (record.attributeName === "data-open" && record.target.matches(".nv-chevron")) {
           const el = record.target;
           owned.add(el);
-          tween(el, { rotation: el.dataset.open === "1" ? Number(el.dataset.angle || 180) : 0, duration: .45, ease: "expo.out" });
+          tween(el, { rotation: el.dataset.open === "1" ? Number(el.dataset.angle || 180) : 0, duration: MOTION.feedback });
         } else if (record.attributeName === "aria-checked" && record.target.matches('[role="switch"]')) {
           const icon = record.target.querySelector("svg");
-          if (icon && motionMode() === "full") { owned.add(icon); pop(icon, { from: .55, rotation: record.target.getAttribute("aria-checked") === "true" ? -20 : 20 }); }
+          if (icon && motionMode() === "full") { owned.add(icon); pop(icon); }
         } else if (record.attributeName === "aria-checked" && record.target.matches('[role="radio"]') && record.target.getAttribute("aria-checked") === "true") {
           const mark = record.target.querySelector("svg") || record.target.querySelector("span");
-          if (mark && motionMode() === "full") { owned.add(mark); pop(mark, { from: .75, y: 3, duration: .45 }); }
+          if (mark && motionMode() === "full") { owned.add(mark); pop(mark); }
+        } else if (record.attributeName === "data-await" && record.target.hasAttribute("data-await")) {
+          lightPass(record.target);
         } else if (record.attributeName === "class") {
           const el = record.target;
           if (el.matches(looping) || loops.has(el)) { owned.add(el); refreshLoop(el); }
@@ -183,7 +154,7 @@ export function useMotionRoot(ref, preference = "full") {
         else if (control.matches('button,[data-motion-state],[role="status"],[role="alert"]')) { owned.add(control); respond(control); }
       }
     });
-    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "data-open", "aria-checked", "aria-pressed", "aria-selected", "aria-busy", "data-motion-state"] });
+    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "data-open", "aria-checked", "aria-pressed", "aria-selected", "aria-busy", "data-motion-state", "data-await"] });
     const refresh = () => {
       for (const [el, t] of loops) {
         t.kill();

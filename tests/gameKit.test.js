@@ -130,7 +130,8 @@ describe("themes", () => {
     await g.settle();
     expect(g.sent.some((m) => m.type === "error")).toBe(false);
     expect(g.window.got.length).toBeGreaterThanOrEqual(25);
-    for (const [name, applied, textured] of g.window.got) { expect(applied).toBe(name); expect(textured).toBe(true); }
+    /* "nova" is the app's own plain page; every other world has its textures */
+    for (const [name, applied, textured] of g.window.got) { expect(applied).toBe(name); expect(textured).toBe(name !== "nova"); }
     expect(g.window.alias).toEqual(["sensual", "cozy", "chic", "gaming", "antique", "realistic", "nova"]);
   });
 

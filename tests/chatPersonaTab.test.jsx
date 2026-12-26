@@ -26,7 +26,7 @@ const flush = async () => {
 const wait = async (ms) => { await act(async () => { await new Promise((r) => setTimeout(r, ms)); }); await flush(); };
 const buttons = () => [...document.querySelectorAll("button")];
 const byLabel = (label) => document.querySelector(`[aria-label="${label}"]`);
-const row = (name) => buttons().find((b) => b.hasAttribute("aria-pressed") && b.closest("[data-inverted], .nv-glass") && b.textContent.startsWith(name));
+const row = (name) => buttons().find((b) => b.hasAttribute("aria-pressed") && b.closest(".nv-choice") && b.textContent.startsWith(name));
 const click = async (el) => { expect(el, "element to click").toBeTruthy(); await act(async () => el.click()); await flush(); };
 const type = async (el, value) => {
   const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set;
@@ -107,14 +107,15 @@ describe("chat Persona tab", () => {
   });
 
   it("Edit opens the persona form over the sheet and comes back to it, edit applied and still selected", async () => {
+    const nameBox = (v) => [...document.querySelectorAll("input")].find((i) => i.value === v);
     await click(row("Edda"));
     await click(byLabel("Edit Edda"));
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Edit persona"));
-    const name = [...document.querySelectorAll("input")].find((i) => i.value === "Edda");
+    await vi.waitFor(() => expect(nameBox("Edda")).toBeTruthy());
+    const name = nameBox("Edda");
     await type(name, "Edda Vane");
     await click(buttons().filter((b) => b.textContent.trim() === "Save").at(-1));
     await wait(400);
-    expect(document.body.textContent).not.toContain("Edit persona");
+    expect(nameBox("Edda Vane")).toBeFalsy();
     expect(host.querySelector(".nv-chat-root")).not.toBeNull();
     expect(row("Edda Vane").getAttribute("aria-pressed")).toBe("true");
     const d = await saved();
@@ -123,10 +124,10 @@ describe("chat Persona tab", () => {
 
     /* closing without saving comes back too, nothing changed */
     await click(byLabel("Edit Bram"));
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Edit persona"));
+    await vi.waitFor(() => expect(nameBox("Bram")).toBeTruthy());
     await click([...document.querySelectorAll('[aria-label="Close"]')].at(-1));
     await wait(400);
-    expect(document.body.textContent).not.toContain("Edit persona");
+    expect(nameBox("Bram")).toBeFalsy();
     expect(row("Bram")).toBeTruthy();
     expect(row("Edda Vane").getAttribute("aria-pressed")).toBe("true");
   });

@@ -11,8 +11,9 @@ const rules = tavernRegex([
 ], "display");
 
 describe("display regex", () => {
-  it("keeps only enabled display-only scripts", () => {
-    expect(rules.map((r) => r.name)).toEqual(["Color", "Bars"]);
+  it("keeps display-only scripts, and never runs a switched-off one", () => {
+    expect(rules.map((r) => [r.name, !!r.disabled])).toEqual([["Color", false], ["Bars", false], ["Off", true]]);
+    expect(displaySource("a cat", rules, "assistant", 0)).toBe("a cat");
   });
 
   it("colours dialogue and keeps Nova's action styling", () => {

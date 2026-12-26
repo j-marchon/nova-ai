@@ -295,6 +295,8 @@ export function sceneWindow(history, scene) {
 export function cleanNote(text) {
   return String(text || "")
     .replace(/<(think|thinking|thought)>[\s\S]*?<\/\1>/gi, "")
+    /* cut off while still thinking: all of it is thinking */
+    .replace(/<(think|thinking|thought)>[\s\S]*$/i, "")
     .replace(/```[a-z]*\n?/gi, "")
     .replace(/^\s*#+\s*(updated )?(memory|notes|scene|tracker)[^\n]*\n/i, "")
     /* the tracker as it would appear in a reply: wrapper and label dropped */
@@ -397,6 +399,18 @@ export function parseWorldNote(text) {
   const happening = QUIET.test(h.replace(/^["']|["']$/g, "")) ? "" : h;
   return { when, place, weather, here, elsewhere, happening };
 }
+
+/* lower case letters and digits only, without a leading "the" */
+export const norm = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim().replace(/^the /, "");
+export const firstName = (name) => norm(name).split(" ")[0] || "";
+
+/* a note names someone, by the full name or the first */
+export const mentions = (text, name) => {
+  const t = ` ${norm(text)} `;
+  const full = norm(name);
+  const first = firstName(name);
+  return !!full && (t.includes(` ${full} `) || (first.length > 2 && t.includes(` ${first} `)));
+};
 
 /* ---------- the world log ---------- */
 

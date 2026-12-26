@@ -1,9 +1,12 @@
 import { providerFetch } from "../lib/providerTransport.js";
-import { MotionList } from "./motion/MotionList.jsx";
-import { Fragment, useEffect, useRef, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, CircleHelp, ExternalLink, Pencil, Plus, RefreshCw, Search, Server, X, Zap } from "lucide-react";
-import { AccBtn, Button, ConfirmDelete, Field, Modal, Segmented, TextArea, TextInput, SwapIcon } from "./ui.jsx";
+import { useEffect, useRef, useState } from "react";
+import { ChevronLeft, CircleHelp, ExternalLink, Eye, EyeOff, Plus, RefreshCw, Search, Zap } from "lucide-react";
+import { DeleteRow } from "./DeleteRow.jsx";
+import { AccBtn, Block, Button, Field, Modal, Row, Segmented, TextArea, TextInput } from "./ui.jsx";
+import { Disclosure } from "./motion/Disclosure.jsx";
+import { Fold } from "./SettingRows.jsx";
 import { fetchProviderModels, textTemplateOf } from "../lib/api.js";
+import { localName } from "../lib/localServer.js";
 import { findBridgeOnce, findKobold, healthOf, pageHost, probe } from "../lib/bridgeFind.js";
 import { LocalServerCard, SetupSteps, useLocalServer, useLocalServers } from "./LocalServer.jsx";
 import { SUBSCRIPTION_PROVIDERS } from "../lib/subBridge.js";
@@ -13,19 +16,28 @@ import {
   newProvider, patchProvider, presetForKey, presetForUrl, presetOf,
 } from "../lib/providers.js";
 
-/* ---------- the Providers tab ----------
+/* ---------- the providers ----------
 
    Where replies come from, apart from which model writes them. A list of the
    saved providers to set up (tap one to edit it); which one the chat uses
-   is picked in the Model tab, next to its models. Below it, a button opens
+   is picked with its models, in the model picker. Below it, a button opens
    the list of services to add, any of them as often as you like, or a
    Custom address. */
 
 const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
 const maskKey = (k) => (!k ? "" : k.length <= 10 ? "••••" : `${k.slice(0, 6)}…${k.slice(-4)}`);
 
-/* `bridgeCard`: Nova Bridge's own card above the list (Settings shows it on
-   its own tab instead) */
+/* An address as it is saved: typed without a scheme it gets http for your own
+   network, https for anywhere else. "" when it is no address. */
+export function addressOf(text) {
+  const t = String(text || "").trim();
+  if (!t) return "";
+  const url = /^https?:\/\//i.test(t) ? t : `${isPrivateBase(`http://${t}`) ? "http" : "https"}://${t}`;
+  try { new URL(url); return url; } catch { return ""; }
+}
+
+/* `bridgeCard`: Nova Bridge's own card above the list (Settings shows it in
+   a frame of its own instead) */
 export function ProvidersPanel({ settings, onChange, bridgeCard = true }) {
   "use no memo"; // reads the local server cache while drawing (useLocalServers)
   const list = settings.providers || [];
@@ -51,67 +63,44 @@ export function ProvidersPanel({ settings, onChange, bridgeCard = true }) {
   useLocalServers();
 
   return (
-    <div className="space-y-3">
-      {bridgeCard && <NovaBridgeCard settings={settings} onChange={onChange} />}
-      <div className="p-4 rounded-3xl nv-glass space-y-2">
-        <p className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">Your providers</p>
-        {list.length === 0 && <p className="text-xs text-zinc-500 py-2">No providers yet. Add one below to start chatting.</p>}
-        <MotionList className="space-y-2">{list.map((p) => {
+    <>
+      {bridgeCard && <Block><NovaBridgeCard settings={settings} onChange={onChange} /></Block>}
+      <Block title="Providers">
+        {/* Nova Bridge has a card of its own and cannot be edited or removed */}
+        {list.filter((p) => p.preset !== "nova-bridge").map((p) => {
           const on = active?.id === p.id;
           const pre = presetOf(p.preset);
-          const isBridge = p.preset === "nova-bridge";
           const sub = p.preset === "custom"
-            ? `${hostOf(p.base)} · ${p.protocol === "anthropic" ? "Anthropic format" : p.protocol === "text" ? `Text completion · ${textTemplateOf(p).name}` : "OpenAI format"}`
-            : isBridge
-            ? hostOf(p.base)
+            ? `${hostOf(p.base)} · ${p.protocol === "anthropic" ? "Anthropic format" : p.protocol === "text" ? `Text completion · ${textTemplateOf(p).name}` : "Chat completion"}`
             : p.key ? maskKey(p.key) : "No key yet";
+          const name = isLocalProvider(p) ? localName(p) : p.name || pre.name;
           const open = editing?.id === p.id;
-          /* Nova Bridge sets itself up (its card); it cannot be edited or removed */
-          if (isBridge) return (
-            <div key={p.id} className="flex items-center gap-3 pl-3.5 pr-2 py-3 min-h-[60px] rounded-2xl border" style={{ borderColor: "var(--nv-line)" }}>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm text-zinc-100 truncate">{pre.name}</p>
-                <p className="text-[11px] truncate text-zinc-500">{sub}</p>
-              </div>
-              {on && <span className="shrink-0 pr-2 text-[10px] uppercase tracking-wide text-zinc-400">In use</span>}
-            </div>
-          );
           return (
-            <div key={p.id} className="rounded-2xl border" style={{ borderColor: "var(--nv-line)" }}>
-              {/* not a switch: the chat's provider is picked in the Model tab */}
-              <button
-                onClick={() => setEditing(open ? null : { id: p.id, draft: { ...p } })}
-                className={`w-full flex items-center gap-3 pl-3.5 pr-2 py-3 text-left ${open ? "rounded-t-2xl" : "rounded-2xl"}`}
-                aria-expanded={open}
-                aria-label={`${open ? "Close" : "Edit"} ${p.name || pre.name}`}
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm text-zinc-100 truncate">{p.name || pre.name}</p>
-                  <p className={`text-[11px] truncate ${!p.key && p.preset !== "custom" && !isBridge ? "text-zinc-100" : "text-zinc-500"}`}>{sub}</p>
-                </div>
-                {on && <span className="shrink-0 text-[10px] uppercase tracking-wide text-zinc-400">In use</span>}
-                <span className="shrink-0 grid place-items-center w-9 h-9 text-zinc-400"><SwapIcon icon={open ? X : Pencil} size={16} aria-hidden /></span>
-              </button>
-              {open && (
-                <div className="px-3.5 pb-3.5 border-t border-[var(--nv-line)] pt-3">
+            <div key={p.id} className="nv-fold">
+              <Row label={name} sub={sub} value={on ? "In use" : undefined} aria-expanded={open}
+                onClick={() => setEditing(open ? null : { id: p.id, draft: { ...p } })} />
+              <Disclosure open={open}>{open ? (
+                <div className="nv-fold-body">
                   <ProviderForm
                     bridgeLan={settings.bridgeLan}
                     draft={editing.draft}
                     setDraft={(d) => setEditing({ ...editing, draft: d })}
-                    onSave={() => save(editing.draft, false)}
+                    onSave={(entry) => save(entry, false)}
                     onRemove={() => remove(p.id)}
                     onSwitch={null}
                   />
                 </div>
-              )}
+              ) : <div />}</Disclosure>
             </div>
           );
-        })}</MotionList>
-
-        <Button size="lg" icon={Plus} onClick={() => { setEditing(null); setAdding(true); }} className="w-full">
-          Add a provider
-        </Button>
-      </div>
+        })}
+        {list.length ? <Row icon={Plus} label="Add a provider" onClick={() => { setEditing(null); setAdding(true); }} /> : (
+          <div className="nv-set-pad">
+            <p className="nv-set-note">A provider is the service or computer your model runs on.</p>
+            <AccBtn className="justify-self-start" icon={Plus} onClick={() => setAdding(true)}>Add a provider</AccBtn>
+          </div>
+        )}
+      </Block>
 
       {adding && (
         <AddProvider
@@ -121,7 +110,7 @@ export function ProvidersPanel({ settings, onChange, bridgeCard = true }) {
           onClose={() => setAdding(false)}
         />
       )}
-    </div>
+    </>
   );
 }
 
@@ -138,37 +127,26 @@ function AddProvider({ list, bridgeLan, onSave, onClose }) {
   const count = (id) => list.filter((p) => p.preset === id).length;
 
   return (
-    <Modal title={draft ? `Add ${presetOf(draft.preset) === CUSTOM ? (draft.local ? "KoboldCpp" : "a custom address") : presetOf(draft.preset).name}` : "Add a provider"} onClose={onClose}>
+    <Modal title={draft ? `Add ${presetOf(draft.preset) === CUSTOM ? (draft.local ? "a local server" : "a custom address") : presetOf(draft.preset).name}` : "Add a provider"} onClose={onClose}>
       {!draft ? (
-        <div className="space-y-4">
-          {TAG_ORDER.map((tag, i) => {
-            const group = services.filter((p) => p.tag === tag);
-            return (
-              <Fragment key={tag}>
-                {group.length > 0 && (
-                  <div className="space-y-2">
-                    <p className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">{tag}</p>
-                    {group.map((p) => <ServiceRow key={p.id} name={p.name} sub={p.blurb} added={count(p.id)} onClick={() => pick(p.id)} />)}
-                  </div>
-                )}
-                {/* your own computer, right after the recommended one */}
-                {i === 0 && (
-                  <div className="space-y-2">
-                    <p className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">On your computer</p>
-                    <ServiceRow name="KoboldCpp" sub="A model running on your PC, found on your Wi-Fi" added={list.filter((p) => isLocalProvider(p)).length} onClick={() => setDraft(newProvider("custom", { name: "KoboldCpp", base: "", protocol: "text", local: true, instructAuto: true }, list))} />
-                  </div>
-                )}
-              </Fragment>
+        <div className="nv-set-stack">
+          {[...TAG_ORDER.slice(0, 1), "On your computer", ...TAG_ORDER.slice(1), "Anything else"].map((tag) => {
+            const rows = tag === "On your computer"
+              ? [{ id: "local", name: "Local server", sub: "KoboldCpp, LM Studio, Ollama or llama.cpp on your Wi-Fi", added: list.filter((p) => isLocalProvider(p)).length,
+                onClick: () => setDraft(newProvider("custom", { name: "KoboldCpp", base: "", protocol: "text", local: true, instructAuto: true }, list)) }]
+              : tag === "Anything else"
+              ? [{ id: "custom", name: "Custom address", sub: "Any server that speaks like OpenAI or Anthropic", added: count("custom"), onClick: () => pick("custom") }]
+              : services.filter((p) => p.tag === tag).map((p) => ({ id: p.id, name: p.name, sub: p.blurb, added: count(p.id), onClick: () => pick(p.id) }));
+            return rows.length > 0 && (
+              <Block key={tag} title={tag}>
+                {rows.map((r) => <Row key={r.id} label={r.name} sub={r.sub} value={r.added ? `${r.added} added` : undefined} onClick={r.onClick} />)}
+              </Block>
             );
           })}
-          <div className="space-y-2">
-            <p className="text-[11px] font-medium tracking-wide text-zinc-400 uppercase">Anything else</p>
-            <ServiceRow name="Custom address" sub="Any chat, text-completion or Anthropic-compatible server" added={count("custom")} onClick={() => pick("custom")} />
-          </div>
         </div>
       ) : (
         <div className="space-y-3">
-          <Button variant="ghost" size="sm" icon={ChevronLeft} onClick={() => setDraft(null)} className="-ml-2 text-zinc-400 hover:text-zinc-200">
+          <Button variant="ghost" size="sm" icon={ChevronLeft} onClick={() => setDraft(null)} className="-ml-2">
             All services
           </Button>
           <ProviderForm
@@ -176,27 +154,13 @@ function AddProvider({ list, bridgeLan, onSave, onClose }) {
             bridgeLan={bridgeLan}
             draft={draft}
             setDraft={setDraft}
-            onSave={() => onSave(draft)}
-            onCancel={onClose}
+            onSave={onSave}
             onSwitch={pick}
             isNew
           />
         </div>
       )}
     </Modal>
-  );
-}
-
-function ServiceRow({ name, sub, added, onClick }) {
-  return (
-    <button onClick={onClick} className="w-full flex items-center gap-3 min-h-[56px] px-3.5 py-2.5 rounded-2xl nv-glass text-left">
-      <div className="min-w-0 flex-1">
-        <p className="text-sm text-zinc-100 truncate">{name}</p>
-        {sub && <p className="text-[11px] text-zinc-500 truncate">{sub}</p>}
-      </div>
-      {added > 0 && <span className="text-[10px] text-zinc-500 shrink-0">{added} added</span>}
-      <ChevronRight size={15} className="text-zinc-600 shrink-0" />
-    </button>
   );
 }
 
@@ -214,14 +178,13 @@ function ProviderForm(props) {
 /* A server on your own machine: found on this device or the Wi-Fi, so there
    is nothing to type. The address, the format and a password (only for a
    KoboldCpp started with --password) are under More. */
-function LocalForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, isNew = false }) {
+function LocalForm({ bridgeLan, draft, setDraft, onSave, onRemove, isNew = false }) {
   /* the search ends after more typing, so it patches the newest draft */
   const latest = useRef(draft);
   latest.current = draft;
   const set = (patch) => setDraft({ ...latest.current, ...patch });
   const { info, refresh } = useLocalServer(draft.base, draft.key);
   const [looking, setLooking] = useState(false);
-  const [more, setMore] = useState(false);
   const search = async () => {
     setLooking(true);
     try {
@@ -231,25 +194,22 @@ function LocalForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, isN
   };
   /* a new one goes looking straight away */
   useEffect(() => { if (isNew && !draft.base) search(); }, []);
-  const ready = /^https?:\/\//i.test(draft.base.trim());
+  const base = addressOf(draft.base);
+  const ready = !!base;
   return (
-    <div className="space-y-3">
+    <div className="nv-set-form">
       {draft.base ? (
-        <LocalServerCard provider={draft} bridgeLan={bridgeLan} onChange={set} />
+        <div className="nv-frame nv-rows"><LocalServerCard provider={draft} bridgeLan={bridgeLan} onChange={set} /></div>
       ) : (
-        <div className="space-y-3">
-          <div className="nv-hair rounded-xl px-3.5 py-3">
-            <p className="text-sm text-zinc-100">{looking ? "Looking for KoboldCpp…" : "KoboldCpp not found"}</p>
-            <p className="text-[11px] text-zinc-500 mt-0.5">{looking ? "This device, then your Wi-Fi" : "Check these, then search again"}</p>
+        <>
+          <div role="status">
+            <p className="nv-set-strong">{looking ? "Looking for a model server…" : "No model server found"}</p>
+            <p className="nv-set-note">{looking ? "This device, then your Wi-Fi" : "Check these, then search again, or type its address under More."}</p>
           </div>
-          {!looking && <><SetupSteps /><Button className="w-full" icon={Search} onClick={search}>Search again</Button></>}
-        </div>
+          {!looking && <><SetupSteps /><Button className="justify-self-start" icon={Search} onClick={search}>Search again</Button></>}
+        </>
       )}
-      <button type="button" onClick={() => setMore((o) => !o)} className="text-[11px] text-zinc-500 inline-flex items-center gap-1" aria-expanded={more}>
-        <ChevronRight size={12} className="nv-chevron" data-angle="90" data-open={more ? "1" : "0"} /> More
-      </button>
-      {more && (
-        <div className="space-y-3">
+      <Fold label="More" sub="Address, name, format and password">
           <Field label="Name">
             <TextInput value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="KoboldCpp" />
           </Field>
@@ -257,7 +217,7 @@ function LocalForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, isN
             <TextInput
               value={draft.base}
               onChange={(e) => set({ base: e.target.value.trim() })}
-              onBlur={() => { if (draft.base) refresh(true); }}
+              onBlur={() => { if (base && base !== draft.base) set({ base }); else if (base) refresh(true); }}
               placeholder="http://192.168.1.10:5001/v1"
               inputMode="url" autoCapitalize="off" autoCorrect="off"
             />
@@ -269,22 +229,20 @@ function LocalForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, isN
               options={[{ id: "text", label: "Text completion" }, { id: "openai", label: "Chat completion" }]}
             />
           </FormatField>
-          <Field label="Password (only if set in KoboldCpp)">
-            <TextInput type="password" value={draft.key} onChange={(e) => set({ key: e.target.value.trim() })} autoCapitalize="off" autoCorrect="off" />
+          <Field label="Password (only if the server has one)">
+            <KeyInput value={draft.key} onChange={(key) => set({ key })} />
           </Field>
-        </div>
-      )}
+      </Fold>
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex-1" />
-        {onRemove && <ConfirmDelete label={draft.name} onConfirm={onRemove} />}
-        {onCancel && <Button variant="ghost" onClick={onCancel} className="text-zinc-400 hover:text-zinc-200">Cancel</Button>}
-        <AccBtn disabled={!ready || (isNew && !info?.online)} onClick={() => onSave()} icon={isNew ? Plus : undefined}>{isNew ? "Add" : "Save"}</AccBtn>
+        <AccBtn disabled={!ready || (isNew && !info?.online)} onClick={() => onSave({ ...draft, base })} icon={isNew ? Plus : undefined}>{isNew ? "Add" : "Save"}</AccBtn>
       </div>
+      {onRemove && <div className="nv-set-remove"><DeleteRow label="Remove this provider" onConfirm={onRemove} /></div>}
     </div>
   );
 }
 
-function RemoteForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, onSwitch, isNew = false }) {
+function RemoteForm({ bridgeLan, draft, setDraft, onSave, onRemove, onSwitch, isNew = false }) {
   const pre = presetOf(draft.preset);
   const custom = pre === CUSTOM;
   const isBridge = draft.preset === "nova-bridge";
@@ -301,19 +259,18 @@ function RemoteForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, on
   const runTest = async () => {
     setTest({ status: "loading" });
     try {
-      const l = await fetchProviderModels(draft, { fresh: true });
+      const l = await fetchProviderModels(entry(), { fresh: true });
       setTest({ status: "ok", count: l.length });
     } catch (e) {
       setTest({ status: "fail", msg: e.message });
     }
   };
 
-  const ready = (custom || isBridge) ? !!draft.base.trim() && /^https?:\/\//i.test(draft.base.trim()) : !!draft.key.trim();
+  const entry = () => (custom || isBridge ? { ...draft, base: addressOf(draft.base) } : draft);
+  const ready = (custom || isBridge) ? !!addressOf(draft.base) : !!draft.key.trim();
 
   return (
-    <div className="space-y-3">
-      {!custom && <p className="text-[11px] text-zinc-500 leading-relaxed">{pre.blurb}</p>}
-
+    <div className="nv-set-form">
       {/* a name tells two entries of the same service apart */}
       <Field label="Name">
         <TextInput value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder={custom ? "e.g. Home PC, My relay" : pre.name} />
@@ -321,50 +278,41 @@ function RemoteForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, on
 
       {custom && (
         <>
-          <Field label="Base URL">
+          <Field label="Address">
             <TextInput
               value={draft.base}
               onChange={(e) => set({ base: e.target.value.trim(), local: undefined })}
+              onBlur={() => { const u = addressOf(draft.base); if (u && u !== draft.base) set({ base: u }); }}
               placeholder="https://example.com/v1"
               inputMode="url"
               autoCapitalize="off"
               autoCorrect="off"
             />
           </Field>
-          <div className="flex flex-wrap gap-1.5">
+          {!draft.base && <div className="nv-set-actions">
             {LOCAL_PRESETS.map((l) => (
               <Button
                 key={l.name}
                 size="sm"
-                icon={Server}
                 onClick={() => set({ base: l.base, name: draft.name && draft.name !== "Custom" ? draft.name : l.name, protocol: draft.protocol === "text" ? "text" : "openai", local: true })}
               >
                 {l.name}
               </Button>
             ))}
-          </div>
-          {draft.base && isPrivateBase(draft.base) && (
-            <p className="text-[11px] text-zinc-500 leading-relaxed">
+          </div>}
+          {isLoopbackBase(addressOf(draft.base)) && (
+            <p className="nv-set-note">
               On a phone, use the computer's network address, not localhost.
             </p>
           )}
           {urlOwner && onSwitch && (
             <Hint>
               That is {urlOwner.name}'s address.{" "}
-              <button className="underline underline-offset-2" style={{ color: "var(--acc)" }} onClick={() => onSwitch(urlOwner.id, draft.key)}>
+              <button className="underline underline-offset-2" onClick={() => onSwitch(urlOwner.id, draft.key)}>
                 Add {urlOwner.name} instead
               </button>
             </Hint>
           )}
-          <FormatField>
-            <Segmented
-              value={draft.protocol}
-              onChange={(v) => set({ protocol: v })}
-              /* Anthropic stays only on an address already saved with it */
-              options={[{ id: "openai", label: "Chat completion" }, { id: "text", label: "Text completion" }, ...(draft.protocol === "anthropic" ? [{ id: "anthropic", label: "Anthropic" }] : [])]}
-            />
-          </FormatField>
-          {draft.protocol === "text" && <InstructPicker value={templateOf(draft)} onChange={(instruct) => set({ instruct })} />}
         </>
       )}
 
@@ -386,18 +334,11 @@ function RemoteForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, on
       )}
 
       <Field label={custom ? "API key (optional)" : isBridge ? "Bridge key (advanced)" : `${pre.name} key`}>
-        <TextInput
-          type="password"
-          value={draft.key}
-          onChange={(e) => set({ key: e.target.value.trim() })}
-          placeholder={pre.keyPlaceholder}
-          autoCapitalize="off"
-          autoCorrect="off"
-        />
+        <KeyInput value={draft.key} onChange={(key) => set({ key })} placeholder={pre.keyPlaceholder} />
       </Field>
-      {isBridge && <p className="text-[11px] text-zinc-500 leading-relaxed">Save, then request access above and approve the code in the Bridge window.</p>}
+      {isBridge && <p className="nv-set-note">Save, then request access above and approve the code in the Bridge window.</p>}
       {!custom && !isBridge && pre.keyUrl && (
-        <a href={pre.keyUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] underline underline-offset-2" style={{ color: "var(--acc)" }}>
+        <a href={pre.keyUrl} target="_blank" rel="noreferrer" className="nv-set-note inline-flex items-center gap-1 underline underline-offset-2">
           Get a key at {hostOf(pre.keyUrl)} <ExternalLink size={11} />
         </a>
       )}
@@ -407,7 +348,7 @@ function RemoteForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, on
           {onSwitch && (
             <>
               {" "}
-              <button className="underline underline-offset-2" style={{ color: "var(--acc)" }} onClick={() => onSwitch(wrongKey.id, draft.key)}>
+              <button className="underline underline-offset-2" onClick={() => onSwitch(wrongKey.id, draft.key)}>
                 Use {wrongKey.name} instead
               </button>
             </>
@@ -415,7 +356,16 @@ function RemoteForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, on
         </Hint>
       )}
 
-      {custom && (
+      {custom && <Fold label="Advanced" sub="Format and models">
+          <FormatField>
+            <Segmented
+              value={draft.protocol}
+              onChange={(v) => set({ protocol: v })}
+              /* Anthropic stays only on an address already saved with it */
+              options={[{ id: "openai", label: "Chat completion" }, { id: "text", label: "Text completion" }, ...(draft.protocol === "anthropic" ? [{ id: "anthropic", label: "Anthropic" }] : [])]}
+            />
+          </FormatField>
+          {draft.protocol === "text" && <InstructPicker value={templateOf(draft)} onChange={(instruct) => set({ instruct })} />}
         <Field label="Models (optional)">
           <TextArea
             rows={3}
@@ -427,12 +377,12 @@ function RemoteForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, on
             placeholder={"One model id per line.\nLeave empty to use the server's own list."}
           />
         </Field>
-      )}
+      </Fold>}
 
       {test && (
-        <p className={`text-[11px] leading-relaxed ${test.status === "fail" ? "text-zinc-100" : "text-zinc-400"}`}>
+        <p role={test.status === "fail" ? "alert" : "status"} className={test.status === "fail" ? "nv-form-error" : "nv-set-note"}>
           {test.status === "loading" ? "Connecting…"
-            : test.status === "ok" ? `Connected: ${test.count} model${test.count === 1 ? "" : "s"} available.`
+            : test.status === "ok" ? `Connected. ${test.count} model${test.count === 1 ? "" : "s"} available.`
             : test.msg}
         </p>
       )}
@@ -442,23 +392,27 @@ function RemoteForm({ bridgeLan, draft, setDraft, onSave, onCancel, onRemove, on
           Test connection
         </Button>
         <div className="flex-1" />
-        {onRemove && <ConfirmDelete label={draft.name} onConfirm={onRemove} />}
-        {onCancel && (
-          <Button variant="ghost" onClick={onCancel} className="text-zinc-400 hover:text-zinc-200">Cancel</Button>
-        )}
-        <AccBtn disabled={!ready} onClick={() => onSave()} icon={isNew ? Plus : undefined}>
+        <AccBtn disabled={!ready} onClick={() => onSave(entry())} icon={isNew ? Plus : undefined}>
           {isNew ? "Add" : "Save"}
         </AccBtn>
       </div>
+      {onRemove && <div className="nv-set-remove"><DeleteRow label="Remove this provider" onConfirm={onRemove} /></div>}
     </div>
   );
 }
 
-function Hint({ children }) {
+/* a key, hidden until asked for */
+function KeyInput({ value, onChange, placeholder }) {
+  const [show, setShow] = useState(false);
   return (
-    <p className="text-[11px] leading-relaxed px-3 py-2 rounded-xl border border-[var(--nv-edge-ink)] bg-zinc-900 text-zinc-100">{children}</p>
+    <div className="nv-key">
+      <TextInput type={show ? "text" : "password"} value={value || ""} onChange={(e) => onChange(e.target.value.trim())} placeholder={placeholder} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} />
+      <Button size="sm" variant="ghost" icon={show ? EyeOff : Eye} aria-label={show ? "Hide the key" : "Show the key"} onClick={() => setShow((v) => !v)} />
+    </div>
   );
 }
+
+const Hint = ({ children }) => <p className="nv-set-note">{children}</p>;
 
 /* ---------- Nova Bridge: the Subscription Hub ----------
 
@@ -493,13 +447,11 @@ function usePageVisible() {
   return visible;
 }
 
-/* `alwaysOpen`: on a tab of its own, the card is not folded */
+/* `alwaysOpen`: in Settings the card is not folded */
 export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
   const list = settings.providers || [];
   const entry = list.find((p) => p.preset === "nova-bridge");
   const open = alwaysOpen || !!settings.bridgeCardOpen;
-  /* a heading on its own tab, a fold button in a list */
-  const Head = alwaysOpen ? "div" : "button";
   const key = entry && !bridgeTrusted(entry, entry.base) ? "" : entry?.key || "";
   /* { status: "looking" | "found" | "missing", base?, health? } */
   const [found, setFound] = useState({ status: "looking" });
@@ -675,27 +627,18 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
     : connected.length ? `${connected.length} connected` : "Running";
 
   return (
-    <div className="rounded-3xl nv-glass border border-[var(--nv-line)] overflow-hidden">
-      <Head
-        {...(alwaysOpen ? {} : { onClick: () => onChange({ bridgeCardOpen: !open }), "aria-expanded": open })}
-        className="w-full flex items-center gap-2 px-4 py-3 text-left"
-      >
-        <Zap size={14} className="shrink-0" style={{ color: "var(--acc)" }} />
-        <span className="text-sm font-medium text-zinc-100 shrink-0">Nova Bridge</span>
-        <span className="flex-1" />
-        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status === "found" ? "bg-[var(--nv-ink)]" : status === "looking" ? "bg-zinc-400 nv-pulse" : "bg-zinc-600"}`} />
-        <span className={`text-[11px] truncate min-w-0 ${status === "found" ? "text-zinc-100 font-medium" : "text-zinc-500"}`}>{summary}</span>
-        {!alwaysOpen && <ChevronRight size={14} className={`shrink-0 text-zinc-500  ${open ? "rotate-90" : ""}`} />}
-      </Head>
+    <div className="nv-fold">
+      <Row icon={Zap} label="Nova Bridge" sub={summary}
+        {...(alwaysOpen ? {} : { onClick: () => onChange({ bridgeCardOpen: !open }), "aria-expanded": open })} />
 
       {open && (
-        <div className="px-4 pb-4 space-y-3 border-t border-[var(--nv-line)] pt-3">
+        <div className="nv-fold-body nv-set-form">
           {status === "looking" && (
-            <p className="text-[11px] text-zinc-500">Checking the saved address and this device…</p>
+            <p className="nv-set-note">Checking the saved address and this device…</p>
           )}
 
           {status === "missing" && desktop && (
-            <Button variant="primary" icon={Zap} onClick={startBridge} disabled={launching} className="w-full">
+            <Button variant="primary" icon={Zap} onClick={startBridge} disabled={launching} className="justify-self-start">
               {launching ? "Starting…" : "Start Bridge"}
             </Button>
           )}
@@ -705,69 +648,69 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
             <div className="space-y-2">
               {!(desktop && onThisComputer) && <Hint>Request access here, then approve the matching code in the Nova Bridge window on your computer.</Hint>}
               {pairing?.status === "pending" && (
-                <p role="status" className="text-xs text-zinc-200 leading-relaxed">Comparison code: <code className="font-mono text-lg tracking-widest select-all">{pairing.code}</code><br />Only approve a matching code in the Bridge window.{pairing.expiresAt && ` Expires ${new Date(pairing.expiresAt).toLocaleTimeString()}.`}</p>
+                <p role="status" className="nv-set-note">Comparison code: <code className="font-mono text-lg tracking-widest select-all">{pairing.code}</code><br />Only approve a matching code in the Bridge window.{pairing.expiresAt && ` Expires ${new Date(pairing.expiresAt).toLocaleTimeString()}.`}</p>
               )}
-              {pairing?.status === "requesting" && <p role="status" className="text-[11px] text-zinc-400">Requesting access…</p>}
-              {pairing?.status === "approved" && <p role="status" className="text-[11px] text-zinc-400">Approved. Connecting…</p>}
-              {pairing?.status === "expired" && <p role="alert" className="text-[11px] text-zinc-200">This request expired. Request access again to get a new comparison code.</p>}
-              {pairing?.status === "rejected" && <p role="alert" className="text-[11px] text-zinc-200">Access was rejected or revoked in the Bridge window. Request access again if needed.</p>}
-              {pairing?.status === "error" && <p role="alert" className="text-[11px] text-zinc-200">{pairing.message}</p>}
+              {pairing?.status === "requesting" && <p role="status" className="nv-set-note">Requesting access…</p>}
+              {pairing?.status === "approved" && <p role="status" className="nv-set-note">Approved. Connecting…</p>}
+              {pairing?.status === "expired" && <p role="alert" className="nv-form-error">This request expired. Request access again to get a new comparison code.</p>}
+              {pairing?.status === "rejected" && <p role="alert" className="nv-form-error">Access was rejected or revoked in the Bridge window. Request access again if needed.</p>}
+              {pairing?.status === "error" && <p role="alert" className="nv-form-error">{pairing.message}</p>}
               <Button onClick={() => requestAccess()} disabled={pairing?.status === "pending" || pairing?.status === "requesting" || pairing?.status === "approved"} className="self-start">{pairing ? "Request access again" : "Request access"}</Button>
             </div>
           )}
 
           {status === "found" && !locked && (
-            <div className="grid gap-2">
+            <div className="nv-bridge-subs">
               {SUBSCRIPTION_PROVIDERS.map((p) => {
                 const st = health?.providers?.[p.id] || {};
                 const flow = st.flow;
                 const pending = !st.connected && flow?.status === "pending";
                 const err = errors[p.id] || (flow?.status === "error" ? flow.message : "");
                 return (
-                  <div key={p.id} className="p-2.5 rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)] space-y-2 min-w-0">
+                  <div key={p.id} className="nv-bridge-sub">
                     <div className="flex items-center gap-2">
                       <div className="min-w-0 flex-1">
-                        <p className="text-xs font-medium text-zinc-100 truncate">{p.name}</p>
-                        <p data-motion-state={st.connected ? "connected" : "disconnected"} className={`text-[10px] truncate ${st.connected ? "text-zinc-100" : "text-zinc-500"}`}>
+                        <p className="nv-set-strong truncate">{p.name}</p>
+                        <p data-motion-state={st.connected ? "connected" : "disconnected"} className={"nv-meta truncate"}>
                           {st.connected ? `Connected${st.source ? ` · ${st.source}` : ""}` : ""}
                         </p>
                       </div>
                       {canManage && p.auth !== "bridge" && <Button
-                        variant={st.connected ? "secondary" : "primary"}
+                        variant={st.connected ? "ghost" : "secondary"}
                         size="sm"
                         onClick={() => act(p.id, st.connected ? `/auth/${p.id}/logout` : `/auth/${p.id}/start`)}
                         disabled={busy === p.id}
-                        className={`shrink-0 ${st.connected ? "text-zinc-400" : ""}`}
+                        className={"shrink-0"}
                       >
                         {busy === p.id ? "…" : st.connected ? "Disconnect" : pending ? "Restart" : "Connect"}
                       </Button>}
                     </div>
 
                     {canManage && pending && flow.user_code && (
-                      <p className="text-[11px] text-zinc-100 leading-relaxed [overflow-wrap:anywhere]">
+                      <p className="nv-set-note [overflow-wrap:anywhere]">
                         Enter <code className="font-mono font-medium px-1.5 py-0.5 rounded bg-[var(--nv-control)] select-all">{flow.user_code}</code> at{" "}
                         <a href={flow.verification_uri} target="_blank" rel="noreferrer" className="underline">{hostOf(flow.verification_uri)}</a>
                       </p>
                     )}
 
                     {canManage && pending && flow.message && !flow.user_code && !flow.url && (
-                      <p role="status" className="text-[11px] text-zinc-100 leading-relaxed">{flow.message}</p>
+                      <p role="status" className="nv-set-note">{flow.message}</p>
                     )}
 
                     {canManage && pending && flow.url && onThisComputer && (
-                      <p className="text-[11px] text-zinc-100 leading-relaxed">
+                      <p className="nv-set-note">
                         Finish signing in in the browser tab that opened (or <a href={flow.url} target="_blank" rel="noreferrer" className="underline">open it again</a>).
                       </p>
                     )}
 
                     {canManage && pending && flow.url && !onThisComputer && (
-                      <div className="space-y-2 text-[11px] text-zinc-300 leading-relaxed">
+                      <div className="space-y-2 nv-set-note">
                         <a
                           href={flow.url}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium"
-                          style={{ background: "var(--acc)", color: "var(--on-acc)" }}
+                          style={{ background: "var(--nv-key)", color: "var(--nv-on-key)" }}
                         >
                           1. Sign in with Google <ExternalLink size={11} />
                         </a>
@@ -779,7 +722,7 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
                             placeholder="http://localhost:51121/oauth-callback?…"
                             autoCapitalize="off"
                             autoCorrect="off"
-                            className="flex-1 min-w-0 bg-[var(--nv-control)] border border-[var(--nv-line)] rounded-lg px-2 py-1.5 text-[11px] text-zinc-200 outline-none"
+                            className="flex-1 min-w-0 bg-[var(--nv-control)] border border-[var(--nv-line)] rounded-lg px-2 py-2 text-[13px] outline-none"
                           />
                           <Button
                             size="sm"
@@ -794,7 +737,7 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
                     )}
 
                     {(err || (st.connected && st.problem)) && (
-                      <p role="alert" className="nv-fade text-[11px] text-zinc-100 leading-relaxed [overflow-wrap:anywhere]">{err || st.problem}</p>
+                      <p role="alert" className="nv-fade nv-set-note [overflow-wrap:anywhere]">{err || st.problem}</p>
                     )}
 
                     {canManage && !st.connected && !pending && p.tokenHint && (
@@ -804,7 +747,7 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
                           onChange={(e) => setTokenInput((prev) => ({ ...prev, [p.id]: e.target.value }))}
                           placeholder={p.tokenHint}
                           type="password"
-                          className="flex-1 min-w-0 bg-[var(--nv-control)] border border-[var(--nv-line)] rounded-lg px-2 py-1.5 text-[11px] text-zinc-200 outline-none"
+                          className="flex-1 min-w-0 bg-[var(--nv-control)] border border-[var(--nv-line)] rounded-lg px-2 py-2 text-[13px] outline-none"
                         />
                         <Button
                           size="sm"
@@ -824,17 +767,17 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
 
           {status === "found" && !locked && (
             !entry ? (
-              <Button variant="primary" icon={Plus} onClick={addBridge} className="w-full">
+              <Button variant="primary" icon={Plus} onClick={addBridge} className="justify-self-start">
                 Add Nova Bridge
               </Button>
             ) : (
-              <p className="text-[11px] text-zinc-400 flex items-start gap-1"><Check size={12} className="text-zinc-100 shrink-0 mt-0.5" /> {inUse ? "In use" : "Added"}</p>
+              <p className="nv-set-note">{inUse ? "In use" : "Added"}</p>
             )
           )}
 
           {status === "missing" && (
             <>
-              <div className="text-[11px] text-zinc-500 leading-relaxed space-y-1">
+              <div className="nv-set-note">
                 <p>Use your Google (including the Gemini app), Claude or ChatGPT subscription like OpenRouter, at no API cost.</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -842,14 +785,14 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
                   Search again
                 </Button>
                 {!manual && (
-                  <Button variant="ghost" size="sm" onClick={() => setManual(true)} className="text-zinc-500 hover:text-zinc-300">
+                  <Button variant="ghost" size="sm" onClick={() => setManual(true)} >
                     Enter address
                   </Button>
                 )}
               </div>
-              {entry?.key && <p className="text-[11px] text-zinc-400">Only this Bridge's own addresses are checked. Computer moved? Enter its new address.</p>}
+              {entry?.key && <p className="nv-set-note">Only this Bridge's own addresses are checked. Computer moved? Enter its new address.</p>}
               {/* away from home: Tailscale reaches it with nothing to forward */}
-              <p className="text-[11px] text-zinc-400 leading-relaxed" data-testid="bridge-tailscale">
+              <p className="nv-set-note" data-testid="bridge-tailscale">
                 {settings.bridgeTailnet
                   ? "Away from home? Turn Tailscale on here; Nova finds the computer through it."
                   : <>Away from home? Install <a href="https://tailscale.com/download" target="_blank" rel="noreferrer" className="underline">Tailscale</a> on this device and the computer, same account.</>}
@@ -898,7 +841,7 @@ function ManualAddress({ onFound }) {
         </div>
         <AccBtn disabled={!bridgeUrl(text) || state === "trying"} onClick={tryIt} className="shrink-0">Connect</AccBtn>
       </div>
-      {state === "fail" && <p className="text-[11px] text-zinc-100">Nothing answered at {hostOf(bridgeUrl(text))}.</p>}
+      {state === "fail" && <p className="nv-set-note">Nothing answered at {hostOf(bridgeUrl(text))}.</p>}
     </div>
   );
 }
@@ -943,7 +886,7 @@ function InstructPicker({ value, onChange }) {
   const imported = !INSTRUCT_TEMPLATES.some((t) => t.name === value.name);
   return (
     <div>
-      <span className="nv-label block mb-2">Instruct template</span>
+      <span className="nv-label block mb-2">Prompt format</span>
       <div className="flex flex-wrap gap-1.5">
         {INSTRUCT_TEMPLATES.map((t) => (
           <Button key={t.name} size="sm" selected={value.name === t.name} onClick={() => onChange(t)}>{t.name}</Button>
@@ -951,7 +894,7 @@ function InstructPicker({ value, onChange }) {
         {imported && <Button size="sm" selected>{value.name}</Button>}
         <Button size="sm" icon={Plus} onClick={() => fileRef.current?.click()}>Load</Button>
       </div>
-      {err && <p className="text-[11px] mt-2" style={{ color: "var(--nv-ink)" }}>{err}</p>}
+      {err && <p role="alert" className="nv-form-error mt-2">{err}</p>}
       <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) load(f); }} />
     </div>
   );

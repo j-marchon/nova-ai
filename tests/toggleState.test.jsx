@@ -12,7 +12,7 @@ import { Composer } from "../src/pages/chat/Composer.jsx";
 import { ImageGenModal } from "../src/components/ImageGenModal.jsx";
 import { withTuning, samplerPreset } from "../src/lib/styles.js";
 import { LorebookForm } from "../src/components/LorebookForm.jsx";
-import { AppearancePanel } from "../src/pages/SettingsPage.jsx";
+import { AppearancePanel } from "../src/pages/settings/Look.jsx";
 import { newBook, newEntry } from "../src/lib/lore.js";
 import { clearToasts, toasts } from "../src/lib/toast.js";
 
@@ -87,22 +87,21 @@ describe("selected state is exposed and styled", () => {
     expect(you.hasAttribute("data-on")).toBe(false);
   });
 
-  it("Lorebook entry switches report role=switch, aria-checked and data-on", async () => {
+  it("Lorebook entry switches report role=switch and aria-checked", async () => {
     const book = { ...newBook(), entries: [{ ...newEntry(), id: "e1", comment: "Entry", constant: true }] };
     await mount(<LorebookForm initial={book} title="Book" onSave={() => {}} onClose={() => {}} />);
     act(() => { [...document.body.querySelectorAll("button")].find((b) => b.textContent.includes("Entry")).click(); });
     const sw = (label) => [...document.body.querySelectorAll('[role="switch"]')].find((b) => b.textContent.includes(label));
     expect(sw("Always on").getAttribute("aria-checked")).toBe("true");
-    expect(sw("Always on").getAttribute("data-on")).toBe("1");
+    act(() => { [...document.body.querySelectorAll("button[aria-expanded]")].find((b) => b.textContent.startsWith("When")).click(); });
     expect(sw("Match case").getAttribute("aria-checked")).toBe("false");
-    expect(sw("Match case").hasAttribute("data-on")).toBe(false);
   });
 
   it("Skin tiles: the worn skin is checked; Look has no background, surface or preset options", async () => {
-    await mount(<AppearancePanel ap={{ skin: "minimal" }} onChange={() => {}} />);
+    await mount(<AppearancePanel ap={{ skin: "aero" }} onChange={() => {}} />);
     const tiles = [...document.body.querySelectorAll('[role="radiogroup"][aria-label="Skin"] [role="radio"]')];
-    expect(tiles.map((t) => t.textContent.match(/^(Nova|Minimal|Aero|Holo)/)?.[1])).toEqual(["Nova", "Minimal", "Aero", "Holo"]);
-    expect(tiles.find((t) => t.textContent.startsWith("Minimal")).getAttribute("aria-checked")).toBe("true");
+    expect(tiles.map((t) => t.textContent.match(/^(Nova|Aero|Holo)/)?.[1])).toEqual(["Nova", "Aero", "Holo"]);
+    expect(tiles.find((t) => t.textContent.startsWith("Aero")).getAttribute("aria-checked")).toBe("true");
     expect(document.body.textContent).not.toMatch(/Background opacity|Grid and grain|Appearance preset|Add skin from file/);
   });
 
@@ -113,10 +112,11 @@ describe("selected state is exposed and styled", () => {
     await mount(<ProvidersPanel settings={{ providers: [provider, other], activeProvider: "p1" }} onChange={onChange} />);
     expect(host.querySelector("button[aria-pressed]")).toBeNull();
     expect(host.textContent).toContain("In use");
-    act(() => q('button[aria-label="Edit Other"]').click());
+    const row = [...host.querySelectorAll("button[aria-expanded]")].find((b) => b.textContent.startsWith("Other"));
+    act(() => row.click());
     expect(onChange).not.toHaveBeenCalled();
     expect(host.querySelector('input[type="password"]')).not.toBeNull();
-    expect(q('button[aria-label="Close Other"]').getAttribute("aria-expanded")).toBe("true");
+    expect(row.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("Quick reply mode: the selected radio is checked and marked after switching", async () => {
@@ -128,20 +128,18 @@ describe("selected state is exposed and styled", () => {
     expect(q('[aria-label="Send straight away"]').getAttribute("aria-checked")).toBe("false");
   });
 
-  it("Model list tabs: the selected tab is checked and marked", async () => {
-    const provider = { id: "p1", preset: "openai", name: "Provider", key: "test", favorites: [] };
+  it("Model list filters: a pressed one says so", async () => {
+    const provider = { id: "p1", preset: "openai", name: "Provider", key: "test", favorites: ["one"] };
     await mount(<ModelList settings={{ providers: [provider], activeProvider: "p1" }} onChange={() => {}} />);
-    const favorites = [...host.querySelectorAll('[role="radio"]')].find((b) => b.textContent === "Favorites");
+    const favorites = host.querySelector('[aria-label="Favourites only"]');
     act(() => favorites.click());
-    expect(favorites.getAttribute("aria-checked")).toBe("true");
-    expect(favorites.getAttribute("data-on")).toBe("1");
+    expect(favorites.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("Style thinking: enabled state is checked and marked", async () => {
     await mount(<StyleChips settings={{ thinking: true }} onChange={() => {}} />);
     const thinking = [...host.querySelectorAll('[role="switch"]')].find((b) => b.textContent.includes("Model thinking"));
     expect(thinking.getAttribute("aria-checked")).toBe("true");
-    expect(thinking.getAttribute("data-on")).toBe("1");
   });
 
   it("Style tuning switches and ranges expose their state and labels", async () => {
@@ -151,22 +149,18 @@ describe("selected state is exposed and styled", () => {
     await mount(<StyleTuner settings={withTuning(settings, preset.id, { on: true, strict: true })} preset={preset} onChange={() => {}} />);
     for (const toggle of host.querySelectorAll('[role="switch"]')) {
       expect(toggle.getAttribute("aria-checked")).toBe("true");
-      expect(toggle.getAttribute("data-on")).toBe("1");
     }
     expect(host.querySelectorAll('[role="switch"]').length).toBe(2);
-    expect(host.querySelector('input[type="range"]').classList.contains("nv-range")).toBe(true);
+    expect(host.querySelector("input.nv-range")).not.toBeNull();
   });
 
-  it("Composer: the active author menu is pressed and the textarea is labelled", async () => {
-    const props = { actions: {}, scope: { mode: "off", cast: [] }, look: {}, sendAs: { type: "system" } };
+  it("Composer: says who the message is sent as, and the textarea is labelled", async () => {
+    const props = { actions: {}, scope: { mode: "off", cast: [] }, look: {}, sendAs: { type: "system", name: "Narrator" } };
     await mount(<Composer {...props} />);
-    const more = q('[aria-label="More options"]');
-    expect(more.getAttribute("aria-pressed")).toBe("true");
-    expect(more.getAttribute("data-on")).toBe("1");
+    expect(host.textContent).toContain("Sending as: Narrator");
     expect(q('textarea').getAttribute("aria-label")).toBe("Write a message");
     await mount(<Composer {...props} sendAs={{ type: "user" }} />);
-    expect(more.getAttribute("aria-pressed")).toBe("false");
-    expect(more.hasAttribute("data-on")).toBe(false);
+    expect(host.textContent).not.toContain("Sending as:");
   });
 
   it("Image generation: labels, selected provider, aspect select and native image bytes", async () => {
@@ -177,9 +171,9 @@ describe("selected state is exposed and styled", () => {
     const [source, aspect] = host.querySelectorAll("select");
     expect(source.closest("label").textContent).toContain("Provider");
     expect(source.value).toBe("ai_horde");
-    expect(aspect.closest('label').textContent).toContain("Aspect Ratio");
-    expect(q('textarea').closest('label').textContent).toContain("Scene Visual Prompt");
-    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === "Generate Art").click());
+    expect(aspect.closest('label').textContent).toContain("Shape");
+    expect(q('textarea').closest('label').textContent).toContain("What to show");
+    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === "Make the picture").click());
     await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === "Save image").click());
     expect(writeFile).toHaveBeenCalledWith(expect.objectContaining({ data: "AQID", directory: "DOCUMENTS" }));
   });
@@ -193,7 +187,7 @@ describe("selected state is exposed and styled", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       await mount(<ImageGenModal open initialPrompt="A scene" settings={{}} onClose={() => {}} />);
-      await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === "Generate Art").click());
+      await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === "Make the picture").click());
       await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === "Save image").click());
       expect(blob).not.toHaveBeenCalled();
       expect(writeFile).not.toHaveBeenCalled();

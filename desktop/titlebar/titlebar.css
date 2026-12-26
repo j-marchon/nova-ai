@@ -2,12 +2,12 @@
    window's bar (bridge/app/bridge.css), in the skin and scheme Nova wears,
    on a clear background over Nova's page. */
 
-@font-face { font-family: "Overused Grotesk"; src: url("../../src/assets/fonts/OverusedGroteskRoman-VF.woff2") format("woff2"); font-weight: 300 900; }
+@font-face { font-family: "Archivo"; src: url("../../src/assets/fonts/archivo-latin-normal.woff2") format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; }
 @font-face { font-family: "TASA Orbiter"; src: url("../../bridge/app/aero/tasa-orbiter-latin.woff2") format("woff2"); font-weight: 400 800; }
 
 :root {
   color-scheme: dark;
-  --display: "Overused Grotesk", system-ui, sans-serif;
+  --display: "Archivo", system-ui, sans-serif;
   --ink: oklch(1 0 0);
   --muted: oklch(1 0 0 / .62);
   --control: oklch(1 0 0 / .06);

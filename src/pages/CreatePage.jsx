@@ -1,847 +1,438 @@
-import { useSelectionMarker, useWheelScroll } from "../components/motion/navigation.js";
-import { MOTION, enter, motionMode, pop, set, stop, tween } from "../components/motion/runtime.js";
-import { MotionList } from "../components/motion/MotionList.jsx";
-import { Suspense, lazy, memo, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlignLeft, BookMarked, BookOpen, FilePlus2, Globe, Grid2x2, MessageSquarePlus, MoreHorizontal, MoreVertical, Pencil, Play, Plus, Rows3, Search, Trash2, Upload, User, Users, X } from "lucide-react";
+import { Suspense, lazy, useDeferredValue, useMemo, useRef, useState } from "react";
+import { ArrowDownToLine, ArrowLeft, ArrowRight, BookMarked, BookOpen, Check, ChevronRight, ChevronsLeft, Compass, Copy, FileJson, FilePlus2, History, Image, Link2, MessageSquarePlus, MoreHorizontal, Pencil, Play, Search, Sparkles, SquarePen, Trash2, Upload, UserRound, Users, X } from "lucide-react";
 import { NamePrompt, PersonaPicker } from "../components/PersonaPicker.jsx";
-import { AccBtn, ActionMenu, Avatar, Button, EmptyState, Field, Modal, MoreBtn, Segmented, Skeleton, TextInput, TopBar, selStyle } from "../components/ui.jsx";
+import { ActionMenu, Block, Button, EmptyState, Modal, MoreBtn, Row, Skeleton } from "../components/ui.jsx";
 import { Media } from "../components/media.jsx";
+import { morphFrom, withMorph } from "../components/motion/effects.js";
 import { useReorder } from "../components/reorder.js";
-import { toLayout } from "../lib/uiScale.js";
-import { importCardFile } from "../lib/cards.js";
-import { calculateCardTokens, formatTokens } from "../lib/tokens.js";
-import { clip } from "../lib/util.js";
-import { greetingsOf } from "../lib/data.js";
-import { parseLorebook } from "../lib/lore.js";
+import { characterCardJson, characterCardPng, earlierCard, fileSafe, importCardFile, restoreCard, sameCard, saveFile, updateCard, utf8 } from "../lib/cards.js";
+import { chubImport, parseChubQuery } from "../lib/chub.js";
+import { fold, openNewChat, useSection } from "../lib/command.js";
+import { parseLorebook, toWorldInfo } from "../lib/lore.js";
 import { importStory } from "../lib/storyMode.js";
 import { dropCharacter } from "../lib/scope.js";
 import { removeWithUndo } from "../lib/removal.js";
+import { showToast, undoToast } from "../lib/toast.js";
+import { uid } from "../lib/util.js";
+import { useWide } from "../lib/wide.js";
+import { Bar, SECTIONS } from "./library/Bar.jsx";
+import { CardGrid, LibCard, NoPicture } from "./library/Card.jsx";
+import { FilterMenu, LinkImport, ViewMenu } from "./library/Menus.jsx";
+import { Profile } from "./library/Profile.jsx";
+import { CARD_SORTS, KIND, TYPE_KEY, blurbOf, count, nameOf, openingFirst, sizeOf, sorted } from "./library/cards.js";
+import { importPersonas, importUniverses, universeFile } from "./library/files.js";
 
-const TYPE_KEY = { character: "characters", universe: "universes", persona: "personas", lorebook: "lorebooks", story: "stories" };
-
-/* only loaded when its tab is opened */
+/* only loaded when Chub is opened */
 const ChubBrowser = lazy(() => import("./ChubBrowser.jsx").then((m) => ({ default: m.ChubBrowser })));
 
-/* One underline tab with its count. */
-function TabPill({ t, on, pick }) {
-  return (
-    <button aria-pressed={on} onClick={pick}>
-      <span>{t.label}</span>
-      {t.count != null && <span className="nv-num">{String(t.count).padStart(2, "0")}</span>}
-    </button>
-  );
-}
+const EMPTY = {
+  characters: "Everyone you chat with lives here.",
+  universes: "A universe is a world with its own cast, rules and places.",
+  stories: "A story is a page you write together with the model.",
+  personas: "A persona is who you are in a chat.",
+  lorebooks: "A lorebook holds facts a chat looks up when they come up.",
+};
+const ACCEPT = {
+  characters: ".png,.json,.charx,image/png,application/json",
+  universes: ".json,application/json",
+  stories: ".json,.txt,.md,.markdown,application/json,text/plain,text/markdown",
+  personas: ".json,application/json",
+  lorebooks: ".json,application/json",
+};
+/* reads one file of a tab: what it adds, by list */
+const READ = {
+  characters: async (f) => ({ characters: [await importCardFile(f)] }),
+  universes: async (f) => ({ universes: importUniverses(await f.text()) }),
+  stories: async (f) => { const r = importStory(await f.text(), f.name); return { stories: [r.story], lorebooks: r.books }; },
+  personas: async (f) => ({ personas: importPersonas(await f.text()) }),
+  lorebooks: async (f) => ({ lorebooks: [parseLorebook(await f.text(), f.name.replace(/\.[^.]+$/, ""))] }),
+};
 
-export function CreatePage({ data, update, onEdit, startChat, startGroupChat, openChat, openStory, blankStory }) {
-  const tabRow = useRef(null);
+const FIND = { q: "", tags: [], creator: "", sort: "random", shuffle: 0 };
+
+export function CreatePage({ data, update, onEdit, startChat, openChat, openStory, blankStory }) {
+  const wide = useWide();
   const [tab, setTab] = useState("characters");
-  useWheelScroll(tabRow);
-  useSelectionMarker(tabRow, tab);
-  const [charView, setCharView] = useState("mine");
-  /* "mine" | "chub" — the second tab inside Characters */
+  const [chubOn, setChubOn] = useState(false);
+  const [text, setText] = useState("");
+  const [find, patchFind] = useState(FIND);
+  const setFind = (patch) => patchFind((f) => ({ ...f, ...patch }));
+  const [arranging, setArranging] = useState(false);
+  const [bad, setBad] = useState([]);           // one line per file that would not import
+  const [pop, setPop] = useState(null);         // { id: "view" | "new" | "link", anchor }
+  const [menu, setMenu] = useState(null);       // { kind, item, anchor }
+  const [profile, setProfile] = useState(null); // { kind, id }
+  const [picking, setPicking] = useState(null); // { kind, item }: who you are in it
+  const [naming, setNaming] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [regexAsk, setRegexAsk] = useState(null);
+  const [again, setAgain] = useState(null);     // [{ old, fresh }]: cards imported before, now different
+  const [older, setOlder] = useState(null);     // the character whose earlier versions are listed
+  const [dropping, setDropping] = useState(false);
+  const files = useRef(null);
 
-  const [q, setQ] = useState("");
-  const [importNote, setImportNote] = useState(null);
-  const fileRef = useRef(null);
-  const loreRef = useRef(null);
-  const storyFileRef = useRef(null);
+  const chub = chubOn && tab === "characters", kind = KIND[tab], section = SECTIONS.find((s) => s.id === tab);
+  const rowsOnly = tab === "personas" || tab === "lorebooks", words = section.words || section.label.toLowerCase();
+  const list = data[tab] || [];
+  const size = sizeOf(data.appearance), showBlurb = data.appearance?.cardDesc !== false;
+  const sort = CARD_SORTS.some((s) => s.id === data.appearance?.cardSort) ? data.appearance.cardSort : "own";
+  const setLook = (patch) => update((d) => ({ ...d, appearance: { ...d.appearance, ...patch } }));
+  const toggleSafe = () => update((d) => ({ ...d, settings: { ...d.settings, chubSafe: d.settings.chubSafe === false } }));
 
-  /* Story files: Nova's own, a KoboldAI save, or text and Markdown. A
-     story's lorebooks come along, attached to it. */
-  const importStories = async (files) => {
-    const stories = [];
-    const books = [];
-    const bad = [];
-    for (const f of files) {
-      try { const r = importStory(await f.text(), f.name); stories.push(r.story); books.push(...r.books); }
-      catch (e) { bad.push(`${f.name}: ${e.message}`); }
-    }
-    if (stories.length) update((d) => ({ ...d, stories: [...stories, ...(d.stories || [])], lorebooks: [...books, ...(d.lorebooks || [])] }));
-    setImportNote({
-      text: [
-        stories.length ? `Imported ${stories.length === 1 ? stories[0].name || "a story" : `${stories.length} stories`}${books.length ? ` · ${books.length} lorebook${books.length === 1 ? "" : "s"} attached` : ""}.` : "",
-        ...bad,
-      ].filter(Boolean).join(" "),
-      bad: bad.length > 0,
-    });
+  const go = (id) => { setTab(id); setText(""); setFind({ q: "" }); setArranging(false); setBad([]); };
+  const search = (said) => {
+    if (!chub) return;
+    /* "#tag" words become tag filters, added to the ones already on */
+    const { q, tags } = parseChubQuery(said);
+    patchFind((f) => ({ ...f, q, tags: [...new Set([...f.tags, ...tags])], sort: said && f.sort === "favorites" ? "random" : f.sort }));
+    setText(q);
   };
 
-  /* Lorebook files: SillyTavern World Info, a card's character_book, or a
-     whole card with one inside. Each file on its own, like card imports. */
-  const importBooks = async (files) => {
-    const ok = [];
-    const bad = [];
-    for (const f of files) {
-      try { ok.push(parseLorebook(await f.text(), f.name.replace(/\.[^.]+$/, ""))); }
-      catch (e) { bad.push(`${f.name}: ${e.message}`); }
+  /* ---------- what is shown ---------- */
+
+  /* the newest chat with each character and world, by its id */
+  const latest = useMemo(() => {
+    const m = new Map();
+    for (const c of data.chats) {
+      const id = c.universeId || c.characterId, now = m.get(id);
+      if (id && (!now || c.updatedAt > now.updatedAt)) m.set(id, c);
     }
-    if (ok.length) update((d) => ({ ...d, lorebooks: [...ok, ...(d.lorebooks || [])] }));
-    setImportNote({
-      text: [ok.length ? `Imported ${ok.length === 1 ? ok[0].name : `${ok.length} lorebooks`}.` : "", ...bad].filter(Boolean).join(" "),
-      bad: bad.length > 0,
-    });
+    return m;
+  }, [data.chats]);
+  const said = useDeferredValue(chub ? "" : fold(text).trim());
+  const shown = useMemo(() => {
+    const found = said ? list.filter((x) => fold(`${nameOf(x, kind)} ${blurbOf(x, kind)}`).includes(said)) : list;
+    return rowsOnly ? found : sorted(found, arranging ? "own" : sort, latest);
+  }, [list, said, kind, rowsOnly, arranging, sort, latest]);
+
+  const reorder = (ids) => update((d) => {
+    const byId = new Map(d[tab].map((x) => [x.id, x])), moved = new Set(ids);
+    return { ...d, [tab]: [...ids.map((id) => byId.get(id)).filter(Boolean), ...d[tab].filter((x) => !moved.has(x.id))] };
+  });
+  const drag = useReorder({ ids: shown.map((x) => x.id), onReorder: reorder, enabled: arranging });
+  const moveTo = (item, to) => {
+    const ids = list.map((x) => x.id), at = ids.indexOf(item.id);
+    ids.splice(Math.max(0, Math.min(ids.length - 1, to(at))), 0, ...ids.splice(at, 1));
+    reorder(ids);
   };
-  /* large: two across. xl: one across. One switch for every card grid,
-     remembered. A size that no longer exists (the old "xs" and "small")
-     reads as large. */
-  const sizeId = Object.hasOwn(CARD_SIZES, data.appearance?.cardSize ?? "") ? data.appearance.cardSize : "large";
-  /* descriptions on every card, at any size: over the picture where there
-     is room for them, under it where there is not */
-  const showDesc = data.appearance?.cardDesc !== false;
-  const layout = useMemo(() => ({ ...CARD_SIZES[sizeId], desc: showDesc }), [sizeId, showDesc]);
-  const setSize = (id) => update((d) => ({ ...d, appearance: { ...d.appearance, cardSize: id } }));
-  const toggleDesc = () => update((d) => ({ ...d, appearance: { ...d.appearance, cardDesc: d.appearance?.cardDesc === false } }));
 
-  /* the search field, folded to a round button until it is wanted */
-  const [searching, setSearching] = useState(false);
-  const switchTab = (id) => { setTab(id); setQ(""); setSearching(false); };
+  /* ---------- chats ---------- */
 
-  /* the description switch and the size switch; shared with the Chub view
-     so every grid has the same controls */
-  const gridControls = (compact = false) => (
-    <CardTools showDesc={showDesc} toggleDesc={toggleDesc} sizeId={sizeId} setSize={setSize} compact={compact} />
-  );
+  /* playing as yourself asks for a name first; `userName` is "" when it was skipped */
+  const begin = (k, item, personaId, userName) => {
+    setPicking(null);
+    if (!personaId && userName === undefined) { setNaming({ kind: k, item }); return; }
+    setNaming(null); setProfile(null);
+    startChat(k, item, personaId, personaId ? {} : { userName });
+  };
+  const newChat = (k, item) => { if (data.personas.length) setPicking({ kind: k, item }); else begin(k, item, ""); };
+  const open = (id) => { setProfile(null); openChat(id); };
 
-  /* Character card files, PNG or JSON, several at once. Each one is checked
-     on its own, so one bad file does not stop the rest. */
-  const importFiles = async (files) => {
-    const ok = [];
-    const bad = [];
-    for (const f of files) {
-      try { ok.push(await importCardFile(f)); }
-      catch (e) { bad.push(e.message || f.name); }
-    }
-    if (ok.length) update((d) => ({ ...d, characters: [...ok, ...d.characters] }));
-    setImportNote({
-      text: [
-        ok.length ? `Imported ${ok.length === 1 ? ok[0].name : `${ok.length} characters`}.` : "",
-        ...bad,
-      ].filter(Boolean).join(" "),
-      bad: bad.length > 0,
-    });
-    const scripted = ok.filter((c) => c.regexScripts?.some((x) => !x.disabled));
+  /* The cards are memoised, so they get one lasting handle to the current
+     callbacks: a saved chat anywhere must not draw every card again. */
+  const actions = useRef(null);
+  actions.current = {
+    newChat,
+    play: (k, item, lastId, el) => {
+      if (!lastId) { newChat(k, item); return; }
+      morphFrom(el?.querySelector(".lib-pic"));
+      openChat(lastId);
+    },
+    open: (k, item, el) => {
+      if (k === "story") { openStory?.(item.id); return; }
+      if (!wide) { actions.current.play(k, item, latest.get(item.id)?.id, el); return; }
+      morphFrom(el?.querySelector(".lib-pic"));
+      withMorph(() => setProfile({ kind: k, id: item.id }));
+    },
+    menu: (k, item, anchor) => setMenu({ kind: k, item, anchor }),
+  };
+
+  /* ---------- files ---------- */
+
+  const askRegex = (cards) => {
+    const scripted = cards.filter((c) => c.regexScripts?.some((x) => !x.disabled));
     if (scripted.length) setRegexAsk(scripted);
   };
-  /* Cards with regex scripts: asked once. Skip keeps them, switched off,
-     in the character's editor. */
-  const [regexAsk, setRegexAsk] = useState(null);
-  const scriptCount = (c) => `${c.regexScripts.length} regex script${c.regexScripts.length === 1 ? "" : "s"}`;
+  const added = (got) => {
+    const all = Object.entries(got).filter(([, items]) => items.length);
+    if (!all.length) return;
+    update((d) => ({ ...d, ...Object.fromEntries(all.map(([type, items]) => [type, [...items, ...(d[type] || [])]])) }));
+    showToast(`Imported ${all.map(([type, items]) => (items.length === 1 ? nameOf(items[0], KIND[type]) : count(items.length, KIND[type], SECTIONS.find((s) => s.id === type).words || type))).join(" and ")}`);
+    /* cards with regex scripts: asked once */
+    askRegex(got.characters || []);
+  };
+  /* Characters you may have already: the same card again adds nothing, a
+     different one asks. Returns, for each, the character to show for it. */
+  const addCharacters = (cards) => {
+    const news = [], asked = [], same = [];
+    const shows = cards.map((fresh) => {
+      const old = earlierCard(data.characters, fresh);
+      if (!old) { news.push(fresh); return fresh; }
+      if (sameCard(old, fresh)) same.push(old); else asked.push({ old, fresh });
+      return old;
+    });
+    added({ characters: news });
+    if (same.length) showToast(same.length === 1 ? `${same[0].name} is already in your library` : `${same.length} cards are already in your library`);
+    if (asked.length) setAgain(asked);
+    return shows;
+  };
+  const updateCards = () => {
+    const to = new Map(again.map(({ old, fresh }) => [old.id, fresh]));
+    update((d) => ({ ...d, characters: d.characters.map((c) => (to.has(c.id) ? updateCard(c, to.get(c.id)) : c)) }));
+    showToast(again.length === 1 ? `Updated ${again[0].fresh.name}` : `Updated ${again.length} characters`);
+    askRegex(again.map(({ old, fresh }) => ({ ...fresh, id: old.id })));
+    setAgain(null);
+  };
+  const keepBoth = () => { added({ characters: again.map((x) => x.fresh) }); setAgain(null); };
+  const restore = (i) => {
+    const was = data.characters.find((c) => c.id === older.id);
+    const put = (next) => update((d) => ({ ...d, characters: d.characters.map((c) => (c.id === older.id ? next(c) : c)) }));
+    put((c) => restoreCard(c, i));
+    setOlder(null);
+    undoToast("Earlier version restored", () => put(() => was));
+  };
+  /* each file on its own, so one bad file does not stop the rest */
+  const importFiles = async (chosen) => {
+    const got = {}, failed = [];
+    for (const f of chosen) {
+      try { for (const [type, items] of Object.entries(await READ[tab](f))) (got[type] ||= []).push(...items); }
+      catch (e) { const why = e.message || "It could not be read."; failed.push(why.includes(f.name) ? why : `${f.name}: ${why}`); }
+    }
+    setBad(failed);
+    const { characters, ...rest } = got;
+    added(rest);
+    if (characters) addCharacters(characters);
+  };
+  const importCard = async (path) => { const ch = await chubImport(path); return addCharacters([ch])[0]; };
   const keepRegex = (keep) => {
     const ids = new Set(regexAsk.map((c) => c.id));
     if (!keep) update((d) => ({ ...d, characters: d.characters.map((c) => (ids.has(c.id) ? { ...c, regexScripts: (c.regexScripts || []).map((x) => ({ ...x, disabled: true })) } : c)) }));
     setRegexAsk(null);
   };
-  const [picking, setPicking] = useState(null);   // { kind, item }
-  const [deleting, setDeleting] = useState(null); // { kind, item }
-  /* the card or row whose menu is open: { kind, item, lastId? } */
-  const [menu, setMenu] = useState(null);
+  useSection("create", (id, action) => {
+    if (!TYPE_KEY[KIND[id]]) return;
+    setChubOn(false); go(id);
+    if (action === "chub") browse(true);
+    if (action === "import") setTimeout(() => files.current?.click(), 60); // once the picker takes that tab's files
+  });
 
-  const tabs = [
-    { id: "characters", label: "Characters", count: data.characters.length, singular: "Character" },
-    { id: "universes", label: "Universes", count: data.universes.length, singular: "Universe" },
-    { id: "stories", label: "Stories", count: (data.stories || []).length, singular: "Story" },
-    { id: "personas", label: "Personas", count: data.personas.length, singular: "Persona" },
-    { id: "lorebooks", label: "Lorebooks", count: (data.lorebooks || []).length, singular: "Lorebook" },
+  const save = async (what, name, make, mime) => {
+    try { showToast(`Saved to ${await saveFile(name, await make(), mime)}`); }
+    catch (e) { showToast(e.message || `Could not export the ${what}.`, { tone: "warn" }); }
+  };
+
+  /* ---------- the menus ---------- */
+
+  /* the studio lives in the editor, which listens once it is on the page */
+  const draft = () => {
+    onEdit(tab, null);
+    const until = Date.now() + 5000;
+    const ask = () => {
+      if (document.querySelector('section[aria-label^="Fill with AI"]') || Date.now() > until) return;
+      window.dispatchEvent(new CustomEvent("nova-card-studio", { detail: { kind: tab, itemId: null } }));
+      setTimeout(ask, 60);
+    };
+    setTimeout(ask, 60);
+  };
+  const browse = (on) => { setChubOn(on); setText(""); setFind({ q: "" }); setArranging(false); setBad([]); };
+  const newActions = [
+    ...(tab === "characters" ? [{ icon: Compass, label: "Browse Chub", sub: "Characters made by others", lead: true, run: () => browse(true) }] : []),
+    { icon: SquarePen, label: tab === "stories" ? "Set up a story" : "Write one", sub: tab === "stories" ? "With a premise and a style" : undefined, run: () => onEdit(tab, null) },
+    ...(tab === "stories" ? [{ icon: FilePlus2, label: "Blank story", sub: "An empty page, straight in", run: () => blankStory?.() }] : []),
+    ...(tab === "stories" || tab === "lorebooks" ? [] : [{ icon: Sparkles, label: "Let the AI draft it", run: draft }]),
+    { icon: Upload, label: "Import a file", run: () => files.current?.click() },
+    ...(tab === "characters" ? [{ icon: Link2, label: "From a link", sub: "A character on chub.ai", run: () => setPop({ id: "link" }) }] : []),
   ];
-  const active = tabs.find((t) => t.id === tab);
-  const chub = tab === "characters" && charView === "chub";
 
-  const match = (name, desc) =>
-    !q.trim() || `${name || ""} ${desc || ""}`.toLowerCase().includes(q.trim().toLowerCase());
+  const lost = (k, id) => data.chats.filter((c) => (k === "universe" ? c.universeId === id : c.characterId === id && !dropCharacter(c, id, data.characters))).length;
+  /* Gone at once, with Undo. Only a card that takes chats with it asks first. */
+  const removeNow = (k, item) => { setProfile(null); removeWithUndo({ data, update, type: TYPE_KEY[k], item }); };
+  const remove = (k, item) => { if ((k === "character" || k === "universe") && lost(k, item.id)) setDeleting({ kind: k, item }); else removeNow(k, item); };
+  const duplicate = (k, item) => update((d) => ({ ...d, [TYPE_KEY[k]]: d[TYPE_KEY[k]].flatMap((x) => (x.id === item.id ? [x, { ...x, id: uid(), name: `${nameOf(x, k)} (copy)` }] : [x])) }));
 
-  /* playing as yourself asks for a name first (NamePrompt); `userName`
-     is "" when it was skipped */
-  const [naming, setNaming] = useState(null);
-  const begin = (kind, item, personaId, userName) => {
-    setPicking(null);
-    if (!personaId && userName === undefined) { setNaming({ kind, item }); return; }
-    setNaming(null);
-    const extra = personaId ? {} : { userName };
-    if (kind === "group") startGroupChat(item, personaId, extra);
-    else startChat(kind, item, personaId, extra);
-  };
-  /* the group being put together: { memberIds, name } */
-  const [grouping, setGrouping] = useState(null);
-  const newChat = (kind, item) => {
-    if (data.personas.length > 0) setPicking({ kind, item });
-    else begin(kind, item, "");
-  };
-
-  /* its chats, and how many of them disappear with it, so the confirmation
-     can say so: a chat another of your characters can carry on is kept */
-  const chatCountFor = (kind, id) =>
-    data.chats.filter((c) => (kind === "universe" ? c.universeId === id : c.characterId === id)).length;
-  const lostCountFor = (kind, id) =>
-    kind === "universe" ? chatCountFor(kind, id) : data.chats.filter((c) => c.characterId === id && !dropCharacter(c, id, data.characters)).length;
-
-  /* Gone at once, with Undo for a few seconds. Only a card that takes chats
-     with it still asks first: that is the one delete worth a second look. */
-  const removeNow = (kind, item) => removeWithUndo({ data, update, type: TYPE_KEY[kind], item });
-  const askRemove = (kind, item) => {
-    const chatty = kind === "character" || kind === "universe";
-    if (chatty && lostCountFor(kind, item.id) > 0) setDeleting({ kind, item });
-    else removeNow(kind, item);
+  const menuActions = ({ kind: k, item }) => {
+    if (arranging) return [
+      { icon: ChevronsLeft, label: "Move to the front", run: () => moveTo(item, () => 0) },
+      { icon: ArrowLeft, label: "Move back one", run: () => moveTo(item, (at) => at - 1) },
+      { icon: ArrowRight, label: "Move on one", run: () => moveTo(item, (at) => at + 1) },
+    ];
+    const lastId = latest.get(item.id)?.id, plays = k === "character" || k === "universe", gone = plays ? lost(k, item.id) : 0;
+    const file = fileSafe(nameOf(item, k));
+    return [
+      ...(plays && lastId ? [{ icon: Play, label: "Continue", primary: true, run: () => open(lastId) }] : []),
+      ...(plays ? [{ icon: MessageSquarePlus, label: "New chat", primary: true, run: () => newChat(k, item) }] : []),
+      ...(k === "story" ? [{ icon: BookOpen, label: "Open", primary: true, run: () => openStory?.(item.id) }] : []),
+      ...(plays && !profile ? [{ icon: UserRound, label: "Open profile", run: () => setProfile({ kind: k, id: item.id }) }] : []),
+      { icon: Pencil, label: k === "story" ? "Edit details" : "Edit", run: () => onEdit(TYPE_KEY[k], item) },
+      { icon: Copy, label: "Duplicate", run: () => duplicate(k, item) },
+      ...(k === "character" ? [
+        { icon: Users, label: "Group chat with…", run: () => { setProfile(null); openNewChat(item.id); } },
+        { icon: Image, label: "Export as a picture", sub: "PNG card", run: () => save(k, `${file}.png`, () => characterCardPng(item), "image/png") },
+        { icon: FileJson, label: "Export as a file", sub: "JSON card", run: () => save(k, `${file}.json`, () => JSON.stringify(characterCardJson(item), null, 2), "application/json") },
+        ...(item.versions?.length ? [{ icon: History, label: "Earlier versions", sub: "From before you updated the card", run: () => setOlder(item) }] : []),
+      ] : []),
+      ...(k === "universe" ? [{ icon: ArrowDownToLine, label: "Export", run: () => { const f = universeFile(item); return save(k, f.name, () => f.data, f.mime); } }] : []),
+      ...(k === "lorebook" ? [{ icon: ArrowDownToLine, label: "Export", run: () => save(k, `${file}.json`, () => utf8.encode(JSON.stringify(toWorldInfo(item), null, 2)), "application/json") }] : []),
+      { icon: Trash2, label: `Delete ${k}`, sub: gone ? `and its ${count(gone, "chat")}` : undefined, danger: true, run: () => remove(k, item) },
+    ];
   };
 
-  /* Most recent chat per character / universe, worked out once per render
-     of the page rather than once per card: it used to copy and sort every
-     chat for every card, which on a big library was most of the cost of
-     drawing this page. */
-  const latest = useMemo(() => {
-    const m = new Map();
-    for (const c of data.chats) {
-      const key = c.universeId ? `u:${c.universeId}` : c.characterId ? `c:${c.characterId}` : null;
-      if (!key) continue;
-      const cur = m.get(key);
-      if (!cur || c.updatedAt > cur.updatedAt) m.set(key, c);
-    }
-    return m;
-  }, [data.chats]);
-  const latestChatFor = (kind, id) => latest.get(`${kind === "universe" ? "u" : "c"}:${id}`) || null;
+  /* ---------- the page ---------- */
 
-  /* The cards are memoised, so they get one stable handle to the current
-     callbacks rather than new functions on every render — otherwise a saved
-     chat anywhere would redraw every card on this page. */
-  const actions = useRef(null);
-  actions.current = {
-    newChat,
-    openChat,
-    edit: (kind, item) => onEdit(TYPE_KEY[kind], item),
-    openStory: (item) => openStory?.(item.id),
-    remove: (kind, item) => askRemove(kind, item),
-    menu: (kind, item, lastId) => setMenu({ kind, item, lastId }),
-  };
+  const look = { size, blurb: showBlurb, setLook };
+  const narrowed = find.tags.length + (find.creator ? 1 : 0) + (find.sort === "random" ? 0 : 1);
+  const profiled = profile && (data[TYPE_KEY[profile.kind]] || []).find((x) => x.id === profile.id);
+  const isFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
 
-  const card = (kind, item, image, name, drag, index) => (
-    <div key={item.id} {...drag.item(item.id)}>
-      <GalleryCard
-        index={index}
-        kind={kind}
-        item={item}
-        image={image}
-        name={name}
-        lastId={latestChatFor(kind, item.id)?.id || null}
-        layout={layout}
-        actions={actions}
+  const row = (item) => {
+    const name = nameOf(item, kind), n = kind === "lorebook" ? item.entries?.length : data.chats.filter((c) => c.personaId === item.id).length;
+    const many = n ? (kind === "lorebook" ? count(n, "entry", "entries") : count(n, "chat")) : "";
+    return (
+      <Row
+        key={item.id} label={name} sub={[many, blurbOf(item, kind)].filter(Boolean).join(" · ") || undefined}
+        pic={kind === "lorebook" ? <BookMarked size={18} strokeWidth={1.7} aria-hidden="true" /> : item.avatar || <NoPicture name={name} />}
+        onClick={() => onEdit(tab, item)}
+        onContextMenu={(e) => { e.preventDefault(); setMenu({ kind, item, anchor: e.nativeEvent.pointerType === "touch" ? undefined : { x: e.clientX, y: e.clientY } }); }}
+        trailing={<MoreBtn label={`${section.one[0].toUpperCase()}${section.one.slice(1)} options`} onClick={(e) => setMenu({ kind, item, anchor: e.currentTarget })}><MoreHorizontal size={18} aria-hidden="true" /></MoreBtn>}
       />
-    </div>
-  );
-
-  const chars = data.characters.filter((c) => match(c.name, c.description));
-  const unis = data.universes.filter((u) => match(u.name, u.tagline || u.story));
-  const stories = (data.stories || []).filter((s) => match(s.name, s.tagline || s.premise || s.text));
-
-  /* Hold a card, then drag it: your order is the order of the list itself,
-     so it holds everywhere characters are listed. Off while searching, when
-     the grid shows only some of them and a gap would be meaningless. */
-  const reorderBy = (type) => (ids) =>
-    update((d) => {
-      const byId = new Map(d[type].map((x) => [x.id, x]));
-      const moved = ids.map((id) => byId.get(id)).filter(Boolean);
-      const rest = d[type].filter((x) => !ids.includes(x.id));
-      return { ...d, [type]: [...moved, ...rest] };
-    });
-  const charDrag = useReorder({ ids: chars.map((c) => c.id), onReorder: reorderBy("characters"), enabled: !q.trim() });
-  const uniDrag = useReorder({ ids: unis.map((u) => u.id), onReorder: reorderBy("universes"), enabled: !q.trim() });
-  const storyDrag = useReorder({ ids: stories.map((s) => s.id), onReorder: reorderBy("stories"), enabled: !q.trim() });
-  const storyById = new Map(stories.map((s) => [s.id, s]));
-  const charById = new Map(chars.map((c) => [c.id, c]));
-  const uniById = new Map(unis.map((u) => [u.id, u]));
-  const pers = data.personas.filter((p) => match(p.name, p.description));
-  const books = (data.lorebooks || []).filter((b) => match(b.name, b.description));
+    );
+  };
 
   return (
-    <div className="nv-page-wrap max-w-[1360px] lg:max-w-none">
-      <TopBar title="Create" />
-      <div ref={tabRow} className="nv-tabs" data-noswipe>
-        <span className="nv-tabs-marker" data-selection-marker aria-hidden />
-        {tabs.map((t) => <TabPill key={t.id} t={t} on={tab === t.id} pick={() => switchTab(t.id)} />)}
-      </div>
+    <div
+      className="nv-page-wrap lib" data-drop={dropping ? "1" : undefined}
+      onDragStart={(e) => e.preventDefault()}
+      onDragOver={(e) => { if (isFiles(e)) { e.preventDefault(); setDropping(true); } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false); }}
+      onDrop={(e) => { if (!isFiles(e)) return; e.preventDefault(); setDropping(false); importFiles([...e.dataTransfer.files]); }}
+    >
+      <Bar
+        wide={wide} tab={tab} onTab={go} text={text} onText={setText} onSearch={search} hint={chub ? "Search Chub, or #tag" : `Search ${words}`}
+        chub={chub}
+        view={rowsOnly ? null : chub ? { word: "Filter", count: narrowed } : { word: "View" }}
+        onView={(anchor) => setPop({ id: "view", anchor })} onNew={(anchor) => setPop({ id: "new", anchor })}
+      />
+      <input
+        ref={files} type="file" multiple hidden accept={ACCEPT[tab]}
+        onChange={(e) => { const f = [...(e.target.files || [])]; e.target.value = ""; if (f.length) importFiles(f); }}
+      />
 
-      {/* New, the main thing to do here; then the tools. The Chub view has
-          its own search and takes the card switches into its layout. */}
-      <div className="mt-5 mb-6 space-y-3">
-        {/* Mine or Chub: on a row of its own, the same size in both views, so
-            switching only slides its marker and the tools below fade over.
-            It used to sit among the tools, and widened, gained an icon and
-            jumped a line up as they went, which read as a different control. */}
-        {tab === "characters" && (
-          <div className="w-full sm:w-64">
-            <Segmented value={charView} onChange={setCharView} options={[{ id: "mine", label: "Mine" }, { id: "chub", label: "Chub", aria: "Browse Chub" }]} />
-          </div>
-        )}
-        {!chub && (
-        <div key="tools" className={`flex flex-wrap items-center gap-2 ${tab === "characters" ? "nv-fade" : ""}`}>
-            <div className="flex items-center gap-2 w-full sm:w-auto">
-              <AccBtn
-                icon={Plus}
-                onClick={() => onEdit(tab, null)}
-                className="flex-1 sm:flex-none sm:px-6 min-w-0"
-                aria-label={`New ${active.singular.toLowerCase()}`}
-              >
-                <span className="nv-btn-label truncate">New {active.singular.toLowerCase()}</span>
-              </AccBtn>
-              {/* Blank story: an empty document, no premise, straight in */}
-              {tab === "stories" && (
-                <AccBtn icon={FilePlus2} onClick={() => blankStory?.()} className="shrink-0 nv-blank-story" data-testid="blank-story">
-                  Blank story
-                </AccBtn>
-              )}
-              {tab === "characters" && (
-                <Button
-                  icon={Users}
-                  onClick={() => setGrouping({ memberIds: [], name: "" })}
-                  disabled={data.characters.length < 2}
-                  aria-describedby={data.characters.length < 2 ? "nv-group-needs-two" : undefined}
-                  title={data.characters.length < 2 ? "A group needs at least two characters" : "Group chat"}
-                  className="shrink-0"
-                >
-                  Group chat
-                  {data.characters.length < 2 && <span id="nv-group-needs-two" className="sr-only">A group needs at least two characters</span>}
-                </Button>
-              )}
-            </div>
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-              <>
-                <SearchTool
-                  open={searching || !!q}
-                  setOpen={setSearching}
-                  q={q}
-                  setQ={setQ}
-                  label={`Search ${active.label.toLowerCase()}`}
-                />
-                {tab === "characters" && (
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept=".png,.json,.charx,image/png,application/json"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => { const f = [...(e.target.files || [])]; e.target.value = ""; if (f.length) importFiles(f); }}
-                  />
-                )}
-                {tab === "lorebooks" && (
-                  <input
-                    ref={loreRef}
-                    type="file"
-                    accept=".json,application/json"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => { const f = [...(e.target.files || [])]; e.target.value = ""; if (f.length) importBooks(f); }}
-                  />
-                )}
-                {tab === "stories" && (
-                  <input
-                    ref={storyFileRef}
-                    type="file"
-                    accept=".json,.txt,.md,.markdown,application/json,text/plain,text/markdown"
-                    multiple
-                    className="hidden"
-                    onChange={(e) => { const f = [...(e.target.files || [])]; e.target.value = ""; if (f.length) importStories(f); }}
-                  />
-                )}
-                {(tab === "characters" || tab === "lorebooks" || tab === "stories") && (
-                  <Button
-                    icon={Upload}
-                    onClick={() => (tab === "lorebooks" ? loreRef : tab === "stories" ? storyFileRef : fileRef).current?.click()}
-                    aria-label={tab === "lorebooks" ? "Import lorebook" : tab === "stories" ? "Import story" : "Import character card"}
-                    title={tab === "lorebooks" ? "Import a lorebook (World Info or card JSON)" : tab === "stories" ? "Import a story (Nova, KoboldAI, text or Markdown)" : "Import a character card (PNG or JSON)"}
-                    className="shrink-0 nv-import"
-                  >
-                    <span className="nv-import-label">Import</span>
-                  </Button>
-                )}
-                {(tab === "characters" || tab === "universes" || tab === "stories") && (
-                  <div className="ml-auto shrink-0">{gridControls(true)}</div>
-                )}
-              </>
-          </div>
+      {bad.length > 0 && (
+        <div role="alert" className="lib-note">
+          <div className="min-w-0 flex-1">{bad.map((line, i) => <p key={i} className="break-words">{line}</p>)}</div>
+          <Button variant="icon" icon={X} onClick={() => setBad([])} aria-label="Dismiss" />
         </div>
-        )}
-        {importNote && (tab === "characters" || tab === "lorebooks" || tab === "stories") && (
-          <p className={`text-[11px] leading-snug ${importNote.bad ? "text-zinc-100" : "text-zinc-400"}`}>{importNote.text}</p>
-        )}
-      </div>
+      )}
+      {arranging && (
+        <div className="lib-note" role="status">
+          <p className="min-w-0 flex-1">{wide ? "Drag a card to its place, or press it to move it." : "Hold a card and drag it, or tap it to move it."}</p>
+          <Button size="sm" icon={Check} onClick={() => setArranging(false)}>Done</Button>
+        </div>
+      )}
 
-      {/* ---- characters ---- */}
-      {tab === "characters" && charView === "chub" && (
-        <Suspense fallback={<div className="grid grid-cols-2 gap-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="aspect-[3/4] rounded-2xl" />)}</div>}>
-          <ChubBrowser data={data} update={update} layout={layout} controls={gridControls()} onStartChat={(ch) => newChat("character", ch)} />
+      {tab === "characters" && !arranging && (chub || list.length > 0) && (
+        <button type="button" className="lib-chub" aria-pressed={chub} aria-label="Browse Chub" onClick={() => browse(!chub)}>
+          {chub ? <ArrowLeft aria-hidden="true" /> : <Compass aria-hidden="true" />}
+          <span className="nv-row-text">
+            <span className="nv-row-label">{chub ? "Back to your characters" : "Browse Chub"}</span>
+            {!chub && <span className="nv-row-sub">Thousands of characters made by others</span>}
+          </span>
+          {!chub && <ChevronRight size={18} aria-hidden="true" />}
+        </button>
+      )}
+
+      {chub ? (
+        <Suspense fallback={<CardGrid size={size} count={0}>{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="lib-ghost" />)}</CardGrid>}>
+          <ChubBrowser data={data} update={update} find={find} setFind={setFind} setText={setText} size={size} blurb={showBlurb} importCard={importCard} onStartChat={(ch) => newChat("character", ch)} />
         </Suspense>
+      ) : !list.length ? (
+        <section className="lib-empty">
+          <p>{EMPTY[tab]}</p>
+          <Block>{newActions.map((a) => <Row key={a.label} icon={a.icon} label={a.label} sub={a.sub} data-lead={a.lead ? "1" : undefined} onClick={a.run} />)}</Block>
+        </section>
+      ) : !shown.length ? (
+        <EmptyState icon={Search} title={`No ${words} found`} subtitle={`Nothing matches "${text.trim()}".`} action={<Button onClick={() => setText("")}>Clear search</Button>} />
+      ) : rowsOnly ? (
+        <div className="lib-rows">{shown.map(row)}</div>
+      ) : (
+        <CardGrid key={tab} size={size} wide={tab !== "characters"} count={shown.length}>
+          {shown.map((item) => (
+            <div key={item.id} {...(arranging ? drag.item(item.id) : null)}>
+              <LibCard kind={kind} item={item} name={nameOf(item, kind)} blurb={showBlurb ? blurbOf(item, kind) : ""} lastId={latest.get(item.id)?.id} desk={wide} arranging={arranging} actions={actions} />
+            </div>
+          ))}
+        </CardGrid>
       )}
 
-      {tab === "characters" && charView === "mine" && (
-        chars.length === 0 ? (
-          <EmptyState icon={Users} title={q ? "Nothing matched" : "No characters yet"}  />
-        ) : (
-          /* A fixed count per size rather than responsive: the count is the
-             thing being chosen, and letting it climb on a wide screen would
-             shrink the cards back to the size being switched away from. */
-          <MotionList className={layout.grid}>
-            {charDrag.order.map((id) => charById.get(id)).filter(Boolean).map((c, n) => card("character", c, c.avatar, c.name, charDrag, n))}
-          </MotionList>
-        )
+      {pop?.id === "view" && (chub
+        ? <FilterMenu {...look} anchor={pop.anchor} onClose={() => setPop(null)} find={find} setFind={setFind} safe={data.settings.chubSafe !== false} toggleSafe={toggleSafe} />
+        : <ViewMenu {...look} anchor={pop.anchor} onClose={() => setPop(null)} sort={sort} canArrange={list.length > 1} onArrange={() => { setText(""); setLook({ cardSort: "own" }); setArranging(true); }} />)}
+      {pop?.id === "new" && <ActionMenu title={`New ${section.one}`} anchor={pop.anchor} onClose={() => setPop((p) => (p?.id === "new" ? null : p))} actions={newActions} />}
+      {pop?.id === "link" && <LinkImport onClose={() => setPop(null)} run={async (path) => { const ch = await importCard(path); setProfile({ kind: "character", id: ch.id }); }} />}
+
+      {profiled && (
+        <Profile
+          kind={profile.kind} item={profiled} chats={data.chats.filter((c) => (profile.kind === "universe" ? c.universeId : c.characterId) === profiled.id)}
+          onClose={() => setProfile(null)} onOpenChat={open} onNewChat={() => newChat(profile.kind, profiled)}
+          onStartWith={(id) => newChat(profile.kind, openingFirst(profiled, id))}
+          onEdit={() => onEdit(TYPE_KEY[profile.kind], profiled)} onMenu={(anchor) => setMenu({ kind: profile.kind, item: profiled, anchor })}
+        />
       )}
-
-      {/* ---- universes ---- */}
-      {tab === "universes" && (
-        unis.length === 0 ? (
-          <EmptyState icon={Globe} title={q ? "Nothing matched" : "No universes yet"}  />
-        ) : (
-          <MotionList className={layout.grid}>
-            {uniDrag.order.map((id) => uniById.get(id)).filter(Boolean).map((u, n) => card("universe", u, u.avatar, u.name, uniDrag, n))}
-          </MotionList>
-        )
-      )}
-
-      {/* ---- stories ---- */}
-      {tab === "stories" && (
-        stories.length === 0 ? (
-          <EmptyState icon={BookOpen} title={q ? "Nothing matched" : "No stories yet"} />
-        ) : (
-          <MotionList className={layout.grid}>
-            {storyDrag.order.map((id) => storyById.get(id)).filter(Boolean).map((s, n) => card("story", s, s.avatar, s.name || "Untitled story", storyDrag, n))}
-          </MotionList>
-        )
-      )}
-
-      {/* ---- personas ---- */}
-      {tab === "personas" && (
-        pers.length === 0 ? (
-          <EmptyState icon={User} title={q ? "Nothing matched" : "No personas yet"}  />
-        ) : (
-          <MotionList className="grid grid-cols-1 lg:grid-cols-2 gap-x-10 nv-hair-t">
-            {pers.map((p, i) => (
-              <Row key={p.id} i={i} avatar={p.avatar || null} name={p.name} sub={p.description || ""} label="Persona"
-                onEditClick={() => onEdit("personas", p)}
-                onMenu={() => setMenu({ kind: "persona", item: p })} />
-            ))}
-          </MotionList>
-        )
-      )}
-
-      {/* ---- lorebooks ---- */}
-      {tab === "lorebooks" && (
-        books.length === 0 ? (
-          <EmptyState
-            icon={BookMarked}
-            title={q ? "Nothing matched" : "No lorebooks yet"}
-            
-          />
-        ) : (
-          <MotionList className="grid grid-cols-1 lg:grid-cols-2 gap-x-10 nv-hair-t">
-            {books.map((b, i) => (
-              <Row
-                key={b.id}
-                i={i}
-                icon={<BookMarked size={17} className="text-zinc-500" />}
-                name={b.name}
-                sub={`${b.entries.length} ${b.entries.length === 1 ? "entry" : "entries"}${b.description ? ` · ${b.description}` : ""}`}
-                label="Lorebook"
-                onEditClick={() => onEdit("lorebooks", b)}
-                onMenu={() => setMenu({ kind: "lorebook", item: b })}
-              />
-            ))}
-          </MotionList>
-        )
-      )}
-
-      {menu && (() => {
-        const { kind, item, lastId } = menu;
-        const chatty = kind === "character" || kind === "universe";
-        const typeKey = TYPE_KEY[kind];
-        const acts = [];
-        if (kind === "story") acts.push({ icon: BookOpen, label: "Open", primary: true, run: () => openStory?.(item.id) });
-        if (chatty) {
-          acts.push({ icon: MessageSquarePlus, label: "New chat", primary: true, run: () => actions.current.newChat(kind, item) });
-          if (lastId) acts.push({ icon: Play, label: "Continue", primary: true, run: () => openChat(lastId) });
-        }
-        acts.push({ icon: Pencil, label: "Edit", primary: true, run: () => onEdit(typeKey, item) });
-        acts.push({
-          icon: Trash2, label: `Delete ${kind}`, danger: true,
-          sub: chatty && lostCountFor(kind, item.id) > 0
-            ? `and its ${lostCountFor(kind, item.id)} chat${lostCountFor(kind, item.id) === 1 ? "" : "s"}`
-            : null,
-          run: () => askRemove(kind, item),
-        });
-        const pic = item.avatar;
-        return (
-          <ActionMenu
-            title={item.name || "Untitled"}
-            onClose={() => setMenu(null)}
-            actions={acts}
-            preview={
-              <div className="flex items-center gap-3 p-2.5 rounded-xl nv-hair">
-                <div className="nv-hair w-14 h-[72px] rounded-lg overflow-hidden shrink-0 flex items-center justify-center">
-                  {pic ? <Media src={pic} alt="" className="w-full h-full object-cover" /> : kind === "lorebook" ? <BookMarked size={20} className="text-zinc-500" /> : null}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[15px] font-medium text-zinc-100 truncate">{item.name}</p>
-                  <p className={`text-xs text-zinc-500 leading-snug mt-0.5 ${kind === "character" ? "line-clamp-2" : "line-clamp-1"}`}>
-                    {clip(kind === "universe" ? item.tagline || item.story : kind === "story" ? item.tagline || item.premise || item.text || "Blank story" : kind === "lorebook" ? `${item.entries.length} entries` : item.description || "No description")}
-                  </p>
-                  {chatty && (
-                    <p className="nv-label mt-2">
-                      {chatCountFor(kind, item.id)} chat{chatCountFor(kind, item.id) === 1 ? "" : "s"}
-                    </p>
-                  )}
-                </div>
-              </div>
-            }
-          />
-        );
-      })()}
-
-      {regexAsk && (
-        <Modal title="Regex scripts" onClose={() => keepRegex(false)}>
-          {regexAsk.length === 1 ? (
-            <p className="text-sm text-zinc-300">This card has {scriptCount(regexAsk[0])}.</p>
-          ) : (
-            <ul className="text-sm text-zinc-300 space-y-1">
-              {regexAsk.map((c) => <li key={c.id}>{c.name} · {scriptCount(c)}</li>)}
-            </ul>
+      {menu && (
+        <ActionMenu
+          title={nameOf(menu.item, menu.kind)} anchor={menu.anchor} onClose={() => setMenu(null)} actions={menuActions(menu)}
+          preview={menu.kind !== "lorebook" && (
+            <div className="lib-preview">
+              <span className="nv-row-pic">{menu.item.avatar ? <Media src={menu.item.avatar} alt="" thumb={160} /> : <NoPicture name={nameOf(menu.item, menu.kind)} />}</span>
+              <p className="nv-sub">{blurbOf(menu.item, menu.kind) || section.one}</p>
+            </div>
           )}
-          <div className="flex items-center gap-2 mt-5">
-            <Button onClick={() => keepRegex(false)} className="flex-1">Skip</Button>
-            <AccBtn onClick={() => keepRegex(true)} className="flex-1">Keep</AccBtn>
-          </div>
-        </Modal>
+        />
       )}
 
-      {deleting && (
-        <Modal
-          title={`Delete ${deleting.kind}`}
-          onClose={() => setDeleting(null)}
-        >
-          <p className="text-sm text-zinc-300 leading-relaxed">
-            Delete <span className="text-zinc-100 font-medium">{deleting.item.name}</span>?
-            {lostCountFor(deleting.kind, deleting.item.id) > 0 && (
-              <>
-                {" "}
-                {lostCountFor(deleting.kind, deleting.item.id)}{" "}
-                {lostCountFor(deleting.kind, deleting.item.id) === 1 ? "chat" : "chats"} will be deleted too.
-              </>
-            )}
+      {again && (
+        <Modal title={again.length === 1 ? "You have this card" : "You have these cards"} popup onClose={() => setAgain(null)}>
+          {again.length > 1 && <ul className="text-sm space-y-1 mb-3">{again.map(({ old }) => <li key={old.id}>{old.name}</li>)}</ul>}
+          <p className="text-sm leading-relaxed">
+            {again.length === 1 ? <>This copy of <span className="font-semibold">{again[0].old.name}</span> is different.</> : "These copies are different."} Updating keeps your chats, and you can go back to the version you have now.
           </p>
           <div className="flex items-center gap-2 mt-5">
-            <Button
-              onClick={() => setDeleting(null)}
-              className="flex-1"
-            >
-              Cancel
-            </Button>
-            <AccBtn
-              onClick={() => {
-                removeNow(deleting.kind, deleting.item);
-                setDeleting(null);
-              }}
-              className="flex-1"
-            >
-              Delete
-            </AccBtn>
+            <Button onClick={keepBoth} className="flex-1">Keep both</Button>
+            <Button variant="primary" onClick={updateCards} className="flex-1">Update</Button>
           </div>
         </Modal>
       )}
-
-      {grouping && (
-        <Modal
-          title="New group chat"
-          onClose={() => setGrouping(null)}
-          popup
-          footer={
-            <AccBtn
-              disabled={grouping.memberIds.length < 2}
-              onClick={() => {
-                const g = grouping;
-                setGrouping(null);
-                if (data.personas.length > 0) setPicking({ kind: "group", item: g });
-                else begin("group", g, "");
-              }}
-              className="w-full"
-            >
-              Start group chat
-            </AccBtn>
-          }
-        >
-          <div className="space-y-4">
-            <Field label="Name (optional)">
-              <TextInput
-                value={grouping.name}
-                onChange={(e) => setGrouping({ ...grouping, name: e.target.value })}
-                placeholder="Named after its members if left empty"
-              />
-            </Field>
-            <p className="text-[11px] text-zinc-500 leading-snug px-1">The first pick hosts.</p>
-            <div className="space-y-1.5">
-              {data.characters.map((c) => {
-                const on = grouping.memberIds.includes(c.id);
-                return (
-                  <button
-                    key={c.id}
-                    onClick={() =>
-                      setGrouping({
-                        ...grouping,
-                        memberIds: on ? grouping.memberIds.filter((x) => x !== c.id) : [...grouping.memberIds, c.id],
-                      })
-                    }
-                    style={on ? selStyle(true) : {}}
-                    className={`w-full flex items-center gap-3 p-2.5 rounded-xl text-left ${on ? "" : "nv-hair hover:bg-[var(--nv-control)]"}`}
-                  >
-                    <Avatar src={c.avatar} name={c.name} size="w-9 h-9" />
-                    <span className="text-sm text-zinc-100 flex-1 min-w-0 truncate">{c.name}</span>
-                    {on && (
-                      <span className="text-[11px] tabular-nums shrink-0" style={{ color: "var(--acc)" }}>
-                        {grouping.memberIds.indexOf(c.id) + 1}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+      {older && (
+        <Modal title="Earlier versions" popup onClose={() => setOlder(null)}>
+          <Block>
+            {older.versions.map((v, i) => (
+              <Row key={v.at} pic={v.card.avatar || undefined} label={v.card.characterVersion ? `Version ${v.card.characterVersion}` : v.card.name} sub={`Replaced ${new Date(v.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`} value="Restore" chevron={false} onClick={() => restore(i)} />
+            ))}
+          </Block>
+        </Modal>
+      )}
+      {regexAsk && !again && (
+        <Modal title="Regex scripts" onClose={() => keepRegex(false)}>
+          {regexAsk.length === 1
+            ? <p className="text-sm">This card has {count(regexAsk[0].regexScripts.length, "regex script")}.</p>
+            : <ul className="text-sm space-y-1">{regexAsk.map((c) => <li key={c.id}>{c.name} · {count(c.regexScripts.length, "regex script")}</li>)}</ul>}
+          <div className="flex items-center gap-2 mt-5">
+            <Button onClick={() => keepRegex(false)} className="flex-1">Skip</Button>
+            <Button variant="primary" onClick={() => keepRegex(true)} className="flex-1">Keep</Button>
           </div>
         </Modal>
       )}
-
-      {picking && (
-        <PersonaPicker
-          personas={data.personas}
-          onPick={(id) => begin(picking.kind, picking.item, id)}
-          onClose={() => setPicking(null)}
-        />
-      )}
-      {naming && (
-        <NamePrompt
-          onUse={(name) => begin(naming.kind, naming.item, "", name)}
-          onCancel={() => begin(naming.kind, naming.item, "", "")}
-        />
-      )}
-    </div>
-  );
-}
-
-/* ---- the tool row ----
-   Search sits folded as a round button. Opened, it widens into the field
-   (the row's other tools give way), takes focus, and stays open while it
-   holds a query; X or Escape folds it again and clears the query. */
-function SearchTool({ open, setOpen, q, setQ, label }) {
-  const wrap = useRef(null);
-  const field = useRef(null);
-  const toggle = useRef(null);
-  const was = useRef(open);
-  /* how wide the field was when it folded, so it can shrink from there */
-  const from = useRef(0);
-  const fold = () => {
-    from.current = wrap.current?.offsetWidth || 0;
-    setQ("");
-    setOpen(false);
-  };
-  useLayoutEffect(() => {
-    if (was.current === open) return;
-    was.current = open;
-    const el = wrap.current;
-    if (!el) return;
-    stop(el);
-    if (open) {
-      field.current?.focus({ preventScroll: true });
-      if (motionMode() === "full") {
-        const width = el.offsetWidth;
-        set(el, { maxWidth: 44 });
-        tween(el, { maxWidth: width, duration: MOTION.transition, clearProps: "maxWidth" });
-      }
-      enter(field.current?.parentElement, { y: 0, duration: .3 });
-    } else {
-      if (document.activeElement === document.body || !document.activeElement) toggle.current?.focus({ preventScroll: true });
-      if (motionMode() === "full" && from.current > 44) {
-        set(el, { minWidth: from.current });
-        tween(el, { minWidth: 44, duration: MOTION.feedback, clearProps: "minWidth" });
-      }
-      pop(toggle.current, { from: .8 });
-    }
-  }, [open]);
-  return (
-    <div ref={wrap} className={open ? "flex-1 min-w-0" : "shrink-0"}>
-      {open ? (
-        <div className="relative">
-          <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-600 pointer-events-none" />
-          <input
-            ref={field}
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); fold(); } }}
-            placeholder={label}
-            aria-label={label}
-            enterKeyHint="search"
-            className="w-full h-10 rounded-full nv-glass border border-[var(--nv-line)] pl-10 pr-11 text-sm text-zinc-100 placeholder-zinc-600 outline-none focus:border-[var(--nv-edge-ink)]"
-          />
-          <Button
-            variant="icon"
-            icon={X}
-            onClick={fold}
-            aria-label="Close search"
-            className="absolute right-0 top-1/2 -translate-y-1/2"
-          />
-        </div>
-      ) : (
-        <Button
-          ref={toggle}
-          icon={Search}
-          onClick={() => setOpen(true)}
-          aria-label={label}
-          aria-expanded={false}
-          className="w-10 px-0"
-        />
-      )}
-    </div>
-  );
-}
-
-const SIZE_OPTIONS = [
-  { id: "large", icon: Grid2x2, label: "Large cards" },
-  { id: "xl", icon: Rows3, label: "Largest cards" },
-];
-
-/* The description switch, and the card size. There are two sizes, so it is
-   one button showing the size in use, and a tap flips to the other. (It
-   used to unfold into a row of sizes, which ran off a narrow phone.) */
-function CardTools({ showDesc, toggleDesc, sizeId, setSize, compact = false }) {
-  const current = SIZE_OPTIONS.find((o) => o.id === sizeId) || SIZE_OPTIONS[0];
-  const next = SIZE_OPTIONS.find((o) => o.id !== current.id);
-  return (
-    <div className="flex items-center gap-2">
-      <Button
-        icon={AlignLeft}
-        selected={showDesc}
-        onClick={toggleDesc}
-        aria-pressed={showDesc}
-        aria-label="Card descriptions"
-        title={showDesc ? "Hide descriptions" : "Show descriptions"}
-        className={`shrink-0 ${compact ? "w-10 px-0" : ""}`}
-      >
-        {!compact && "Info"}
-      </Button>
-      <Button
-        icon={current.icon}
-        onClick={() => setSize(next.id)}
-        aria-label={`Card size: ${current.label.replace(" cards", "").toLowerCase()}. Switch to ${next.label.toLowerCase()}`}
-        title={`Switch to ${next.label.toLowerCase()}`}
-        className="w-10 px-0 shrink-0"
-      />
-    </div>
-  );
-}
-
-/* ---- plain row, for things you do not chat with ----
-   Tapping the row edits it; the round button opens its menu. Outside
-   CreatePage so it is not a new component type, and remounted, on every
-   render. */
-function Row({ icon, avatar, name, sub, onEditClick, onMenu, label, i = 0 }) {
-  return (
-    <div
-      onClick={onEditClick}
-      style={{ "--i": i }}
-      className="nv-rise nv-row nv-hair-b group min-w-0"
-    >
-      {avatar !== undefined ? (
-        <Avatar src={avatar} name={name} size="w-11 h-11" />
-      ) : (
-        <div className="nv-hair w-11 h-11 rounded-lg flex items-center justify-center shrink-0">{icon}</div>
-      )}
-      <div className="min-w-0 flex-1">
-        <p className="text-[15px] font-medium text-zinc-100 truncate tracking-tight">{name}</p>
-        {sub && <p className="text-xs text-zinc-500 truncate mt-0.5">{clip(sub, 70)}</p>}
-      </div>
-      <MoreBtn onClick={onMenu} label={`${label} options`}><MoreHorizontal size={18} /></MoreBtn>
-    </div>
-  );
-}
-
-/* ---- one gallery card ----
-
-   Three across, image only. The description is gone for good — at this size
-   it was two greyed lines nobody read, and dropping it is what lets the
-   portrait have the whole card instead of the top two thirds of it.
-
-   Everything sits over the photo on a gradient, so the card is exactly as
-   tall as the image and no taller.
-
-   Kept cheap to scroll: no backdrop blurs on the buttons (each one made the
-   phone re-blur the picture under it on every scrolled frame, a dozen times
-   per screen), and cards off screen are skipped by the browser entirely
-   (content-visibility) until they come near. Memoised on its own props. */
-const GalleryCard = memo(function GalleryCard({ kind, item, image, name, lastId, layout, actions, index }) {
-  const { big, wide, desc } = layout;
-  const blurb = desc ? clip((kind === "universe" ? item.tagline || item.story : kind === "story" ? item.tagline || item.premise || item.text : item.tagline || item.description) || "") : "";
-  /* too small to hold it over the picture: it goes underneath instead */
-  const under = blurb && !big;
-  const corner = "nv-card-corner w-7 min-h-7 px-0";
-  /* what a chat card's own text costs; a story is not sent as one */
-  const tokens = useMemo(() => (kind === "story" ? 0 : calculateCardTokens({ [kind]: item })), [kind, item]);
-  return (
-    <div
-      data-chat-card
-      className="nv-card nv-ticks group relative nv-glass-hover"
-      style={{ contentVisibility: "auto", containIntrinsicSize: wide ? "auto 480px" : big ? "auto 260px" : "auto 170px" }}
-    >
-      {/* every size is the same 3:4 portrait, scaled: the whole picture shows */}
-      <div className={`aspect-[3/4] relative overflow-hidden rounded-[13px] ${under ? "rounded-b-none" : ""}`} style={{ background: "var(--nv-control-base)" }}>
-        {image ? (
-          <Media src={image} alt={name} className="w-full h-full object-cover" />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center">
-            {kind === "universe" ? <Globe size={26} strokeWidth={1.2} className="text-zinc-600" /> : kind === "story" ? <BookOpen size={26} strokeWidth={1.2} className="text-zinc-600" /> : <User size={26} strokeWidth={1.2} className="text-zinc-600" />}
+      {deleting && (
+        <Modal title={`Delete ${deleting.kind}`} popup onClose={() => setDeleting(null)}>
+          <p className="text-sm leading-relaxed">Delete <span className="font-semibold">{nameOf(deleting.item, deleting.kind)}</span>? {count(lost(deleting.kind, deleting.item.id), "chat")} will be deleted too.</p>
+          <div className="flex items-center gap-2 mt-5">
+            <Button onClick={() => setDeleting(null)} className="flex-1">Cancel</Button>
+            <Button variant="danger" onClick={() => { removeNow(deleting.kind, deleting.item); setDeleting(null); }} className="flex-1">Delete</Button>
           </div>
-        )}
-
-        {/* edit / menu: small, at the top, away from New / Continue */}
-        <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
-          <Button size="sm" icon={Pencil} onClick={() => actions.current.edit(kind, item)} className={corner} aria-label="Edit" />
-          <Button size="sm" icon={MoreHorizontal} onClick={() => actions.current.menu(kind, item, lastId)} className={corner} aria-label="Card options" />
-        </div>
-
-        <div className={`nv-card-caption absolute inset-x-0 bottom-0 ${big ? "p-3 pt-8" : "p-2 pt-6"} flex flex-col gap-2`}>
-          <div className="min-w-0">
-            <p className={`${wide ? "text-lg" : big ? "text-[15px]" : "text-[12.5px]"} font-semibold tracking-tight text-[var(--nv-ink)] truncate`}>{name}</p>
-            {tokens > 0 && <p className="text-[10px] text-[var(--nv-muted)]">~{formatTokens(tokens)} tokens</p>}
-            {blurb && big && <p className={`text-[11.5px] text-[var(--nv-muted)] leading-snug ${wide ? "line-clamp-3" : "line-clamp-2"} mt-0.5`}>{blurb}</p>}
-          </div>
-          {kind === "story" ? (
-            <AccBtn size="sm" icon={big ? undefined : BookOpen} onClick={() => actions.current.openStory(item)} className="w-full min-w-0" aria-label="Open story">
-              {big && "Open"}
-            </AccBtn>
-          ) : (
-          <div className="flex gap-1">
-            <AccBtn
-              size="sm"
-              onClick={() => actions.current.newChat(kind, item)}
-              className={`flex-1 min-w-0 ${big ? "" : "px-1 text-[11px]"}`}
-              aria-label="New chat"
-            >
-              New
-            </AccBtn>
-            <Button
-              size="sm"
-              icon={big ? undefined : Play}
-              data-glyph={big ? undefined : "play"}
-              onClick={() => lastId && actions.current.openChat(lastId)}
-              disabled={!lastId}
-              aria-label="Continue"
-              className={`${big ? "flex-1" : "w-8 px-0"} min-w-0 nv-card-corner`}
-            >
-              {big && "Continue"}
-            </Button>
-          </div>
-          )}
-        </div>
-      </div>
-      {under && (
-        <p className="px-2.5 py-2 text-[10.5px] line-clamp-3 text-zinc-500 leading-snug">{blurb}</p>
+        </Modal>
       )}
+      {picking && <PersonaPicker personas={data.personas} onPick={(id) => begin(picking.kind, picking.item, id)} onClose={() => setPicking(null)} />}
+      {naming && <NamePrompt onUse={(name) => begin(naming.kind, naming.item, "", name)} onCancel={() => begin(naming.kind, naming.item, "", "")} />}
     </div>
   );
-});
-
-/* Card sizes, smaller first. One setting for every card grid, Chub's too. */
-export const CARD_SIZES = {
-  large: { grid: "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3 lg:gap-4", big: true },
-  xl: { grid: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4", big: true, wide: true },
-};
+}

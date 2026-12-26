@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { IDBFactory } from "fake-indexeddb";
 import { emptyData, normalizeData } from "../src/lib/data.js";
 import {
+  fetchProviderModels,
   supportsVision,
   formatOpenAIMessages,
   toAnthropicMessages,
@@ -149,6 +150,7 @@ describe("Vision model support detection (supportsVision)", () => {
     expect(supportsVision("gemini-2.0-flash-exp")).toBe(true);
     expect(supportsVision("qwen/qwen-2.5-vl-72b-instruct")).toBe(true);
     expect(supportsVision("mistralai/pixtral-12b")).toBe(true);
+    for (const id of ["openai/gpt-6", "moonshotai/kimi-k3", "z-ai/glm-5.4", "qwen/qwen3.5-plus", "mistral-large-4", "minimax/minimax-m4"]) expect([id, supportsVision(id)]).toEqual([id, true]);
   });
 
   it("identifies non-vision models", () => {
@@ -156,6 +158,22 @@ describe("Vision model support detection (supportsVision)", () => {
     expect(supportsVision("meta-llama/llama-3-8b-instruct")).toBe(false);
     expect(supportsVision("mistralai/mistral-7b-instruct")).toBe(false);
     expect(supportsVision("deepseek/deepseek-chat")).toBe(false);
+  });
+
+  it("believes the service's own list over the name", async () => {
+    const settings = structuredClone(emptyData.settings);
+    const p = { ...settings.providers.find((x) => x.preset === "openrouter"), key: "k" };
+    const row = (id, input) => ({ id, name: id, architecture: { input_modalities: input, output_modalities: ["text"] }, pricing: {} });
+    vi.stubGlobal("fetch", vi.fn(async (url) => Response.json({ data: String(url).endsWith("/user") ? [{ id: "lab/plain-name" }] : [row("lab/plain-name", ["text", "image"]), row("lab/vision-in-name", ["text"])] })));
+    await fetchProviderModels(p);
+    expect(supportsVision("lab/plain-name")).toBe(true);
+    expect(supportsVision("lab/vision-in-name")).toBe(false);
+  });
+
+  it("sends a picture on its own without an empty text beside it", () => {
+    const alone = [{ role: "user", content: "", images: [{ url: SAMPLE_BASE64_PNG }] }];
+    expect(formatOpenAIMessages(alone, "gpt-4o")[0].content.map((x) => x.type)).toEqual(["image_url"]);
+    expect(toAnthropicMessages(alone, "claude-opus-5-6").messages[0].content.map((x) => x.type)).toEqual(["image"]);
   });
 });
 

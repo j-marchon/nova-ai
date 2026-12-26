@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { StoryText } from "./StoryText.jsx";
-import { VoiceHead } from "./bubbles.jsx";
+import { Voice } from "./bubbles.jsx";
+import { DotSign } from "../../components/DotSign.jsx";
 import { voiceSegments } from "../../lib/storyVoice.js";
 import { useStream } from "./streamStore.js";
 
-/* the dots glow in the accent; the words carry a slow light across them */
-const DOT_GLOW = { background: "var(--acc)", boxShadow: "0 0 8px 1px color-mix(in srgb, var(--acc) 55%, transparent)" };
+/* the words carry a slow light across them */
 const SHIMMER = {
   backgroundImage: "linear-gradient(90deg, var(--nv-muted) 35%, var(--nv-ink) 50%, var(--nv-muted) 65%)",
   backgroundSize: "200% 100%", WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent", WebkitTextFillColor: "transparent",
@@ -74,56 +74,56 @@ export function StreamingBubble({
   const label = showActivity ? (stats && stage) || status.replace(/…$/, "") || stage || "Sending" : "";
   /* the thinking stays one tap away once the reply has started */
   const thought = thinkText.trim();
-  const bubbleStyle = { background: look.aiBubbleBg, color: look.aiBubbleFg, border: `1px solid ${look.bubbleBorder}` };
+  const bubbleStyle = { background: look.aiBubbleBg, color: look.aiBubbleFg };
 
   /* the bubble is headed by whoever leads the reply, else the chat's own:
      the saved row's head (MessageRow.jsx), so nothing jumps when it lands.
      In a scene, text nobody speaks has none there, so none here either */
   const src = streamSpeaker ? streamSpeaker.avatar : isUni ? universe?.avatar : character?.avatar;
   const name = streamSpeaker?.name || title || "?";
-  const head = voiced && !streamSpeaker ? null : <VoiceHead src={src} name={name} />;
-  const bubbleCls = "nv-bubble-box nv-msg-stream max-w-full min-w-0 px-3.5 py-2.5 rounded-2xl rounded-tl-sm text-sm leading-relaxed whitespace-pre-wrap";
+  const bubbleCls = "nv-msg-stream whitespace-pre-wrap";
   const caret = <span className="inline-block w-0.5 h-4 ml-0.5 align-text-bottom nv-caret" style={{ background: "var(--acc)" }} />;
   const text = (content) => <StoryText m={{ id: "stream", role: "assistant", content }} look={look} actions={actions} streaming />;
 
   const segs = voiced && streamText ? voiceSegments(streamText) : null;
   if (segs && (segs.length > 1 || segs[0]?.name)) {
     return (
-      <div className="nv-bubble flex flex-col items-start w-full space-y-3">
-        {segs.map((seg, i) => seg.card ? (
-          <div key={i} className="w-full min-w-0">{text(seg.text)}</div>
-        ) : (
-          <div key={i} className="nv-voice w-full flex flex-col items-start min-w-0">
-            {seg.name ? <VoiceHead src={actions?.picOf?.(seg.name)} name={seg.name} /> : null}
-            <div className={bubbleCls} style={bubbleStyle}>
-              {text(seg.text)}
-              {i === segs.length - 1 && caret}
-            </div>
-          </div>
-        ))}
-      </div>
+      <div className="nv-bubble"><div className="nv-bubble-box"><div className="nv-voices">
+        {segs.map((seg, i) => {
+          if (seg.card) return <div key={i} className="nv-voice" data-wide="1"><div className="nv-voice-pic" /><div className="nv-voice-body nv-voice-card">{text(seg.text)}</div></div>;
+          const before = segs.slice(0, i).reverse().find((x) => !x.card)?.name;
+          return (
+            <Voice key={i} src={seg.name ? actions?.picOf?.(seg.name) : null} name={seg.name} head={!!seg.name && before !== seg.name}>
+              <div className={bubbleCls} style={bubbleStyle}>
+                {text(seg.text)}
+                {i === segs.length - 1 && caret}
+              </div>
+            </Voice>
+          );
+        })}
+      </div></div></div>
     );
   }
 
   return (
-      <div className="nv-bubble flex flex-col items-start">
-        {head}
+    <div className="nv-bubble"><div className="nv-bubble-box">
+      <Voice src={src} name={name} head={!voiced || !!streamSpeaker}>
         <div className={bubbleCls} style={bubbleStyle}>
           {streamText && thought && (
             <span className="block mb-1.5">
-              <button type="button" onClick={onToggleThink} aria-expanded={thinkOpen} className="inline-flex gap-1.5 items-center text-[11px] text-zinc-500">
+              <button type="button" onClick={onToggleThink} aria-expanded={thinkOpen} className="nv-thought">
                 Thought
                 <ChevronDown size={12} className="nv-chevron" data-open={thinkOpen ? "1" : "0"} />
               </button>
               {thinkOpen && (
-                <span className="nv-fade block mt-1 max-h-60 overflow-y-auto text-xs italic text-zinc-500 border-l-2 border-zinc-700 pl-2.5">{thought}</span>
+                <span className="nv-fade block mt-1 max-h-60 overflow-y-auto text-xs italic text-[var(--nv-muted)] border-l-2 border-[var(--nv-line-strong)] pl-2.5">{thought}</span>
               )}
             </span>
           )}
           {streamText ? <div className="nv-fade">{text(streamText)}</div> : (
             /* Two waiting states, told apart by how they move rather than by
-               any text: plain dots while the request is still in the air, a
-               slower travelling lift once the model has started thinking.
+               any text: the writing sign while the request is still in the air, the
+               thinking one once the model has started.
                The arrow opens the thinking itself, greyed and small so it
                never reads as the reply. Closed, nothing of it is shown. */
             isThinking ? (
@@ -133,34 +133,31 @@ export function StreamingBubble({
                   onClick={onToggleThink}
                   aria-expanded={thinkOpen}
                   aria-label={thinkOpen ? "Hide thinking" : "Show thinking"}
-                  className="inline-flex gap-1.5 items-center py-1"
+                  className="nv-waiting"
                 >
-                  <span className="inline-flex gap-1 items-center nv-think">
-                    {[0, 1, 2].map((n) => <span key={n} className="w-1.5 h-1.5 rounded-full" style={DOT_GLOW} />)}
-                  </span>
-                  {label && <span className="text-[11px] nv-shimmer" style={SHIMMER}>{label}</span>}
-                  <ChevronDown size={12} className="text-zinc-500 nv-chevron" data-open={thinkOpen ? "1" : "0"} />
+                  <DotSign kind="think" size={18} />
+                  {label && <span className="nv-shimmer" style={SHIMMER}>{label}</span>}
+                  <ChevronDown size={12} className="text-[var(--nv-faint)] nv-chevron" data-open={thinkOpen ? "1" : "0"} />
                 </button>
                 {thinkOpen && (
-                  <span className="nv-fade block mt-1.5 max-h-60 overflow-y-auto text-xs italic text-zinc-500 border-l-2 border-zinc-700 pl-2.5">
+                  <span className="nv-fade block mt-1.5 max-h-60 overflow-y-auto text-xs italic text-[var(--nv-muted)] border-l-2 border-[var(--nv-line-strong)] pl-2.5">
                     {thinkText.trim() || "Nothing to show: this model thinks without sharing its thoughts."}
                   </span>
                 )}
               </span>
             ) : (
-              <span className="inline-flex gap-1.5 items-center py-1">
-                <span className="inline-flex gap-1 items-center nv-wait">
-                  {[0, 1, 2].map((n) => <span key={n} className="w-1.5 h-1.5 rounded-full bg-zinc-500" />)}
-                </span>
-                {label && <span key={label.split(" · ")[0]} className="text-[11px] nv-fade nv-shimmer tabular-nums" style={SHIMMER} role="status">{label}</span>}
+              <span className="nv-waiting">
+                <DotSign kind="write" size={18} />
+                {label && <span key={label.split(" · ")[0]} className="nv-fade nv-shimmer tabular-nums" style={SHIMMER} role="status">{label}</span>}
               </span>
             )
           )}
           {streamText && caret}
           {streamText && stage && (
-            <span className="block mt-1.5 text-[11px] text-zinc-500 tabular-nums" role="status">{stage}</span>
+            <span className="nv-meta block mt-1.5 tabular-nums" role="status">{stage}</span>
           )}
         </div>
-      </div>
+      </Voice>
+    </div></div>
   );
 }

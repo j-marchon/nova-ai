@@ -1,21 +1,58 @@
-MIT License
+Nova Source-Available License
 
-Copyright (c) 2026 j-marchon
+Copyright (c) 2026 j-marchon. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Nova's source code is published so that anyone can read it and check what the
+app does. It is not open for reuse.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. What you may do
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+   a. Read this source code, and download it, to study or audit how Nova works
+      and whether it is safe.
+   b. Build it and run it unchanged, on your own devices, to check that it
+      matches the official releases.
+   c. Install and use the official Nova releases for yourself.
+   d. Quote short parts of it to report a bug or a security problem, or to
+      write about Nova.
+   e. Change a copy only as needed to prepare a contribution to Nova, and
+      submit it to Nova's official repository.
+
+2. What you may not do without written permission from the copyright holder
+
+   a. Copy or reuse the source code, in whole or in part, in another project.
+   b. Publish, share, sell, rent, host or sublicense Nova, or anything made
+      from it, changed or unchanged.
+   c. Use the name Nova or its logo for another product, or present a copy as
+      the official app.
+
+3. Contributions
+
+   If you submit a contribution, you confirm that you have the right to do so,
+   you keep your copyright in it, and you give the copyright holder a
+   perpetual, worldwide, royalty-free right to use, change, publish and
+   license it as part of Nova.
+
+4. Other people's work
+
+   Third-party libraries, fonts and other material included with or used by
+   Nova stay under their own licenses. Nothing here limits the rights those
+   licenses give you.
+
+5. Earlier versions, and rights you already have
+
+   Versions of Nova that were released under the MIT License stay available
+   under that license. This license covers this version and later ones. It does
+   not limit rights you have by law, or the rights the terms of the site
+   hosting this repository give its users.
+
+6. No warranty
+
+   NOVA IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+   INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR
+   A PARTICULAR PURPOSE AND NONINFRINGEMENT. TO THE EXTENT THE LAW ALLOWS, THE
+   COPYRIGHT HOLDER IS NOT LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY
+   ARISING FROM NOVA OR ITS USE.
+
+7. Ending
+
+   These permissions end if you break the terms in section 2.

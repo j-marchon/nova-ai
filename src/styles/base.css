@@ -1,0 +1,120 @@
+/* BASE: fonts, the page itself, and what every plain control and text gets. */
+
+/* ---------- fonts ----------
+   Archivo (weight and width) for the interface, Literata for reading ("Book").
+   A browser fetches only the alphabets a page shows. */
+@font-face { font-family: "Archivo"; font-style: normal; font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; src: url("../assets/fonts/archivo-vietnamese-normal.woff2") format("woff2"); unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB; }
+@font-face { font-family: "Archivo"; font-style: italic; font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; src: url("../assets/fonts/archivo-vietnamese-italic.woff2") format("woff2"); unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB; }
+@font-face { font-family: "Archivo"; font-style: normal; font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; src: url("../assets/fonts/archivo-latin-ext-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Archivo"; font-style: italic; font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; src: url("../assets/fonts/archivo-latin-ext-italic.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Archivo"; font-style: normal; font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; src: url("../assets/fonts/archivo-latin-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Archivo"; font-style: italic; font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; src: url("../assets/fonts/archivo-latin-italic.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Literata"; font-style: normal; font-weight: 200 900; font-display: swap; src: url("../assets/fonts/literata-cyrillic-ext-normal.woff2") format("woff2"); unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F; }
+@font-face { font-family: "Literata"; font-style: italic; font-weight: 200 900; font-display: swap; src: url("../assets/fonts/literata-cyrillic-ext-italic.woff2") format("woff2"); unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F; }
+@font-face { font-family: "Literata"; font-style: normal; font-weight: 200 900; font-display: swap; src: url("../assets/fonts/literata-cyrillic-normal.woff2") format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: "Literata"; font-style: italic; font-weight: 200 900; font-display: swap; src: url("../assets/fonts/literata-cyrillic-italic.woff2") format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: "Literata"; font-style: normal; font-weight: 200 900; font-display: swap; src: url("../assets/fonts/literata-greek-ext-normal.woff2") format("woff2"); unicode-range: U+1F00-1FFF; }
+@font-face { font-family: "Literata"; font-style: italic; font-weight: 200 900; font-display: swap; src: url("../assets/fonts/literata-greek-ext-italic.woff2") format("woff2"); unicode-range: U+1F00-1FFF; }
+@font-face { font-family: "Literata"; font-style: normal; font-weight: 200 900; font-display: swap; src: url("../assets/fonts/literata-greek-normal.woff2") format("woff2"); unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF; }
+@font-face { font-family: "Literata"; font-style: italic; font-weight: 200 900; font-display: swap; src: url("../assets/fonts/literata-greek-italic.woff2") format("woff2"); unicode-range: U+0370-0377, U+037A-037F, U+0384-038A, U+038C, U+038E-03A1, U+03A3-03FF; }
+@font-face { font-family: "Literata"; font-style: normal; font-weight: 200 900; font-display: swap; src: url("../assets/fonts/literata-vietnamese-normal.woff2") format("woff2"); unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB; }
+@font-face { font-family: "Literata"; font-style: italic; font-weight: 200 900; font-display: swap; src: url("../assets/fonts/literata-vietnamese-italic.woff2") format("woff2"); unicode-range: U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB; }
+@font-face { font-family: "Literata"; font-style: normal; font-weight: 200 900; font-display: swap; src: url("../assets/fonts/literata-latin-ext-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Literata"; font-style: italic; font-weight: 200 900; font-display: swap; src: url("../assets/fonts/literata-latin-ext-italic.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Literata"; font-style: normal; font-weight: 200 900; font-display: swap; src: url("../assets/fonts/literata-latin-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Literata"; font-style: italic; font-weight: 200 900; font-display: swap; src: url("../assets/fonts/literata-latin-italic.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+/* what shows until Archivo is in, at its measured width and line, so nothing
+   jumps: Arial on computers and Apple, Roboto on Android */
+@font-face { font-family: "Archivo Fallback"; src: local("Arial"), local("Helvetica"); size-adjust: 98.5%; ascent-override: 89.3%; descent-override: 21.3%; line-gap-override: 0%; }
+@font-face { font-family: "Archivo Fallback Android"; src: local("Roboto"), local("Roboto Regular"); size-adjust: 110%; ascent-override: 80%; descent-override: 19.1%; line-gap-override: 0%; }
+
+/* ---------- the page ---------- */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html, body { overscroll-behavior: none; overflow-x: clip; }
+body { margin: 0; background: var(--nv-bg); }
+.nv-root {
+  background: var(--nv-bg); color: var(--nv-ink); isolation: isolate;
+  font-family: var(--nv-font); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
+}
+/* the global UI zoom includes px-sized icons and full-screen or portaled surfaces */
+.nv-root.min-h-screen, .nv-page-host.min-h-screen { min-height: calc(100dvh / var(--nv-ui-scale)); }
+.nv-safe-x { padding-left: var(--sa-l); padding-right: var(--sa-r); }
+/* Sheets and the phone are padded clear of the keyboard; what they carry
+   glides up with it (lib/keyboard.js). A page gets the same room at its end,
+   so a field low on it can be scrolled above the keyboard. */
+.nv-kb { padding-bottom: calc(var(--kb, 0px) / var(--nv-ui-scale)); }
+html[data-kb="1"] body { padding-bottom: calc(var(--kb, 0px) / var(--nv-ui-scale)); }
+
+/* a tab that scrolls and one that does not keep the same width on desktop;
+   overlay scrollbars on phones take no room either way */
+:root:not([data-skin]) { scrollbar-gutter: stable; scrollbar-color: oklch(.55 0 0 / .45) transparent; }
+/* a chat or a full-screen editor covers the window: no page scrollbar, and
+   no strip kept for one, down its right edge */
+:root:has(.nv-chat-root, .nv-screen) { scrollbar-gutter: auto; overflow: hidden; }
+
+/* ---------- defaults under Tailwind's utilities ----------
+   In the base layer, so rounded-full or a border colour on an element wins. */
+@layer base {
+  .nv-root, .nv-root *, .nv-root ::before, .nv-root ::after { border-color: var(--nv-line); }
+  .nv-root :where(button, input, textarea, select) { border-radius: var(--nv-r-control); }
+  .nv-root :where(.nv-btn) { border-radius: var(--nv-btn-r); }
+}
+/* the zinc fills are see-through controls; as a line they are the hairline */
+.nv-root :is(.border-zinc-600, .border-zinc-700, .border-zinc-800) { border-color: var(--nv-line); }
+.nv-hair { border: 1px solid var(--nv-line) !important; }
+.nv-hair-b { border-bottom: 1px solid var(--nv-line) !important; }
+.nv-hair-t { border-top: 1px solid var(--nv-line) !important; }
+
+/* ---------- controls ---------- */
+.nv-root :where(button, input, textarea, select) { touch-action: manipulation; }
+.nv-root :where(button) { cursor: pointer; font-weight: 500; }
+.nv-root :where(button:disabled) { cursor: not-allowed; opacity: .38; }
+.nv-root :where(.nv-btn) { font-weight: var(--nv-btn-weight); }
+.nv-root :where(:focus-visible) { outline: 2px solid var(--nv-key); outline-offset: 2px; }
+.nv-root ::selection { background: var(--nv-key); color: var(--nv-on-key); }
+.nv-root { caret-color: var(--nv-key); }
+.nv-root :where(input:not([type="range"], [type="file"], [type="checkbox"], [type="radio"], [type="color"]), textarea, select) {
+  border: 0; background: var(--nv-control); color: var(--nv-ink); box-shadow: var(--nv-rim);
+}
+@media (hover: hover) { .nv-root :where(input:not([type="range"], [type="file"], [type="checkbox"], [type="radio"], [type="color"]), textarea, select):hover { box-shadow: inset 0 0 0 1px var(--nv-line-strong); } }
+.nv-root :where(input:not([type="range"], [type="file"], [type="checkbox"], [type="radio"], [type="color"]), textarea, select):focus { box-shadow: inset 0 0 0 1.5px var(--nv-key); outline: none; }
+.nv-root ::placeholder { color: var(--nv-faint); opacity: 1; }
+/* a <select>'s options are drawn by the system: the app's own colours, so
+   the text never matches its background in either mode */
+.nv-root select option, .nv-root select optgroup { background-color: var(--nv-pane-base); color: var(--nv-ink); }
+@media (pointer: coarse) {
+  .nv-root :where(button:not(.nv-btn), a[href], [role="button"]:not(.nv-btn)) { min-height: calc(44px / var(--nv-ui-scale)); min-width: calc(44px / var(--nv-ui-scale)); }
+  .nv-root :where(input:not([type="file"], [type="checkbox"], [type="radio"]), select) { min-height: calc(44px / var(--nv-ui-scale)); }
+  .nv-root :where(button, a[href]) { -webkit-tap-highlight-color: transparent; }
+  .nv-msg, .nv-hold { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+}
+/* anything filled with the ink carries the page's colour on it */
+.nv-root [style*="background: var(--nv-ink)"] { color: var(--nv-bg); }
+.nv-root [data-inverted="1"] :where(span, p, svg), .nv-root [style*="background: var(--nv-ink)"] :where(span, p, svg, em, strong) { color: inherit !important; }
+
+/* ---------- text ---------- */
+.nv-root :where(h1, h2, h3) { font-weight: 600; letter-spacing: -.005em; text-wrap-style: balance; }
+.nv-root .font-bold, .nv-root .font-semibold { font-weight: 600; }
+/* Until every screen is rebuilt: nothing under 12px (badges 11), no capitals. */
+.nv-root :is(.text-\[10px\], .text-\[10\.5px\], .text-\[11px\], .text-\[11\.5px\]) { font-size: 12px; }
+.nv-root .text-\[9px\] { font-size: 11px; }
+.nv-root .uppercase { text-transform: none; letter-spacing: 0; }
+
+/* a preset's own HTML (lib/html.js): its pop-ups position against the bubble */
+.nv-html { overflow-wrap: anywhere; }
+.nv-pv { position: relative; isolation: isolate; }
+.nv-html details > summary { cursor: pointer; }
+.nv-html a { text-decoration: underline; }
+.nv-html table { display: block; max-width: 100%; overflow-x: auto; }
+.nv-html hr { margin: .5em 0; }
+
+/* ---------- behaviour ---------- */
+.nv-reorder { -webkit-touch-callout: none; user-select: none; }
+video[aria-hidden] { pointer-events: none; }
+.nv-root .nv-spin:not(svg)[class*="border"] { border-color: transparent; border-top-color: currentColor; }
+/* Older Android WebViews ignore scrollbar-width and draw a line under scrolling rows. */
+.nv-no-scrollbar { scrollbar-width: none; }
+.nv-no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* the italic is asked for at once: arriving after a chat opened, it moved the last lines out of view */
+.nv-root::after { content: "a"; position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; font: italic 1px var(--nv-font-read); }

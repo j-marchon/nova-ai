@@ -1,9 +1,9 @@
 import { version } from "../../package.json";
 import { useState } from "react";
-import { ChevronRight, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import CHANGELOG from "../../CHANGELOG.md?raw";
-import { Disclosure } from "./motion/Disclosure.jsx";
-import { Button, ToggleRow } from "./ui.jsx";
+import { Block, Button, Row, ToggleRow } from "./ui.jsx";
+import { Fold } from "./SettingRows.jsx";
 import { timeAgo } from "../lib/util.js";
 import { RELEASES_PAGE, checkForUpdate, isNewer, lastCheck, shortVersion } from "../lib/updates.js";
 
@@ -26,24 +26,25 @@ export function UpdatePanel({ data, update }) {
   const newer = result && isNewer(result.latest, version);
 
   return (
-    <div className="p-4 rounded-3xl nv-glass space-y-3">
+    <>
+      <Row
+        label="Updates"
+        sub={<span role="status">
+          {error || (result
+            ? newer
+              ? <>Nova {result.latest} is out. <a href={result.url || RELEASES_PAGE} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">Get it</a></>
+              : `Nova ${shortVersion(version)} is the newest. Checked ${ago(result.at)}.`
+            : `This is Nova ${shortVersion(version)}.`)}
+        </span>}
+        trailing={<Button size="sm" icon={RefreshCw} onClick={check} disabled={busy}>{busy ? "Checking…" : "Check now"}</Button>}
+      />
       <ToggleRow
         on={on}
         onClick={() => update({ settings: { ...data.settings, updateCheck: !on } })}
         title="Check for updates"
         sub="Asks GitHub at each start. Nothing about you is sent."
       />
-      <div className="flex flex-wrap items-center gap-3">
-        <Button size="sm" icon={RefreshCw} onClick={check} disabled={busy}>{busy ? "Checking…" : "Check now"}</Button>
-        <p role="status" className="text-[11px] text-zinc-500 leading-snug">
-          {error || (result
-            ? newer
-              ? <>Nova {result.latest} is out. <a href={result.url || RELEASES_PAGE} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 text-zinc-200">Get it</a></>
-              : `Nova ${shortVersion(version)} is the newest. Checked ${ago(result.at)}.`
-            : `This is Nova ${shortVersion(version)}.`)}
-        </p>
-      </div>
-    </div>
+    </>
   );
 }
 
@@ -59,43 +60,32 @@ export function parseChangelog(text) {
 
 /* **bold** and `code` inside a line */
 const inline = (t) => t.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((part, i) =>
-  part.startsWith("**") ? <b key={i} className="text-zinc-100 font-medium">{part.slice(2, -2)}</b>
+  part.startsWith("**") ? <b key={i}>{part.slice(2, -2)}</b>
   : part.startsWith("`") ? <code key={i} className="text-[0.92em]">{part.slice(1, -1)}</code>
   : part);
 
-function Release({ release, open, onToggle }) {
-  return (
-    <div className="nv-hair rounded-2xl">
-      <button type="button" onClick={onToggle} aria-expanded={open} className="w-full flex items-center gap-3 px-4 py-3 text-left">
-        <ChevronRight size={15} aria-hidden className="shrink-0 transition-transform" style={{ transform: open ? "rotate(90deg)" : undefined }} />
-        <span className="text-sm text-zinc-100 font-medium">Nova {shortVersion(release.version)}</span>
-        <span className="ml-auto text-[11px] text-zinc-500">{release.date}</span>
-      </button>
-      <Disclosure open={open}>
-        {open ? (
-          <div className="px-4 pb-4 space-y-1.5 text-sm text-zinc-300 leading-snug">
-            {release.lines.map((l, i) => l.startsWith("#")
-              ? <p key={i} className="nv-label pt-2">{l.replace(/^#+\s*/, "")}</p>
-              : <p key={i} className="flex gap-2"><span aria-hidden className="text-zinc-500">·</span><span>{inline(l.replace(/^[-*]\s*/, ""))}</span></p>)}
-          </div>
-        ) : <div />}
-      </Disclosure>
-    </div>
-  );
-}
+const Notes = ({ release }) => (
+  <div className="nv-help">
+    <ul>
+      {release.lines.map((l, i) => l.startsWith("#")
+        ? <li key={i} className="nv-help-head">{l.replace(/^#+\s*/, "")}</li>
+        : <li key={i}>{inline(l.replace(/^[-*]\s*/, ""))}</li>)}
+    </ul>
+  </div>
+);
 
 const RELEASES = parseChangelog(CHANGELOG);
+const FIRST = 6;
 
-/* Every release's notes, the newest open. */
+/* Every release's notes, the newest first. */
 export function ChangelogList() {
-  const [open, setOpen] = useState(() => new Set(RELEASES.slice(0, 1).map((r) => r.version)));
-  const toggle = (v) => setOpen((s) => { const n = new Set(s); if (n.has(v)) n.delete(v); else n.add(v); return n; });
+  const [all, setAll] = useState(false);
   return (
-    <div className="nv-block p-4 sm:p-5 space-y-3">
-      <p className="nv-label nv-label--ink">What's new</p>
-      <div className="space-y-2">
-        {RELEASES.map((r) => <Release key={r.version} release={r} open={open.has(r.version)} onToggle={() => toggle(r.version)} />)}
-      </div>
-    </div>
+    <Block title="What is new">
+      {(all ? RELEASES : RELEASES.slice(0, FIRST)).map((r) => (
+        <Fold key={r.version} label={`Nova ${shortVersion(r.version)}`} value={r.date}><Notes release={r} /></Fold>
+      ))}
+      {!all && RELEASES.length > FIRST && <Row label="Older versions" onClick={() => setAll(true)} />}
+    </Block>
   );
 }

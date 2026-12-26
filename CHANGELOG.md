@@ -1,5 +1,68 @@
 # Changelog
 
+## [2.0.0] - 2026-12-26
+
+### A new look
+- **Rebuilt from top to bottom**: every screen is new, with pictures first, less empty space and shorter menus.
+- **Its own light**: a chat takes its colour from the character's picture. You can turn it off in Settings, Look.
+- **New name mark, icons and lettering**, with a book font to choose for stories and replies.
+- **Aero and Holo** were redrawn for the new screens. The Minimal skin is gone.
+- **Chat pictures** look the same in every skin and theme, and tall ones stand whole on a wide screen.
+- **Notices** go away with a slide in any direction.
+
+### On a computer
+- **Your chats at the side**: the Library, search and every chat are one click away. Ctrl+B opens and folds the bar, and in a chat it glows with the picture's colours.
+- **Search everything**: Ctrl+K finds chats, characters, settings and actions. Ctrl+/ lists the keys.
+- **Bigger by default**, and the size slider applies when you let go of it.
+
+### On a phone
+- **Three tabs**: Chats, Library and Settings, with big buttons under your thumb.
+- **Tap a character to play**: hold the card for everything else.
+- **Lighter**: chats open sooner, and Nova stops drawing when nothing moves.
+
+### Library
+- **One bar** with search, view and new, for characters, universes, stories, personas and lorebooks.
+- **Share universes** as a file, and bring personas over from SillyTavern or another Nova.
+- **Chub** loads as you scroll, with its filters behind one button.
+
+### Chat
+- **Chat settings**: persona, memory, lorebooks, instructions, looks and bookmarks in one box with tabs.
+- **The + menu** has everything you do in a chat, with the phone and Nova Scope first.
+- **Switch model or reply style** from the message box, and find in chat from the top.
+- **Nothing lost**: unsent text and cut-off replies come back after the app closes, and forms ask before throwing your work away.
+- **Clear reasons**: an empty reply or a refused key says why.
+- **Bubbles**: your messages now sit on the right and theirs on the left. You can go back to full width in Settings, Chats.
+- **What was sent**: a reply's menu shows every piece of text the model got and where it came from.
+- **What it cost**: replies show their tokens, cached tokens, price and time where the provider reports them, with the chat's total in Chat settings, Token use.
+- **Variables**: when a card keeps values in the chat, Chat settings shows them, lets you change them and says which message did.
+
+### In-chat phone
+- **Redrawn**: a home screen with your notifications, and simpler apps.
+- **Beside the chat on a computer**: keep writing while the phone is open.
+- **Long feeds** open faster.
+
+### Characters and stories
+- **Shorter forms**: a character is one page in clear groups, with the picture and tags beside it on a computer.
+- **Fill with AI** (it was Card studio) writes a whole card from your idea, or one field at a time.
+- **Big lorebooks** open much faster.
+- **Update a card**: importing a newer copy of a card you have can update it and keep your chats. The card you had stays under Earlier versions.
+- **Own model and instructions**: a character or universe can keep its own, in Chat settings, General.
+- **Stories** have a chapter list, tools at the bottom and their settings at the side.
+
+### Models and memory
+- **Longer memory**: 8,000 tokens of history go with each reply by default, up from 3,000. You can lower it in Settings, Writing.
+- **Lorebooks** follow SillyTavern's rules, and entries that are always on no longer use up the budget.
+- **Local models**: thinking can be switched per server, and Nova says so when KoboldCpp can't.
+- **Generation settings follow the model**: a style with none of its own uses what your server, OpenRouter or Google gives for the model, and Nova's own where they give nothing.
+
+### Fixes
+- **Sync** keeps what each device changed.
+- **Nova Bridge** picks up edited and deleted messages, sends pictures and waits for slow replies.
+- **Picture this** no longer fails on names with a bracket.
+
+### License
+- Nova is now source-available: anyone can read the code and check that it is safe, but not copy or reuse it. Versions up to 1.5.2 stay under MIT.
+
 ## [1.5.2] - 2026-12-23
 
 ### Local models

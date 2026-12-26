@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-/* The Create tab's header: New as the main action, a labelled Group chat,
-   a folded search, and a folded card-size control with three sizes. */
+/* The Library's bar: New as the main action with that tab's ways in, a search
+   that opens in place, the View pop-over, and Arrange. */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import React, { act, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { CreatePage, CARD_SIZES } from "../src/pages/CreatePage.jsx";
+import { CreatePage } from "../src/pages/CreatePage.jsx";
+import { CARD_SIZES } from "../src/pages/library/cards.js";
+import { universeFile } from "../src/pages/library/files.js";
 import { emptyData } from "../src/lib/data.js";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -33,16 +35,16 @@ function seed({ characters = [char("c1", "Mira", "A thief."), char("c2", "Tom", 
   if (cardSize !== undefined) d.appearance = { ...d.appearance, cardSize };
   return d;
 }
-function Harness({ initial, edits = [], groups = [] }) {
+function Harness({ initial, edits = [], opened = [] }) {
   const [data, setData] = useState(initial);
   const update = (p) => setData((prev) => (typeof p === "function" ? p(prev) : { ...prev, ...p }));
   Harness.data = data;
-  return <CreatePage data={data} update={update} onEdit={(t, i) => edits.push([t, i])} startChat={() => {}} startGroupChat={(g) => groups.push(g)} openChat={() => {}} />;
+  return <CreatePage data={data} update={update} onEdit={(t, i) => edits.push([t, i])} startChat={() => {}} openChat={(id) => opened.push(id)} />;
 }
 const mount = async (el) => { await act(async () => root.render(el)); await flush(); };
 const $ = (sel) => host.querySelector(sel);
 const byLabel = (label) => $(`[aria-label="${label}"]`);
-const buttonText = (text) => [...host.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
+const buttonText = (text) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(text));
 const click = async (el) => {
   expect(el, "element to click").toBeTruthy();
   await act(async () => el.dispatchEvent(new MouseEvent("click", { bubbles: true })));
@@ -56,38 +58,51 @@ const key = async (el, k) => {
   await act(async () => el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })));
   await flush();
 };
-const names = () => [...host.querySelectorAll("[data-chat-card] p")].map((p) => p.textContent);
+const names = () => [...host.querySelectorAll("[data-chat-card] .lib-name")].map((p) => p.textContent);
 
-describe("Create tab header", () => {
-  it("keeps the two larger card sizes and reads an old or unknown size as large", async () => {
-    expect(Object.keys(CARD_SIZES)).toEqual(["large", "xl"]);
-    for (const old of ["xs", "small", "constructor"]) {
+const tabBtn = (label) => [...host.querySelectorAll(".lib-tabs button")].find((b) => b.textContent.startsWith(label));
+const pick = async (files) => {
+  const input = $('input[type="file"]');
+  Object.defineProperty(input, "files", { value: files, configurable: true });
+  await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+  await flush();
+};
+const file = (name, data) => ({ name, text: async () => (typeof data === "string" ? data : JSON.stringify(data)) });
+
+describe("Library bar", () => {
+  it("reads an unknown card size as large, and changes it in View", async () => {
+    expect(Object.keys(CARD_SIZES)).toEqual(["small", "large", "xl"]);
+    for (const old of ["xs", "constructor"]) {
       await mount(<Harness initial={seed({ cardSize: old })} />);
-      expect(host.querySelector('[aria-label^="Card size: large."]')).toBeTruthy();
-      expect($(".grid-cols-2")).toBeTruthy();
+      expect($(".lib-grid").dataset.size).toBe("large");
     }
-  });
-
-  it("flips between the two sizes with one button, never unfolding a row", async () => {
-    await mount(<Harness initial={seed({ cardSize: "large" })} />);
-    const toggle = host.querySelector('[aria-label^="Card size: large."]');
-    expect(toggle.getAttribute("aria-label")).toBe("Card size: large. Switch to largest cards");
-    expect(host.querySelector('[role="radiogroup"][aria-label="Card size"]')).toBeNull();
-    await click(toggle);
+    await click(byLabel("View"));
+    await click(buttonText("Largest"));
     expect(Harness.data.appearance.cardSize).toBe("xl");
-    expect($(".grid-cols-1")).toBeTruthy();
-    expect(host.querySelector('[role="radiogroup"][aria-label="Card size"]')).toBeNull();
-    await click(host.querySelector('[aria-label^="Card size: largest."]'));
-    expect(Harness.data.appearance.cardSize).toBe("large");
+    expect($(".lib-grid").dataset.size).toBe("xl");
   });
 
-  it("keeps the description switch", async () => {
-    await mount(<Harness initial={seed()} />);
-    const info = byLabel("Card descriptions");
-    expect(info.getAttribute("aria-pressed")).toBe("true");
-    await click(info);
+  it("hides the line under the names, and sorts by name", async () => {
+    await mount(<Harness initial={seed({ characters: [char("c2", "Tom", "A guard."), char("c1", "Mira", "A thief.")] })} />);
+    expect(host.textContent).toContain("A thief.");
+    await click(byLabel("View"));
+    await click(document.querySelector('[role="switch"]'));
     expect(Harness.data.appearance.cardDesc).toBe(false);
-    expect(byLabel("Card descriptions").getAttribute("aria-pressed")).toBe("false");
+    expect(host.querySelector(".lib-blurb")).toBeNull();
+    expect(names()).toEqual(["Tom", "Mira"]);
+    await click(buttonText("Name"));
+    expect(names()).toEqual(["Mira", "Tom"]);
+  });
+
+  it("Arrange moves a card from its menu", async () => {
+    await mount(<Harness initial={seed()} />);
+    await click(byLabel("View"));
+    await click(buttonText("Arrange my order"));
+    await click(host.querySelectorAll('[aria-label="Card options"]')[1]);
+    await click(buttonText("Move to the front"));
+    expect(Harness.data.characters.map((c) => c.id)).toEqual(["c2", "c1"]);
+    await click(buttonText("Done"));
+    expect(buttonText("Done")).toBeUndefined();
   });
 
   it("unfolds search, filters, and folds clearing the query", async () => {
@@ -121,31 +136,43 @@ describe("Create tab header", () => {
     expect(byLabel("Search universes")).toBeTruthy();
   });
 
-  it("labels Group chat, opens the group sheet, and disables it below two characters", async () => {
-    const groups = [];
-    await mount(<Harness initial={seed()} groups={groups} />);
-    const group = buttonText("Group chat");
-    expect(group).toBeTruthy();
-    expect(group.disabled).toBe(false);
-    await click(group);
-    expect(document.body.textContent).toContain("Start group chat");
-
-    await act(async () => root.unmount());
-    root = createRoot(host);
-    await mount(<Harness initial={seed({ characters: [char("c1", "Mira")] })} />);
-    const lone = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Group chat"));
-    expect(lone.disabled).toBe(true);
-    const why = document.getElementById(lone.getAttribute("aria-describedby"));
-    expect(why.textContent).toMatch(/at least two characters/);
+  it("says so when nothing is found, and clears the search", async () => {
+    await mount(<Harness initial={seed()} />);
+    await click(byLabel("Search characters"));
+    await type($('input[aria-label^="Search"]'), "zzz");
+    await flush();
+    expect(host.textContent).toContain("No characters found");
+    await click(buttonText("Clear search"));
+    expect(names()).toEqual(["Mira", "Tom"]);
   });
 
-  it("makes New the main action, named for the tab, calling onEdit(tab, null)", async () => {
+  it("New offers the ways in of its tab; an empty tab shows them as rows", async () => {
     const edits = [];
     await mount(<Harness initial={seed()} edits={edits} />);
-    await click(buttonText("New character"));
-    await click([...host.querySelectorAll("button[aria-pressed]")].find((b) => b.textContent.startsWith("Lorebooks")));
-    await click(buttonText("New lorebook"));
+    await click(byLabel("New character"));
+    for (const way of ["Write one", "Let the AI draft it", "Import a file", "From a link"]) expect(buttonText(way), way).toBeTruthy();
+    await click(buttonText("Write one"));
+    await click(tabBtn("Lore"));
+    expect(byLabel("New lorebook")).toBeTruthy();
+    expect(buttonText("From a link")).toBeUndefined();
+    await click(buttonText("Write one"));
     expect(edits).toEqual([["characters", null], ["lorebooks", null]]);
-    expect(byLabel("Import lorebook").textContent.trim()).toBe("Import");
+  });
+
+  it("a tap continues the latest chat", async () => {
+    const opened = [], d = seed();
+    d.chats = [{ id: "old", characterId: "c1", updatedAt: 1 }, { id: "late", characterId: "c1", updatedAt: 9 }];
+    await mount(<Harness initial={d} opened={opened} />);
+    await click($(".lib-main"));
+    expect(opened).toEqual(["late"]);
+  });
+
+  it("imports the good files and names each bad one", async () => {
+    await mount(<Harness initial={seed()} />);
+    await click(tabBtn("Universes"));
+    await pick([file("a.json", universeFile({ name: "Vale" }).data), file("b.json", "not json"), file("c.json", { hello: 1 })]);
+    expect(Harness.data.universes.map((u) => u.name)).toEqual(["Vale"]);
+    const lines = [...$('[role="alert"]').querySelectorAll("p")].map((p) => p.textContent);
+    expect(lines).toEqual(["b.json: That file is not JSON.", "c.json: No universes found in that file."]);
   });
 });

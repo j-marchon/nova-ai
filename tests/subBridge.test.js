@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   SUBSCRIPTION_PROVIDERS,
   estimateTokens,
+  isGeminiRefusal,
+  splitSystemAndTurns,
   extractChatGptAccountId,
   geminiWebError,
   jwtExpiry,
@@ -279,4 +281,22 @@ it("routes a Zed model to Zed", () => {
   expect(resolveSubscriptionModel("zed/gpt-6-luna")).toEqual({ provider: "zed", upstreamModel: "gpt-6-luna" });
   /* OpenCode and Kilo: the CLI's own provider/model id, slashes and all */
   expect(resolveSubscriptionModel("kilo/openrouter/vendor/model-a")).toEqual({ provider: "kilo", upstreamModel: "openrouter/vendor/model-a" });
+});
+
+it("passes pictures on, also a message that is only a picture", () => {
+  const url = "data:image/png;base64,AAAA";
+  const pic = { type: "image_url", image_url: { url } };
+  const messages = [{ role: "user", content: [{ type: "text", text: "Look at this" }, pic] }, { role: "assistant", content: "Nice." }, { role: "user", content: [pic] }];
+  expect(splitSystemAndTurns(messages).turns.map((t) => t.images?.length || 0)).toEqual([1, 0, 1]);
+  expect(toCodexResponsesPayload(messages, "gpt-5").input.map((m) => m.content)).toEqual([
+    [{ type: "input_text", text: "Look at this" }, { type: "input_image", image_url: url }],
+    [{ type: "output_text", text: "Nice." }],
+    [{ type: "input_image", image_url: url }],
+  ]);
+  expect(toGeminiWebPrompt(messages)).toMatch(/Look at this\n\[Attached image 1\][^]*User: \[Attached image 1\]/);
+});
+
+it("tells the Gemini app's refusals from a character who can't or won't", () => {
+  for (const t of ["I'm sorry, I can't help with that.", "Sorry, but I can't assist with that request.", "I can't fulfill this request.", "I cannot provide explicit content.", "I'm unable to help you with that.", "I'm not able to generate that kind of content."]) expect(isGeminiRefusal(t), t).toBe(true);
+  for (const t of ["I can't help but smile when you walk in.", "I can't help it. You make me laugh.", "I won't help you bury him.", "I can't continue like this, Marcus. Not after what you did to my brother.", "I won't write to him again. I promise.", "I can't provide for this family on my own!", "I'm unable to write with this hand, so you hold the pen."]) expect(isGeminiRefusal(t), t).toBe(false);
 });

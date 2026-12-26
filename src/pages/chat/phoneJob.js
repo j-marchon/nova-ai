@@ -11,6 +11,7 @@ import {
 import { SKIP_MINUTES, advanceClock, clockNowOf, clockOf, spanLabel, stepOf, syncChat } from "../../lib/phoneClock.js";
 import { estimateTokens } from "../../lib/tokens.js";
 import { showToast } from "../../lib/toast.js";
+import { withPin } from "../../lib/pins.js";
 import { ensembleOf } from "../../lib/scope.js";
 import { createStreamStore } from "./streamStore.js";
 
@@ -225,7 +226,7 @@ function recordSpend(update, res, { chatId, mode, request } = {}) {
     let next = d;
     if (r.cost != null || r.tokensIn != null) {
       const led = { spent: 0, replies: 0, tokensIn: 0, tokensOut: 0, lastTtft: null, lastTtfb: null, ttfbAvg: null, byModel: {}, ...(d.ledger || {}) };
-      const model = r.servedBy || activeModel(d.settings);
+      const model = r.servedBy || activeModel(withPin(d, chatId).settings);
       const cost = r.cost || 0;
       next = { ...d, ledger: { ...led, spent: led.spent + cost, tokensIn: led.tokensIn + (r.tokensIn || 0), tokensOut: led.tokensOut + (r.tokensOut || 0), lastModel: model, byModel: { ...led.byModel, [model]: (led.byModel[model] || 0) + cost } } };
     }
@@ -264,7 +265,7 @@ async function runBatch(chatId, request) {
   const req = request;
   const st = stateOf(chatId);
   const { getData, update, requester: makeRequester } = st.deps;
-  const data = getData();
+  const data = withPin(getData(), chatId);
   const chat = data.chats.find((c) => c.id === chatId);
   if (!chat || !hasKey(data.settings) || !activeModel(data.settings)) { req.resolve?.("dropped"); changed(st); void pump(chatId); return; }
   const h = handsetOf(chat);
@@ -556,7 +557,7 @@ export function phoneInlineReply(chatId, messageId, deps) {
 export function phoneAfterReply(chatId, deps) {
   const st = remember(chatId, deps);
   if (!st.deps) return;
-  const data = st.deps.getData();
+  const data = withPin(st.deps.getData(), chatId);
   const chat = data.chats.find((c) => c.id === chatId);
   if (!chat || !hasKey(data.settings) || !activeModel(data.settings)) return;
   const h = handsetOf(chat);
@@ -583,7 +584,7 @@ export function repliesSince(chat) {
 export function startPhoneSeed(chatId, deps) {
   const st = remember(chatId, deps);
   if (!st.deps) return false;
-  const data = st.deps.getData();
+  const data = withPin(st.deps.getData(), chatId);
   const chat = data.chats.find((c) => c.id === chatId);
   if (!chat || handsetOf(chat).tick.seeded || !hasKey(data.settings) || !activeModel(data.settings)) return false;
   /* one seed at a time: already running or waiting */

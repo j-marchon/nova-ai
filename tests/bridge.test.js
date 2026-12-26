@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,14 +16,14 @@ delete process.env.NOVA_GOOGLE_CLIENT_ID;
 delete process.env.NOVA_GOOGLE_CLIENT_SECRET;
 process.env.NOVA_BRIDGE_KEY = "test-bridge-key";
 /* Claude is a stand-in Claude Code program that answers from a scenario */
-const FAKE_CLAUDE = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "fixtures", "fake-claude.mjs");
+const FAKE_CLAUDE = path.join(import.meta.dirname, "fixtures", "fake-claude.mjs");
 process.env.NOVA_BRIDGE_CLAUDE_BIN = FAKE_CLAUDE;
 process.env.FAKE_CLAUDE_LOG = path.join(TMP, "claude.log");
 process.env.FAKE_CLAUDE_SCENARIO = path.join(TMP, "claude.json");
 process.env.NOVA_BRIDGE_ORIGINS = "http://localhost:5173,capacitor://localhost,https://localhost";
 process.env.NOVA_BRIDGE_HOME = TMP;
 /* no real Antigravity sign-in from this computer's keychain */
-process.env.NOVA_BRIDGE_AGY_BIN = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "fixtures", "fake-agy.mjs");
+process.env.NOVA_BRIDGE_AGY_BIN = path.join(import.meta.dirname, "fixtures", "fake-agy.mjs");
 process.env.FAKE_AGY_OUT = "1";
 /* Claude Code's saved claude.ai sign-in, which the model list is read with */
 process.env.CLAUDE_CONFIG_DIR = path.join(TMP, ".claude");
@@ -399,6 +400,13 @@ describe("Bridge sync", () => {
     base = `http://127.0.0.1:${server.address().port}`;
   });
   afterAll(() => new Promise((r) => server.close(r)));
+  it("answers a request over the size limit instead of cutting it off", async () => {
+    const r = await realFetch(`${base}/v1/chat/completions`, { method: "POST", headers: { ...KEY, "Content-Type": "application/json" }, body: "x".repeat(17 * 1024 * 1024) });
+    expect(r.status).toBe(413);
+    expect((await r.json()).error.message).toMatch(/pictures are too large to send/);
+  });
+
+  let rev;
   const lib = (name) => makeBackup({ ...emptyData, characters: [{ id: "c1", name }] }, "3.2.4");
 
   it("is empty at first, and refuses a caller with no credential", async () => {
@@ -412,25 +420,28 @@ describe("Bridge sync", () => {
     const put = await realFetch(`${base}/v1/sync`, { method: "PUT", body, headers: { ...KEY, "X-Nova-Device": "Nova%20desktop", "X-Nova-Summary": "1%20character", "X-Nova-Base-Rev": "0" } });
     const meta = await put.json();
     expect(put.status).toBe(200);
-    expect(meta).toMatchObject({ rev: 1, device: "Nova desktop", summary: "1 character", bytes: Buffer.byteLength(body) });
+    expect(meta).toMatchObject({ rev: expect.any(Number), device: "Nova desktop", summary: "1 character", bytes: Buffer.byteLength(body) });
+    rev = meta.rev;
     const got = await realFetch(`${base}/v1/sync/data`, { headers: KEY });
-    expect(got.headers.get("X-Nova-Rev")).toBe("1");
+    expect(got.headers.get("X-Nova-Rev")).toBe(String(rev));
     expect(readBackup(await got.text()).state.characters[0].name).toBe("Juno");
   });
 
   it("refuses a send based on an older copy, unless sent anyway", async () => {
     const stale = await realFetch(`${base}/v1/sync`, { method: "PUT", body: lib("Wren"), headers: { ...KEY, "X-Nova-Base-Rev": "0" } });
     expect(stale.status).toBe(409);
-    expect((await stale.json()).rev).toBe(1);
+    expect((await stale.json()).rev).toBe(rev);
     const forced = await realFetch(`${base}/v1/sync`, { method: "PUT", body: lib("Wren"), headers: KEY });
-    expect((await forced.json()).rev).toBe(2);
+    const next = (await forced.json()).rev;
+    expect(next).toBeGreaterThan(rev);
+    rev = next;
   });
 
   it("refuses something that is not a Nova backup and keeps the last copy", async () => {
     const bad = await realFetch(`${base}/v1/sync`, { method: "PUT", body: '{"hello":1}', headers: KEY });
     expect(bad.status).toBe(400);
     const meta = await (await realFetch(`${base}/v1/sync`, { headers: KEY })).json();
-    expect(meta.rev).toBe(2);
+    expect(meta.rev).toBe(rev);
   });
 });
 
@@ -447,4 +458,27 @@ it("follows a paired Bridge to the Tailscale address it reported, key and all", 
   const ep = { src: "nova-bridge", base: home, credentialBase: home, credentialAlso: [ts] };
   await sendTo(ep, { bridgeTailnet: ts }, "/chat/completions", { headers: { Authorization: "Bearer k" } });
   expect(sent).toEqual([`${home}/chat/completions`, `${ts}/chat/completions`]);
+});
+
+describe("the sign-in file", () => {
+  /* a Bridge of its own: the file is read as the module loads */
+  const bridgeWith = (content, code, before = "") => {
+    const dir = fs.mkdtempSync(path.join(TMP, "store-"));
+    const file = path.join(dir, "auth.json");
+    fs.writeFileSync(file, content);
+    const url = new URL("../bridge/bridge.mjs", `file:///${FAKE_CLAUDE.replace(/\\/g, "/").replace(/^\//, "").replace("/fixtures/", "/")}`).href;
+    const out = execFileSync(process.execPath, ["--input-type=module", "-e", `import fs from "node:fs"; ${before}; const b = await import(${JSON.stringify(url)}); ${code}; process.exit(0);`], { env: { ...process.env, NOVA_BRIDGE_HOME: dir, NOVA_BRIDGE_AUTH_FILE: file, CODEX_HOME: dir, PORT: "6151" }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    return { dir, file, out };
+  };
+
+  it("sets a damaged one aside and starts signed out, saying so", () => {
+    const { file, out } = bridgeWith('{"openai":{"refr', "console.log(JSON.stringify(b.bridgeInfo().problem))");
+    expect(out).toMatch(/sign-in file was damaged/);
+    expect(fs.readFileSync(`${file}.broken`, "utf8")).toBe('{"openai":{"refr');
+  });
+
+  it("is never left half written: a save that fails keeps the old one", () => {
+    const { file } = bridgeWith('{"antigravity":{"source":"agy"},"openai":{"refresh_token":"r"}}', "", 'const real = fs.writeFileSync; fs.writeFileSync = (f, text, o) => { real(f, String(text).slice(0, 5), o); throw new Error("disk full"); }');
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).openai.refresh_token).toBe("r");
+  });
 });

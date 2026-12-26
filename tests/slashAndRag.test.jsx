@@ -529,3 +529,12 @@ describe("ChatPage Slash Commands UI Integration", () => {
     expect(host.textContent).toContain("Author's Note updated");
   });
 });
+
+describe("memory search in languages without spaces", () => {
+  it("cuts them into two-character pieces", () => {
+    expect(tokenize("龙王的宝剑")).toEqual(["龙王", "王的", "的宝", "宝剑"]);
+    expect(tokenize("ガラス")).toEqual(["ガラ", "ラス"]);
+    expect(tokenize("한국어")).toEqual(["한국", "국어"]);
+    expect(tokenize("the café 剑")).toEqual(["cafe", "剑"]);
+  });
+});

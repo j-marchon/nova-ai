@@ -1,3 +1,4 @@
+import { UNSPACED } from "../../src/lib/lore.js";
 import { uid } from "../../src/lib/util.js";
 import { estTokens } from "../../src/lib/window.js";
 
@@ -48,7 +49,7 @@ export const DEFAULT_SCAN_DEPTH = 4;
      and_all  every one of them appears too           3 */
 export const LORE_LOGIC = ["and_any", "not_all", "not_any", "and_all"];
 const logicOf = (v) => (LORE_LOGIC.includes(v) ? v : LORE_LOGIC[Number(v)] || "and_any");
-export const DEFAULT_LORE_BUDGET = 800;
+export const DEFAULT_LORE_BUDGET = 2000;
 
 const toList = (v) =>
   (Array.isArray(v) ? v : typeof v === "string" ? v.split(",") : [])
@@ -180,7 +181,8 @@ export function keyMatches(key, text, caseSensitive) {
   }
   const k = caseSensitive ? key : key.toLowerCase();
   const t = caseSensitive ? text : text.toLowerCase();
-  if (!/^[\p{L}\p{N}][\p{L}\p{N}\s'-]*$/u.test(k)) return t.includes(k);
+  /* a phrase, or a script without spaces, matches as plain text since 1.5.2 */
+  if (UNSPACED.test(k) || !/^[\p{L}\p{N}][\p{L}\p{N}'-]*$/u.test(k)) return t.includes(k);
   const esc = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(^|[^\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, "u").test(t);
 }
@@ -222,7 +224,7 @@ export function selectLore(books, history, { depth = DEFAULT_SCAN_DEPTH, budget 
   const text = scanText(history, depth);
   const hits = all.filter((x) => !x.e.constant && triggered(x.e, text));
 
-  let left = budget - constant.reduce((n, x) => n + estTokens(x.e.content), 0);
+  let left = budget;
   const kept = [];
   for (const x of [...hits].sort((a, b) => (b.e.order ?? 100) - (a.e.order ?? 100) || a.bi - b.bi || a.ei - b.ei)) {
     const cost = estTokens(x.e.content);

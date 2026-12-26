@@ -1,132 +1,77 @@
-import { Disclosure } from "./motion/Disclosure.jsx";
-import { useEffect, useRef, useState } from "react";
-import { BookMarked, ChevronRight, Download, ImageIcon, MapPin, Plus, Trash2, Upload } from "lucide-react";
+import { useDeferredValue, useMemo, useRef, useState } from "react";
+import { BookMarked, Download, MapPin, Plus, Trash2, Upload } from "lucide-react";
+import { EditorPage, EditorPicture, FieldHead, RowList, TagField, TextField } from "./EditorPage.jsx";
 import { LorebookForm } from "./LorebookForm.jsx";
-import { AiFill } from "./AiFill.jsx";
+import { Fold } from "./SettingRows.jsx";
 import { ThemeSection } from "./theme.jsx";
-import { AccBtn, Avatar, Button, Field, Modal, NovaMark, Segmented, TextArea, TextInput, Toggle, inputCls } from "./ui.jsx";
-import { AvatarPicker, useAvatarFile } from "./clip.jsx";
+import { ActionMenu, Avatar, Block, Button, EmptyState, Field, Modal, Row, TextInput, Toggle, ToggleRow, inputCls, useEdited } from "./ui.jsx";
 import { characterCardJson, characterCardPng, fileSafe, saveFile } from "../lib/cards.js";
 import { DEFAULT_THEME, greetingsOf, packGreetings } from "../lib/data.js";
 import { EMOTIONS } from "../lib/sprites.js";
 import { readImage, snapshotFile, uid } from "../lib/util.js";
 import { completeText, hasKey } from "../lib/api.js";
 import { parsePlaySetup, playOf, playSetupRequest } from "../lib/play.js";
-import { showToast } from "../lib/toast.js";
+import { showToast, undoToast } from "../lib/toast.js";
 import { calculateCardTokens, formatTokens } from "../lib/tokens.js";
 
 import { DESCRIPTION, PERSONALITY, dialogueEntries, dialogueText, profileSections, profileText, strings } from "../lib/characterTemplate.js";
 import { EntryList, ProfileFields } from "./CharacterProfile.jsx";
 
-/* ---------- opening scenarios, on the create forms ----------
+/* the first words of a text, for its row */
+const firstWords = (text) => String(text || "").replace(/[*_#>`]/g, "").replace(/\s+/g, " ").trim().slice(0, 140);
 
-   One opening is the normal case and it looks exactly as it always did: a
-   single box with no numbering and no extra controls. The list only reveals
-   itself once there is a second one, because a card with one way of starting
-   should not be made to look like it is missing something.
+/* Puts a removed row back where it was, in whatever the list is by now. */
+const usePutBack = (rows, onChange) => {
+  const now = useRef();
+  now.current = { rows, onChange };
+  return (row, i, what) => {
+    onChange(rows.filter((r) => r !== row));
+    undoToast(what, () => { const next = now.current.rows.slice(); next.splice(i, 0, row); now.current.onChange(next); });
+  };
+};
 
-   Labels appear at the same moment, for the same reason — a label is only
-   worth typing when there is something to tell it apart from, and it is what
-   the picker in the chat shows. An unlabelled scenario is fine; the picker
-   falls back to numbering it. */
-export function GreetingsEditor({ value, onChange, single = "First message", plural = "Opening scenarios", placeholder, hint }) {
+/* ---------- openings ----------
+
+   One opening is the normal case: a single box with no numbering and no
+   name. From the second one on they are rows with their first words, in the
+   order the chat offers them; an unnamed one is numbered there too. */
+export function GreetingsEditor({ value, onChange, single = "First message", plural = "Openings", placeholder, hint }) {
   const rows = value?.length ? value : [{ id: "new", label: "", text: "" }];
   const many = rows.length > 1;
+  const [openId, setOpenId] = useState(null);
+  const putBack = usePutBack(rows, onChange);
 
   const patch = (i, k, v) => onChange(rows.map((g, j) => (j === i ? { ...g, id: g.id === "new" ? uid() : g.id, [k]: v } : g)));
-  const add = () => onChange([...rows.map((g) => ({ ...g, id: g.id === "new" ? uid() : g.id })), { id: uid(), label: "", text: "" }]);
-  const drop = (i) => onChange(rows.filter((_, j) => j !== i));
+  const add = () => {
+    const made = { id: uid(), label: "", text: "" };
+    onChange([...rows.map((g) => ({ ...g, id: g.id === "new" ? uid() : g.id })), made]);
+    setOpenId(made.id);
+  };
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between">
-        <span className="nv-label">
-          {many ? `${plural} (${rows.length})` : single}
-        </span>
-      </div>
-
-      <div className="space-y-2">
-        {rows.map((g, i) => (
-          <div key={g.id || i} className={many ? "p-3 rounded-xl nv-hair space-y-2" : ""}>
-            {many && (
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] text-zinc-500 shrink-0 w-4">{i + 1}.</span>
-                <TextInput
-                  value={g.label}
-                  onChange={(e) => patch(i, "label", e.target.value)}
-                  placeholder="Name this scenario, e.g. Late for the train"
-                />
-                <Button
-                  type="button"
-                  variant="icon"
-                  size="sm"
-                  icon={Trash2}
-                  onClick={() => drop(i)}
-                  aria-label="Remove this scenario"
-                />
-              </div>
-            )}
-            <TextArea
-              rows={3}
-              value={g.text}
-              onChange={(e) => patch(i, "text", e.target.value)}
-              placeholder={placeholder}
-            />
-          </div>
-        ))}
-      </div>
-
-      <Button
-        type="button"
-        icon={Plus}
-        onClick={add}
-        className="w-full text-xs text-zinc-500 hover:text-zinc-300"
-      >
-        Add another opening
-      </Button>
-
+    <div className="space-y-3">
+      {many ? <>
+        <FieldHead label={`${plural} (${rows.length})`} name={plural} ai="greetings" />
+        <RowList rows={rows} onChange={onChange} noun="this scenario" openId={openId} onOpen={setOpenId}
+          onRemove={(g, i) => putBack(g, i, "Opening removed")}
+          look={(g, i) => ({ title: g.label?.trim() || `Opening ${i + 1}`, sub: firstWords(g.text) || "Empty" })}
+          fields={(g, i) => <>
+            <TextField line label="Name" value={g.label} onChange={(v) => patch(i, "label", v)} placeholder="Late for the train" />
+            <TextField label="Text" rows={5} value={g.text} onChange={(v) => patch(i, "text", v)} placeholder={placeholder} />
+          </>} />
+      </> : (
+        <TextField label={single} ai="greetings" rows={5} value={rows[0].text} onChange={(v) => patch(0, "text", v)} placeholder={placeholder} hint={hint} />
+      )}
+      <Button type="button" icon={Plus} onClick={add}>Add another opening</Button>
     </div>
   );
 }
-
-/* one glass group of fields on an editor screen */
-export function Group({ title, children, i = 0 }) {
-  return (
-    <section className="nv-rise nv-block p-4 sm:p-5 space-y-4" style={{ "--i": i }}>
-      {title && (
-        <div className="nv-block-head">
-          <p className="nv-label nv-label--ink shrink-0">{title}</p>
-          <span aria-hidden className="nv-kicker-rule" />
-        </div>
-      )}
-      {children}
-    </section>
-  );
-}
-
-/* A creator on a desktop: two columns side by side from lg up (one column,
-   as on a phone, below that). */
-const COLUMNS = "space-y-4 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-6 lg:items-start";
-
-const SaveBtn = ({ onClick, disabled }) => (
-  <AccBtn onClick={onClick} disabled={disabled} className="shrink-0">
-    Save
-  </AccBtn>
-);
 
 /* The model returns plain arrays; every row in the app needs a stable id. */
 export const withIds = (rows, shape) =>
   (Array.isArray(rows) ? rows : [])
     .filter((r) => r && String(r.name || r.title || r.character || r.keywords || "").trim())
     .map((r) => ({ id: uid(), ...shape, ...r }));
-
-/* Tells the app whether the open form holds edits, so opening something
-   else over it can ask first. */
-function useReportDirty(f, dirtyRef) {
-  const first = useRef(f);
-  useEffect(() => { if (dirtyRef) dirtyRef.current = f !== first.current; }, [f, dirtyRef]);
-  useEffect(() => () => { if (dirtyRef) dirtyRef.current = false; }, [dirtyRef]);
-}
 
 export const str = (v) => (typeof v === "string" ? v : v == null ? "" : String(v));
 
@@ -184,54 +129,46 @@ export function toGreetings(o, legacyKey) {
   return single.trim() ? [{ id: uid(), label: "", text: single }] : [];
 }
 
-/* Personas have no picture: you are the one person in the chat who never
-   needs one. A picture saved by an older version is dropped on save. */
-export function PersonaForm({ initial, settings, onSave, onSettings, onClose, dirtyRef }) {
+export function PersonaForm({ initial, settings, onSave, onSettings, onClose }) {
   const [f, setF] = useState(initial || { id: uid(), name: "", description: "", avatar: "" });
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
-  useReportDirty(f, dirtyRef);
   return (
-    <Modal
-      title={initial ? "Edit persona" : "New persona"}
+    <EditorPage
+      title={f.name.trim() || (initial ? "Edit persona" : "New persona")}
+      dirty={useEdited(f)}
       onClose={onClose}
-      screen
-      fill
-      action={<SaveBtn disabled={!f.name.trim()} onClick={() => onSave(f)} />}
+      onSave={() => onSave(f)}
+      canSave={!!f.name.trim()}
+      fill={{
+        kind: "personas", itemId: initial?.id || null, settings, onSettings,
+        current: f.name || f.description ? { name: f.name, description: f.description } : null,
+        onFill: (o) => {
+          /* only the keys the studio sent; the form as it was comes back on Undo */
+          let before;
+          setF((p) => {
+            before = p;
+            return { ...p, ...("name" in o ? { name: str(o.name) || p.name } : {}), ...("description" in o ? { description: str(o.description) } : {}) };
+          });
+          return () => { if (before) setF(before); };
+        },
+      }}
     >
-      <div className={COLUMNS}>
-        <div className="space-y-4">
-        <AvatarPicker value={f.avatar} onChange={(v) => set("avatar", v)} />
-        <AiFill
-          kind="personas"
-          itemId={initial?.id || null}
-          settings={settings}
-          onSettings={onSettings}
-          current={f.name || f.description ? { name: f.name, description: f.description } : null}
-          onFill={(o) => {
-            /* only the keys the studio sent; the form as it was comes back on Undo */
-            let before;
-            setF((p) => {
-              before = p;
-              return { ...p, ...("name" in o ? { name: str(o.name) || p.name } : {}), ...("description" in o ? { description: str(o.description) } : {}) };
-            });
-            return () => { if (before) setF(before); };
-          }}
-        />
-        </div>
-        <Group title="Persona">
-          <Field label="Name">
-            <TextInput value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="What characters should call you" />
-          </Field>
-          <Field label="Description">
-            <TextArea rows={5} value={f.description} onChange={(e) => set("description", e.target.value)} placeholder="Appearance, personality, background..." />
-          </Field>
-        </Group>
-      </div>
-    </Modal>
+      <EditorPicture value={f.avatar} onChange={(v) => set("avatar", v)} />
+      <TextField line label="Name" value={f.name} onChange={(v) => set("name", v)} placeholder="What characters should call you" />
+      <TextField label="Description" ai="description" rows={8} value={f.description} onChange={(v) => set("description", v)} placeholder="How you look, who you are, where you come from" />
+    </EditorPage>
   );
 }
 
-export function CharacterForm({ initial, settings, onSave, onSettings, onClose, dirtyRef }) {
+/* How much of the context a character takes in every reply. Its lorebook only
+   goes in when its words come up, so it is not counted. */
+function CardSize({ card }) {
+  const late = useDeferredValue(card);
+  const size = useMemo(() => calculateCardTokens({ character: late }), [late]);
+  return <p className="nv-meta">{formatTokens(size)} {size === 1 ? "token" : "tokens"} in every reply</p>;
+}
+
+export function CharacterForm({ initial, settings, onSave, onSettings, onClose }) {
   const [f, setF] = useState(() => {
     if (!initial) {
       return {
@@ -250,10 +187,9 @@ export function CharacterForm({ initial, settings, onSave, onSettings, onClose, 
     };
   });
   const [advanced, setAdvanced] = useState(false);
-  const [cardTab, setCardTab] = useState("details");
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
   const setNote = (patch) => setF((p) => ({ ...p, depthPrompt: { depth: 4, role: "system", ...p.depthPrompt, ...patch } }));
-  useReportDirty(f, dirtyRef);
+  const dirty = useEdited(f);
   const description = profileText(DESCRIPTION, f.description);
   const personality = profileText(PERSONALITY, f.personality);
   const examples = dialogueText(f.exampleDialogs);
@@ -271,234 +207,148 @@ export function CharacterForm({ initial, settings, onSave, onSettings, onClose, 
   const hasContent = f.name || f.tagline || description || personality || f.scenario || examples || current.greetings.length
     || current.tags.length || f.creatorNotes || f.systemPrompt || f.postHistoryInstructions;
   const [editBook, setEditBook] = useState(false);
+  const [exportAt, setExportAt] = useState(null); // the button its menu opens at
   const [exporting, setExporting] = useState(false);
-  const [exportErr, setExportErr] = useState(null);
-  const [exportedTo, setExportedTo] = useState(null);
   /* Export the current edits even before the user saves to their library. */
   const exportCard = async (format) => {
     setExporting(true);
-    setExportErr(null);
-    setExportedTo(null);
     try {
       const json = format === "json";
       const data = json ? JSON.stringify(characterCardJson(card()), null, 2) : await characterCardPng(card());
-      setExportedTo(await saveFile(`${fileSafe(f.name)}.${format}`, data, json ? "application/json" : "image/png"));
+      const where = await saveFile(`${fileSafe(f.name)}.${format}`, data, json ? "application/json" : "image/png");
+      if (where) showToast(`Saved to ${where}`);
     } catch {
-      setExportErr("Could not export the card.");
+      showToast("Could not export the card.", { tone: "warn" });
     } finally {
       setExporting(false);
     }
   };
+  const book = f.lorebook?.entries?.length || 0;
+  const greetings = (f.greetings || []).filter((g) => g.text?.trim()).length;
+  const sections = [
+    { id: "about", title: "About", body: <>
+      {advanced
+        ? <ProfileFields fields={DESCRIPTION} value={f.description} onChange={(v) => set("description", v)} />
+        : <TextField label="Description" ai="description" rows={8} value={description} onChange={(v) => set("description", v)}
+            placeholder="How they look, their past, their habits, the way they speak" />}
+      <Block>
+        <ToggleRow title="Advanced" sub="Description, personality and example talk as separate fields" on={advanced} onClick={() => setAdvanced(!advanced)} />
+      </Block>
+    </> },
+    { id: "personality", title: "Personality", body: advanced
+      ? <ProfileFields fields={PERSONALITY} value={f.personality} onChange={(v) => set("personality", v)} />
+      : <TextField label="Personality" ai="personality" rows={5} value={personality} onChange={(v) => set("personality", v)} placeholder="What drives them, what they hide, what they cannot stand" /> },
+    { id: "scenario", title: "Scenario", body:
+      <TextField label="Scenario" ai="scenario" rows={4} value={f.scenario || ""} onChange={(v) => set("scenario", v)} placeholder="Where things stand when the chat begins" /> },
+    { id: "openings", title: "Openings", note: greetings || null, body:
+      <GreetingsEditor value={f.greetings} onChange={(v) => set("greetings", v)} placeholder="*She looks up from her book...* Oh, you made it." /> },
+    { id: "examples", title: "Example talk", body: advanced
+      ? <EntryList label="Example dialogue" entry="dialogue line" multiline value={dialogueEntries(f.exampleDialogs)} onChange={(v) => set("exampleDialogs", v)} />
+      : <TextField label="Example dialogue" ai="exampleDialogs" rows={5} value={examples} onChange={(v) => set("exampleDialogs", v)} placeholder={"{{user}}: Hey\n{{char}}: *grins* About time."} /> },
+    { id: "instructions", title: "Instructions", body: <>
+      <TextField label="System prompt" ai="systemPrompt" rows={3} value={f.systemPrompt || ""} onChange={(v) => set("systemPrompt", v)} placeholder="Read before everything else" />
+      <TextField label="Post-history instructions" ai="postHistoryInstructions" rows={3} value={f.postHistoryInstructions || ""} onChange={(v) => set("postHistoryInstructions", v)} placeholder="Read last, after the chat so far" />
+      <TextField label="Character's note" rows={3} value={f.depthPrompt?.prompt || ""} onChange={(v) => setNote({ prompt: v })} placeholder="Placed a few messages from the end of the chat" />
+      {f.depthPrompt?.prompt?.trim() && (
+        <div className="nv-ed-pair">
+          <Field label="Depth">
+            <TextInput type="number" min={0} inputMode="numeric" value={f.depthPrompt.depth ?? 4}
+              onChange={(e) => setNote({ depth: e.target.value === "" ? "" : Number(e.target.value) })} />
+          </Field>
+          <Field label="Role">
+            <select value={f.depthPrompt.role || "system"} onChange={(e) => setNote({ role: e.target.value })} className={inputCls + "cursor-pointer"}>
+              <option value="system">System</option>
+              <option value="user">User</option>
+              <option value="assistant">Assistant</option>
+            </select>
+          </Field>
+        </div>
+      )}
+      <RegexList
+        items={(f.regexScripts || []).map((x, i) => ({ i, name: x.scriptName || "Regex", kind: x.markdownOnly ? "shown" : x.promptOnly ? "sent" : "saved", off: !!x.disabled }))}
+        onToggle={(x) => set("regexScripts", f.regexScripts.map((s, j) => (j === x.i ? { ...s, disabled: !s.disabled } : s)))}
+        onRemove={(x) => set("regexScripts", f.regexScripts.filter((_, j) => j !== x.i))}
+      />
+    </> },
+    { id: "lorebook", title: "Lorebook", note: book || null, body:
+      <BookRow book={f.lorebook} onOpen={() => setEditBook(true)} /> },
+    { id: "notes", title: "Notes", body:
+      <TextField label="About this card" ai="creatorNotes" rows={5} value={f.creatorNotes || ""} onChange={(v) => set("creatorNotes", v)}
+        placeholder="For whoever plays this card" hint="Shown to you, never sent to the model." /> },
+    { id: "look", title: "Look", body: <>
+      <ThemeSection theme={f.theme} onChange={(t) => set("theme", t)} />
+      <Block>
+        <Fold label="Emotion pictures" value={Object.values(f.sprites || {}).filter(Boolean).length || "None"}>
+          <EmotionSpritesEditor sprites={f.sprites} onChange={(s) => set("sprites", s)} />
+        </Fold>
+      </Block>
+    </> },
+  ];
+
   return (
-    <Modal
-      title={initial ? "Edit character" : "New character"}
+    <EditorPage
+      title={f.name.trim() || (initial ? "Edit character" : "New character")}
+      dirty={dirty}
       onClose={onClose}
-      screen
-      fill
-      action={<SaveBtn disabled={!f.name.trim()} onClick={() => onSave(card())} />}
+      onSave={() => onSave(card())}
+      canSave={!!f.name.trim()}
+      tools={
+        <Button type="button" variant="icon" icon={Download} disabled={!f.name.trim() || exporting} aria-label="Export" title="Export"
+          aria-haspopup="menu" onClick={(e) => setExportAt(e.currentTarget)} />
+      }
+      fill={{
+        kind: "characters", itemId: initial?.id || null, settings, onSettings, current: hasContent ? current : null,
+        onFill: (o) => {
+          /* only the keys the studio sent; the form as it was comes back on Undo */
+          let before;
+          setF((p) => {
+            before = p;
+            return { ...p, ...o, name: str(o.name) || p.name, ...("greetings" in o ? { greetings: toGreetings(o, "firstMessage") } : {}) };
+          });
+          return () => { if (before) setF(before); };
+        },
+      }}
+      aside={<>
+        <EditorPicture value={f.avatar} onChange={(v) => set("avatar", v)} />
+        <TextField line label="Name" value={f.name} onChange={(v) => set("name", v)} placeholder="Character name" />
+        <TextField line label="Tagline" ai="tagline" value={f.tagline || ""} onChange={(v) => set("tagline", v)} placeholder="One line that sums them up" />
+        <TagField value={strings(f.tags)} onChange={(v) => set("tags", v)} ai="tags" />
+        {hasContent && <CardSize card={f} />}
+      </>}
+      sections={sections}
     >
-      <div className={COLUMNS}>
-        {/* who they are */}
-        <div className="space-y-4">
-        <AiFill
-          kind="characters"
-          itemId={initial?.id || null}
-          settings={settings}
-          onSettings={onSettings}
-          current={hasContent ? current : null}
-          onFill={(o) => {
-            /* only the keys the studio sent; the form as it was comes back on Undo */
-            let before;
-            setF((p) => {
-              before = p;
-              return {
-                ...p,
-                ...o,
-                name: str(o.name) || p.name,
-                ...("greetings" in o ? { greetings: toGreetings(o, "firstMessage") } : {}),
-              };
-            });
-            return () => { if (before) setF(before); };
-          }}
+      {editBook && (
+        <LorebookForm
+          initial={f.lorebook}
+          embeddedIn={f.name || "This character"}
+          title={`${f.name || "Character"} lorebook`}
+          onSave={(b) => { setF((p) => withBook(p, b)); setEditBook(false); }}
+          onClose={() => setEditBook(false)}
         />
-
-        {/* the card's own text; its lorebook only goes in when its words come up, so it is not counted */}
-        <p className="text-[11px] text-zinc-500 px-1">Card size: ~{formatTokens(calculateCardTokens({ character: card() }))} tokens</p>
-
-        <Group i={0} title="Identity">
-          <AvatarPicker value={f.avatar} onChange={(v) => set("avatar", v)} action={
-            <button type="button" role="switch" aria-checked={advanced} onClick={() => setAdvanced(!advanced)}
-              className="min-h-11 flex shrink-0 flex-col items-center justify-center gap-1 text-sm sm:flex-row sm:gap-2">
-              Advanced <Toggle on={advanced} />
-            </button>
-          } />
-          <Field label="Name">
-            <TextInput value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Character name" />
-          </Field>
-          <Field label="Tagline">
-            <TextInput value={f.tagline || ""} onChange={(e) => set("tagline", e.target.value)} placeholder="One line that sums them up" />
-          </Field>
-          {!advanced && <>
-            <Field label="Description">
-              <TextArea rows={7} value={description} onChange={(e) => set("description", e.target.value)}
-                placeholder="Appearance, history, traits, mannerisms, way of speaking..." />
-            </Field>
-            {f.personality != null && <Field label="Personality">
-              <TextArea rows={4} value={personality} onChange={(e) => set("personality", e.target.value)} />
-            </Field>}
-          </>}
-        </Group>
-
-        {advanced && <>
-          <Group i={1} title="Description">
-            <ProfileFields fields={DESCRIPTION} value={f.description} onChange={(v) => set("description", v)} />
-          </Group>
-          <Group i={2} title="Personality and what drives me">
-            <ProfileFields fields={PERSONALITY} value={f.personality} onChange={(v) => set("personality", v)} />
-          </Group>
-        </>}
-        </div>
-
-        {/* how they open, the card, and how their chats look */}
-        <div className="space-y-4">
-        <Group i={1} title="Opening">
-          {(advanced || f.scenario != null) && <Field label="Scenario">
-            <TextArea rows={3} value={f.scenario || ""} onChange={(e) => set("scenario", e.target.value)} />
-          </Field>}
-          <GreetingsEditor
-            value={f.greetings}
-            onChange={(v) => set("greetings", v)}
-            placeholder="*She looks up from her book...* Oh, you made it."
-          />
-          {advanced ? (
-            <EntryList label="Example dialogue" entry="dialogue line" multiline value={dialogueEntries(f.exampleDialogs)} onChange={(v) => set("exampleDialogs", v)} />
-          ) : (
-            <Field label="Example dialogue">
-              <TextArea rows={3} value={examples} onChange={(e) => set("exampleDialogs", e.target.value)} placeholder={"{{user}}: Hey\n{{char}}: *grins* About time."} />
-            </Field>
-          )}
-        </Group>
-
-        <Group i={2} title="Card">
-          {advanced && <Segmented value={cardTab} onChange={setCardTab} options={[
-            { id: "details", label: "Card details" }, { id: "metadata", label: "Metadata" },
-          ]} />}
-          {advanced && cardTab === "metadata" ? (
-            <EntryList label="Tags" entry="tag" value={f.tags} onChange={(v) => set("tags", v)} />
-          ) : <>
-            {/* The card author's public description, kept from an import. */}
-            <Fold title="About this card" status={f.creatorNotes ? "" : "Empty"} start={!!f.creatorNotes && !initial}>
-              <TextArea
-                rows={6}
-                value={f.creatorNotes || ""}
-                onChange={(e) => set("creatorNotes", e.target.value)}
-                placeholder="The card's description, as its author wrote it"
-              />
-            </Fold>
-            {/* The card author's own instructions. Usually filled by an import. */}
-            <Fold title="Card instructions" status={f.systemPrompt || f.postHistoryInstructions || f.depthPrompt?.prompt ? "Set" : "None"}>
-              <Field label="System prompt">
-                <TextArea rows={4} value={f.systemPrompt || ""} onChange={(e) => set("systemPrompt", e.target.value)} />
-              </Field>
-              <Field label="Post-history instructions">
-                <TextArea rows={3} value={f.postHistoryInstructions || ""} onChange={(e) => set("postHistoryInstructions", e.target.value)} />
-              </Field>
-              <Field label="Character's note">
-                <TextArea rows={3} value={f.depthPrompt?.prompt || ""} onChange={(e) => setNote({ prompt: e.target.value })} />
-              </Field>
-              {f.depthPrompt?.prompt?.trim() && (
-                <div className="flex items-end gap-3">
-                  <div className="w-24 shrink-0">
-                    <Field label="Depth">
-                      <TextInput type="number" min={0} inputMode="numeric" value={f.depthPrompt.depth ?? 4}
-                        onChange={(e) => setNote({ depth: e.target.value === "" ? "" : Number(e.target.value) })} />
-                    </Field>
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <Field label="Role">
-                      <select value={f.depthPrompt.role || "system"} onChange={(e) => setNote({ role: e.target.value })} className={inputCls + " cursor-pointer"}>
-                        <option value="system">System</option>
-                        <option value="user">User</option>
-                        <option value="assistant">Assistant</option>
-                      </select>
-                    </Field>
-                  </div>
-                </div>
-              )}
-            </Fold>
-            <RegexList
-              items={(f.regexScripts || []).map((x, i) => ({ i, name: x.scriptName || "Regex", kind: x.markdownOnly ? "shown" : x.promptOnly ? "sent" : "saved", off: !!x.disabled }))}
-              onToggle={(x) => set("regexScripts", f.regexScripts.map((s, j) => (j === x.i ? { ...s, disabled: !s.disabled } : s)))}
-              onRemove={(x) => set("regexScripts", f.regexScripts.filter((_, j) => j !== x.i))}
-            />
-            {/* Emotion Sprites */}
-            <Fold title="Emotion Sprites" status={Object.values(f.sprites || {}).filter(Boolean).length ? `${Object.values(f.sprites || {}).filter(Boolean).length} set` : "None"}>
-              <EmotionSpritesEditor sprites={f.sprites} onChange={(s) => set("sprites", s)} />
-            </Fold>
-            {/* The card's own lorebook, sent in every chat with them. */}
-            <button
-              type="button"
-              onClick={() => setEditBook(true)}
-              className="nv-hair w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-left hover:bg-[var(--nv-control)]"
-            >
-              <BookMarked size={16} className="text-zinc-500 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm text-zinc-200">Lorebook</p>
-                <p className="text-[11px] text-zinc-600 truncate">
-                  {f.lorebook?.entries?.length ? `${f.lorebook.entries.length} ${f.lorebook.entries.length === 1 ? "entry" : "entries"}` : "None"}
-                </p>
-              </div>
-              <ChevronRight size={15} className="text-zinc-600 shrink-0" />
-            </button>
-          </>}
-        </Group>
-        {editBook && (
-          <LorebookForm
-            initial={f.lorebook}
-            embeddedIn={f.name || "This character"}
-            title={`${f.name || "Character"} lorebook`}
-            onSave={(b) => {
-              setF((p) => {
-                const { lorebook, ...rest } = p;
-                return b.entries.length ? { ...rest, lorebook: b } : rest;
-              });
-              setEditBook(false);
-            }}
-            onClose={() => setEditBook(false)}
-          />
-        )}
-
-        <ThemeSection theme={f.theme} onChange={(t) => set("theme", t)} />
-
-        <div className="grid grid-cols-2 gap-2">
-          <Button size="lg" icon={Download} onClick={() => exportCard("png")} disabled={!f.name.trim() || exporting}>Export PNG</Button>
-          <Button size="lg" icon={Download} onClick={() => exportCard("json")} disabled={!f.name.trim() || exporting}>Export JSON</Button>
-        </div>
-        {exportErr && <p className="text-[11px] text-zinc-100">{exportErr}</p>}
-        {exportedTo && <p className="text-[11px] text-zinc-500">Saved to {exportedTo}</p>}
-        </div>
-      </div>
-    </Modal>
+      )}
+      {exportAt && (
+        <ActionMenu title="Export" anchor={exportAt} onClose={() => setExportAt(null)} actions={[
+          { icon: Download, label: "Export PNG", sub: "The picture with the card inside", run: () => exportCard("png") },
+          { icon: Download, label: "Export JSON", sub: "The text only", run: () => exportCard("json") },
+        ]} />
+      )}
+    </EditorPage>
   );
 }
 
-/* A folded block inside a group: title, a short state, and its fields once
-   opened. */
-function Fold({ title, status, start = false, children }) {
-  const [open, setOpen] = useState(start);
+/* a card with its own lorebook; an emptied one is taken off */
+const withBook = (card, book) => {
+  const { lorebook, ...rest } = card;
+  return book.entries.length ? { ...rest, lorebook: book } : rest;
+};
+
+function BookRow({ book, onOpen }) {
+  const n = book?.entries?.length || 0;
   return (
-    <div className="nv-hair rounded-xl">
-      <button type="button" onClick={() => setOpen((v) => !v)} className="w-full flex items-center gap-3 px-3.5 py-3 text-left rounded-xl" aria-expanded={open}>
-        <p className="text-sm text-zinc-200 flex-1 min-w-0 truncate">{title}</p>
-        {status && <span className="text-[11px] text-zinc-600 shrink-0">{status}</span>}
-        <ChevronRight size={15} className="text-zinc-600 shrink-0 nv-chevron" data-angle="90" data-open={open ? "1" : "0"} style={start ? { transform: "rotate(90deg)" } : undefined} />
-      </button>
-      <Disclosure open={open}>
-        <div>
-          <div className="px-3.5 pb-3.5 space-y-3">{children}</div>
-        </div>
-      </Disclosure>
-    </div>
+    <Block>
+      <Row icon={BookMarked} label={book?.name?.trim() || "Lorebook"} sub="Facts that are sent when their words come up"
+        value={n ? `${n} ${n === 1 ? "entry" : "entries"}` : "None"} onClick={onOpen} />
+    </Block>
   );
 }
 
@@ -509,25 +359,28 @@ export function RegexList({ items, onToggle, onRemove }) {
   if (!items.length) return null;
   const off = items.filter((x) => x.off).length;
   return (
-    <Fold title="Regex scripts" status={off ? `${items.length} · ${off} off` : String(items.length)}>
-      <ul className="-my-1">
-        {items.map((x, i) => (
-          <li key={`${x.kind}${i}`} className="flex items-center gap-2 min-h-11">
-            <span className={`text-sm truncate min-w-0 flex-1 ${x.off ? "text-zinc-500" : "text-zinc-200"}`}>{x.name}</span>
-            <span className="text-[10px] text-zinc-600 shrink-0">{x.kind}</span>
-            <button type="button" role="switch" aria-checked={!x.off} aria-label={x.name} onClick={() => onToggle(x)} className="p-1.5 rounded-full shrink-0">
-              <Toggle on={!x.off} />
-            </button>
-            <Button type="button" variant="icon" size="sm" icon={Trash2} onClick={() => onRemove(x)} aria-label={`Remove ${x.name}`} />
-          </li>
-        ))}
-      </ul>
-    </Fold>
+    <Block>
+      <Fold label="Regex scripts" value={off ? `${items.length}, ${off} off` : String(items.length)}>
+        <ul className="nv-ed-rows">
+          {items.map((x, i) => (
+            <li key={`${x.kind}${i}`} className="flex items-center gap-2 min-h-11">
+              <span className={`text-sm truncate min-w-0 flex-1 ${x.off ? "text-[var(--nv-faint)]" : ""}`}>{x.name}</span>
+              <span className="nv-meta shrink-0">{x.kind}</span>
+              <button type="button" role="switch" aria-checked={!x.off} aria-label={x.name} onClick={() => onToggle(x)} className="p-1.5 rounded-full shrink-0">
+                <Toggle on={!x.off} />
+              </button>
+              <Button type="button" variant="icon" size="sm" icon={Trash2} onClick={() => onRemove(x)} aria-label={`Remove ${x.name}`} title="Remove" />
+            </li>
+          ))}
+        </ul>
+      </Fold>
+    </Block>
   );
 }
 
 export function EmotionSpritesEditor({ sprites = {}, onChange }) {
   const fileInputRefs = useRef({});
+  const [err, setErr] = useState(null);
 
   const setSprite = (emotion, url) => {
     const next = { ...(sprites || {}) };
@@ -541,93 +394,48 @@ export function EmotionSpritesEditor({ sprites = {}, onChange }) {
 
   const handleFileUpload = async (emotion, file) => {
     if (!file) return;
+    setErr(null);
     try {
       const snap = await snapshotFile(file);
       const { data } = await readImage(snap, 800, 0.85);
       setSprite(emotion, data);
     } catch (err) {
-      console.error("Sprite upload failed:", err);
+      setErr(err?.message || "That picture could not be read.");
     }
   };
 
   return (
     <div className="space-y-3">
-      <p className="text-[11px] text-zinc-500">
-        Attach sprite images or URLs for character emotions. In Visual Novel mode, the character's expression adapts to their dialogue and actions.
-      </p>
-      <div className="space-y-2.5">
-        {EMOTIONS.map(({ id, label, emoji }) => {
-          const currentUrl = sprites?.[id] || "";
+      <p className="nv-meta">In visual novel mode the picture follows what they say and do.</p>
+      <div className="nv-ed-rows">
+        {EMOTIONS.map(({ id, label }) => {
+          const url = sprites?.[id] || "";
           return (
-            <div
-              key={id}
-              className="p-2.5 rounded-xl border border-[var(--nv-line)] bg-[var(--nv-control)] flex flex-col sm:flex-row items-start sm:items-center gap-2.5"
-            >
-              <div className="flex items-center gap-2.5 shrink-0 min-w-32">
-                <div className="w-9 h-9 rounded-lg bg-zinc-800 border border-[var(--nv-edge-ink)] flex items-center justify-center overflow-hidden shrink-0">
-                  {currentUrl ? (
-                    <img src={currentUrl} alt={label} className="w-full h-full object-cover object-top" />
-                  ) : (
-                    <span className="text-base select-none">{emoji}</span>
-                  )}
-                </div>
-                <div>
-                  <div className="text-xs font-medium text-zinc-200">{label}</div>
-                  <div className="text-[10px] text-zinc-500 font-mono">{id}</div>
-                </div>
-              </div>
-
-              <div className="flex-1 w-full flex items-center gap-1.5 min-w-0">
-                <TextInput
-                  value={currentUrl}
-                  onChange={(e) => setSprite(id, e.target.value)}
-                  placeholder="Image URL or upload..."
-                  aria-label={`${label} sprite URL`}
-                />
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  aria-label={`Upload ${label} sprite file`}
-                  ref={(el) => (fileInputRefs.current[id] = el)}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) handleFileUpload(id, file);
-                    e.target.value = "";
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="icon"
-                  icon={Upload}
-                  onClick={() => fileInputRefs.current[id]?.click()}
-                  className="bg-[var(--nv-control)] text-zinc-300"
-                  title={`Upload ${label} picture`}
-                  aria-label={`Upload ${label} picture`}
-                />
-                {currentUrl && (
-                  <Button
-                    type="button"
-                    variant="icon"
-                    icon={Trash2}
-                    onClick={() => setSprite(id, "")}
-                    title={`Clear ${label} sprite`}
-                    aria-label={`Clear ${label} sprite`}
-                  />
-                )}
-              </div>
+            <div key={id} className="flex items-center gap-2.5 min-h-14 py-1.5">
+              <Avatar src={url} name={label} size="w-10 h-10" />
+              <span className="text-sm w-20 shrink-0 truncate">{label}</span>
+              <TextInput value={url.startsWith("data:") ? "" : url} onChange={(e) => setSprite(id, e.target.value)}
+                placeholder={url.startsWith("data:") ? "Your picture" : "Image address"} aria-label={`${label} sprite URL`} />
+              <input type="file" accept="image/*" className="hidden" aria-label={`Upload ${label} sprite file`} ref={(el) => (fileInputRefs.current[id] = el)}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) handleFileUpload(id, file);
+                  e.target.value = "";
+                }} />
+              <Button type="button" variant="icon" icon={Upload} onClick={() => fileInputRefs.current[id]?.click()} title="Choose a picture" aria-label={`Upload ${label} picture`} />
+              {url && <Button type="button" variant="icon" icon={Trash2} onClick={() => setSprite(id, "")} title="Remove" aria-label={`Clear ${label} sprite`} />}
             </div>
           );
         })}
       </div>
+      {err && <p role="alert" className="nv-form-error">{err}</p>}
     </div>
   );
 }
 
-/* ---------- universe builder (four sections) ---------- */
+/* ---------- universe builder ---------- */
 
-export function UniverseForm({ initial, existingCharacters, settings, onSave, onSettings, onClose, dirtyRef }) {
-  const [step, setStep] = useState(0);
+export function UniverseForm({ initial, existingCharacters, settings, onSave, onSettings, onClose }) {
   const [f, setF] = useState(() =>
     initial
       ? { ...initial, greetings: greetingsOf(initial) }
@@ -638,8 +446,10 @@ export function UniverseForm({ initial, existingCharacters, settings, onSave, on
         }
   );
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
-  useReportDirty(f, dirtyRef);
+  const dirty = useEdited(f);
   const [importing, setImporting] = useState(false);
+  const [editBook, setEditBook] = useState(false);
+  const [openRow, setOpenRow] = useState(null);
 
   const setChar = (i, k, v) => {
     /* a renamed character keeps their numbers */
@@ -672,269 +482,179 @@ export function UniverseForm({ initial, existingCharacters, settings, onSave, on
   const setLoc = (i, k, v) =>
     set("locations", f.locations.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
 
-  const steps = ["World", "Characters", "Places", "Look"];
+  const putCharBack = usePutBack(f.characters, (v) => set("characters", v));
+  const putPlaceBack = usePutBack(f.locations, (v) => set("locations", v));
+  const add = (key, row) => { set(key, [...f[key], row]); setOpenRow(row.id); };
+
+  const greetings = f.greetings.filter((g) => g.text?.trim()).length;
+  const book = f.lorebook?.entries?.length || 0;
+  const crowded = (f.characters.length > 10 || f.locations.length > 10) &&
+    <p role="status" className="nv-meta">Every character and place is sent with every reply, so replies use more tokens, get slower and cost more. Scope only scans the first part of a very large universe.</p>;
+
+  const sections = [
+    { id: "story", title: "Story", body:
+      <TextField label="Story and setting" ai="story" rows={8} value={f.story} onChange={(v) => set("story", v)} placeholder="The state of the world, where the story picks up, what is happening" /> },
+    { id: "rules", title: "Rules", body:
+      <TextField label="World rules" ai="rules" rows={6} value={f.rules} onChange={(v) => set("rules", v)} placeholder="How the world works, what is possible and what is not, the tone" /> },
+    { id: "opening", title: "Opening", note: greetings || null, body:
+      <GreetingsEditor value={f.greetings} onChange={(v) => set("greetings", v)} single="Opening scene"
+        placeholder="*Rain sweeps across the harbour as the last ferry comes in...*" /> },
+    { id: "people", title: "People", note: f.characters.length || null, body: <>
+      {crowded}
+      <RowList rows={f.characters} onChange={(v) => set("characters", v)} noun="character" openId={openRow} onOpen={setOpenRow}
+        onRemove={(c, i) => putCharBack(c, i, `${c.name || "Character"} removed`)}
+        look={(c) => ({ pic: <Avatar src={c.avatar} name={c.name} size="w-9 h-9" />, title: c.name || "No name yet", sub: firstWords(c.description) })}
+        fields={(c, i) => <>
+          <EditorPicture value={c.avatar} onChange={(v) => setChar(i, "avatar", v)} />
+          <TextField line label="Name" value={c.name} onChange={(v) => setChar(i, "name", v)} placeholder="Name"
+            error={c.name?.trim() ? "" : (c.description?.trim() || c.personality?.trim()) && "Without a name they are left out when you save."} />
+          <TextField label="Description" rows={4} value={c.description} onChange={(v) => setChar(i, "description", v)} placeholder="Who they are, how they look, their role" />
+          <TextField label="Personality" rows={2} value={c.personality} onChange={(v) => setChar(i, "personality", v)} placeholder="How they act and speak" />
+          {play.on && play.made && c.name?.trim() && (
+            <TextField line label="Stats" value={f.play?.cast?.[c.name] || ""} onChange={(v) => setPlay("cast", { ...(f.play?.cast || {}), [c.name]: v })} placeholder="Health 80" aria-label={`${c.name}'s stats`} />
+          )}
+        </>} />
+      {!f.characters.length && <p className="nv-ed-empty">Nobody lives here yet.</p>}
+      <div className="nv-ed-listhead">
+        <Button type="button" icon={Plus} onClick={() => add("characters", { id: uid(), name: "", avatar: "", description: "", personality: "" })}>New</Button>
+        {existingCharacters.length > 0 && <Button type="button" onClick={() => setImporting(true)}>Import existing</Button>}
+      </div>
+    </> },
+    { id: "places", title: "Places", note: f.locations.length || null, body: <>
+      {crowded}
+      <RowList rows={f.locations} onChange={(v) => set("locations", v)} noun="place" openId={openRow} onOpen={setOpenRow}
+        onRemove={(l, i) => putPlaceBack(l, i, `${l.name || "Place"} removed`)}
+        look={(l) => ({ pic: <MapPin size={18} strokeWidth={1.7} className="shrink-0 text-[var(--nv-faint)]" aria-hidden="true" />, title: l.name || "No name yet", sub: firstWords(l.description) })}
+        fields={(l, i) => <>
+          <TextField line label="Name" value={l.name} onChange={(v) => setLoc(i, "name", v)} placeholder="Place name"
+            error={l.name?.trim() ? "" : l.description?.trim() && "Without a name it is left out when you save."} />
+          <TextField label="Description" rows={4} value={l.description} onChange={(v) => setLoc(i, "description", v)} placeholder="What this place is like" />
+        </>} />
+      {!f.locations.length && <p className="nv-ed-empty">No places yet.</p>}
+      <div className="nv-ed-listhead">
+        <Button type="button" icon={Plus} onClick={() => add("locations", { id: uid(), name: "", description: "" })}>Add place</Button>
+      </div>
+    </> },
+    { id: "play", title: "Play", note: play.on ? "On" : null, body: <>
+      <Block>
+        <button type="button" role="switch" aria-checked={play.on} data-testid="universe-play" onClick={() => setPlay("on", !play.on)} className="nv-toggle-row">
+          <span className="min-w-0 flex-1">
+            <span className="nv-row-label block">Play it as a game</span>
+            <span className="nv-row-sub block">Choices, stats, money and items woven into the story. Off, it is a normal group chat.</span>
+          </span>
+          <Toggle on={play.on} />
+        </button>
+      </Block>
+      {play.on && (
+        <div className="space-y-4" data-testid="universe-stats">
+          {play.made ? (
+            <div className="nv-ed-pair">
+              <TextField line label="Money" value={f.play?.currency || ""} onChange={(v) => setPlay("currency", v)} placeholder="None" />
+              <TextField line label="Starting money" type="number" inputMode="numeric" min="0" value={f.play?.start ?? ""} onChange={(v) => setPlay("start", v === "" ? "" : Number(v))} placeholder="0" />
+              <TextField line label="Stats" value={f.play?.stats || ""} onChange={(v) => setPlay("stats", v)} placeholder="Health 100" />
+              <TextField line label="Starting items" value={f.play?.items || ""} onChange={(v) => setPlay("items", v)} placeholder="None" />
+            </div>
+          ) : (
+            <p className="nv-meta">Stats are read from the card when the first chat starts.</p>
+          )}
+          <Button type="button" disabled={reading || !hasCard || !hasKey(settings)} onClick={readCard}>
+            {reading ? "Reading…" : play.made ? "Read the card again" : "Read the card"}
+          </Button>
+        </div>
+      )}
+    </> },
+    { id: "lorebooks", title: "Lorebook", note: book || null, body:
+      <BookRow book={f.lorebook} onOpen={() => setEditBook(true)} /> },
+    { id: "look", title: "Look", body: <ThemeSection theme={f.theme} onChange={(t) => set("theme", t)} /> },
+  ];
 
   return (
-    <Modal title={initial ? "Edit universe" : "Create universe"} onClose={onClose} wide screen fill action={<SaveBtn disabled={!f.name.trim()} onClick={() => onSave({ ...f, ...packGreetings(f.greetings, "opening"), characters: f.characters.filter((c) => c.name.trim()), locations: f.locations.filter((l) => l.name.trim()) })} />}>
-      {/* first: whether this world is played like a game */}
-      <button
-        type="button"
-        role="switch"
-        aria-checked={play.on}
-        data-testid="universe-play"
-        onClick={() => setPlay("on", !play.on)}
-        className={`nv-universe-hero nv-glass relative overflow-hidden w-full mb-4 p-4 flex items-center gap-3 text-left ${play.on ? "is-on" : ""}`}
-      >
-        <span aria-hidden className="absolute -top-16 -right-10 w-48 h-48 rounded-full" style={{ background: "var(--nv-control)" }} />
-        <span className="relative shrink-0"><NovaMark size={34} /></span>
-        <span className="relative min-w-0 flex-1">
-          <span className="block text-xl font-medium tracking-tight nv-display nv-holo-text">Nova Universe</span>
-          <span className="block text-xs text-zinc-400 leading-snug mt-0.5">Choices, stats, money and items woven into the story. Off, it plays as a normal group chat.</span>
-        </span>
-        <span className="relative"><Toggle on={play.on} /></span>
-      </button>
-
-      {/* sections */}
-      <div className="flex items-center gap-2 mb-5">
-        {steps.map((s, i) => (
-          <Button
-            key={s}
-            variant="ghost"
-            size="sm"
-            selected={i === step}
-            onClick={() => setStep(i)}
-            aria-current={i === step ? "step" : undefined}
-            className={`flex-1 px-1 text-[11px] ${i === step ? "" : "text-zinc-600 hover:text-zinc-400"}`}
-          >
-            {s}
-          </Button>
-        ))}
-      </div>
-
-      <div className="mb-4">
-        {/* Keep the studio listener mounted on every wizard step */}
-        <AiFill
-          kind="universes"
-          itemId={initial?.id || null}
-          settings={settings}
-          onSettings={onSettings}
-          current={f.name || f.story || f.rules || f.greetings?.some((g) => g.text) || f.characters.length || f.locations.length ? {
-            name: f.name, tagline: f.tagline || "", story: f.story, rules: f.rules,
-            greetings: cardGreetings(f.greetings),
-            characters: f.characters.map((c) => ({ ...cardExtras(c), name: c.name, description: c.description, personality: c.personality || "" })),
-            locations: f.locations.map((l) => ({ ...cardExtras(l), name: l.name, description: l.description })),
-          } : null}
-          onFill={(o) => {
-            /* only the keys the studio sent; the form as it was comes back on Undo */
-            let before;
-            setF((p) => {
-              before = p;
-              return {
-                ...p,
-                ...("name" in o ? { name: str(o.name) || p.name } : {}),
-                ...("tagline" in o ? { tagline: str(o.tagline) } : {}),
-                ...("story" in o ? { story: str(o.story) } : {}),
-                ...("rules" in o ? { rules: str(o.rules) } : {}),
-                ...("greetings" in o ? { greetings: toGreetings(o, "opening") } : {}),
-                ...("characters" in o ? {
-                  characters: withIds(o.characters, { avatar: "", description: "", personality: "" })
-                    /* a rewrite keeps each existing character's picture and links */
-                    .map((c, i) => named({
-                      ...c,
-                      ...keepOwn(p.characters[i], ["id", "avatar", "links"]),
-                      description: str(c.description), personality: str(c.personality),
-                    })),
-                } : {}),
-                /* places keep the model's extra fields too, and their own id */
-                ...("locations" in o ? {
-                  locations: withIds(o.locations, { description: "" }).map((l, i) => named({
-                    ...l,
-                    ...keepOwn(p.locations[i], ["id"]),
-                    description: str(l.description),
+    <EditorPage
+      title={f.name.trim() || (initial ? "Edit universe" : "Create universe")}
+      dirty={dirty}
+      onClose={onClose}
+      onSave={() => onSave({ ...f, ...packGreetings(f.greetings, "opening"), characters: f.characters.filter((c) => c.name.trim()), locations: f.locations.filter((l) => l.name.trim()) })}
+      canSave={!!f.name.trim()}
+      fill={{
+        kind: "universes", itemId: initial?.id || null, settings, onSettings,
+        current: f.name || f.story || f.rules || f.greetings?.some((g) => g.text) || f.characters.length || f.locations.length ? {
+          name: f.name, tagline: f.tagline || "", story: f.story, rules: f.rules,
+          greetings: cardGreetings(f.greetings),
+          characters: f.characters.map((c) => ({ ...cardExtras(c), name: c.name, description: c.description, personality: c.personality || "" })),
+          locations: f.locations.map((l) => ({ ...cardExtras(l), name: l.name, description: l.description })),
+        } : null,
+        onFill: (o) => {
+          /* only the keys the studio sent; the form as it was comes back on Undo */
+          let before;
+          setF((p) => {
+            before = p;
+            return {
+              ...p,
+              ...("name" in o ? { name: str(o.name) || p.name } : {}),
+              ...("tagline" in o ? { tagline: str(o.tagline) } : {}),
+              ...("story" in o ? { story: str(o.story) } : {}),
+              ...("rules" in o ? { rules: str(o.rules) } : {}),
+              ...("greetings" in o ? { greetings: toGreetings(o, "opening") } : {}),
+              ...("characters" in o ? {
+                characters: withIds(o.characters, { avatar: "", description: "", personality: "" })
+                  /* a rewrite keeps each existing character's picture and links */
+                  .map((c, i) => named({
+                    ...c,
+                    ...keepOwn(p.characters[i], ["id", "avatar", "links"]),
+                    description: str(c.description), personality: str(c.personality),
                   })),
-                } : {}),
-              };
-            });
-            return () => { if (before) setF(before); };
-          }}
+              } : {}),
+              /* places keep the model's extra fields too, and their own id */
+              ...("locations" in o ? {
+                locations: withIds(o.locations, { description: "" }).map((l, i) => named({
+                  ...l,
+                  ...keepOwn(p.locations[i], ["id"]),
+                  description: str(l.description),
+                })),
+              } : {}),
+            };
+          });
+          return () => { if (before) setF(before); };
+        },
+      }}
+      aside={<>
+        <EditorPicture value={f.avatar} onChange={(v) => set("avatar", v)} label="Universe cover" />
+        <TextField line label="Universe name" value={f.name} onChange={(v) => set("name", v)} placeholder="The Drowned City" />
+        <TextField line label="Tagline" ai="tagline" value={f.tagline || ""} onChange={(v) => set("tagline", v)} placeholder="One line that sums up the setting" />
+      </>}
+      sections={sections}
+    >
+      {editBook && (
+        <LorebookForm
+          initial={f.lorebook}
+          embeddedIn={f.name || "This universe"}
+          title={`${f.name || "Universe"} lorebook`}
+          onSave={(b) => { setF((p) => withBook(p, b)); setEditBook(false); }}
+          onClose={() => setEditBook(false)}
         />
-      </div>
-
-      {step === 0 && (
-        <div className={COLUMNS}>
-          <div className="space-y-4">
-          <AvatarPicker value={f.avatar} onChange={(v) => set("avatar", v)} label="Universe cover" />
-          <div className="grid sm:grid-cols-2 gap-4">
-            <Field label="Universe name">
-              <TextInput value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="e.g. Overwatch: Mission in King's Row" />
-            </Field>
-            <Field label="Tagline">
-              <TextInput value={f.tagline} onChange={(e) => set("tagline", e.target.value)} placeholder="One line that sums up the setting" />
-            </Field>
-          </div>
-          <Field label="Story / setting">
-            <TextArea rows={6} value={f.story} onChange={(e) => set("story", e.target.value)} placeholder="The state of the world, where the story picks up, what is happening..." />
-          </Field>
-          {play.on && (
-            <div className="space-y-3" data-testid="universe-stats">
-              <div className="flex items-center justify-between gap-2">
-                <span className="nv-label">Stats</span>
-                <Button size="sm" disabled={reading || !hasCard || !hasKey(settings)} onClick={readCard}>
-                  {reading ? "Reading…" : play.made ? "Read the card again" : "Read the card"}
-                </Button>
-              </div>
-              {play.made ? (
-                <div className="grid sm:grid-cols-2 gap-3">
-                  <Field label="Money">
-                    <TextInput value={f.play?.currency || ""} onChange={(e) => setPlay("currency", e.target.value)} placeholder="None" />
-                  </Field>
-                  <Field label="Starting money">
-                    <TextInput type="number" inputMode="numeric" min="0" value={f.play?.start ?? ""} onChange={(e) => setPlay("start", e.target.value === "" ? "" : Number(e.target.value))} placeholder="0" />
-                  </Field>
-                  <Field label="Stats">
-                    <TextInput value={f.play?.stats || ""} onChange={(e) => setPlay("stats", e.target.value)} placeholder="Health 100" />
-                  </Field>
-                  <Field label="Starting items">
-                    <TextInput value={f.play?.items || ""} onChange={(e) => setPlay("items", e.target.value)} placeholder="None" />
-                  </Field>
-                </div>
-              ) : (
-                <p className="text-xs text-[var(--nv-faint)]">Read from the card when the first chat starts.</p>
-              )}
-            </div>
-          )}
-          </div>
-          <div className="space-y-4">
-          <Field label="World rules">
-            <TextArea rows={5} value={f.rules} onChange={(e) => set("rules", e.target.value)} placeholder="How the world works, what is and is not possible, the tone..." />
-          </Field>
-          <GreetingsEditor
-            value={f.greetings}
-            onChange={(v) => set("greetings", v)}
-            single="Opening scene"
-            placeholder="*Rain sweeps across King's Row as the transport touches down...*"
-          />
-          </div>
-        </div>
       )}
-
-      {step === 1 && (
-        <div className="space-y-3">
-          {(f.characters.length > 10 || f.locations.length > 10) && <p role="status" className="text-xs text-amber-300">Every character and place is sent with every reply, so replies use more tokens, get slower and cost more. Scope only scans the first part of a very large universe.</p>}
-          <div className="flex items-center justify-between">
-            <span className="nv-label">
-              Characters ({f.characters.length})
-            </span>
-            <div className="flex items-center gap-2">
-              {existingCharacters.length > 0 && (
-                <Button size="sm" onClick={() => setImporting(true)}>
-                  Import existing
-                </Button>
-              )}
-              <Button size="sm" icon={Plus} onClick={() => set("characters", [...f.characters, { id: uid(), name: "", avatar: "", description: "", personality: "" }])}>
-                New
-              </Button>
-            </div>
-          </div>
-          <div className="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3 lg:items-start">
-          {f.characters.map((c, i) => (
-            <div key={c.id} className="p-3 rounded-xl nv-hair space-y-2">
-              <div className="flex items-center gap-2">
-                <Avatar src={c.avatar} name={c.name} size="w-9 h-9" />
-                <TextInput value={c.name} onChange={(e) => setChar(i, "name", e.target.value)} placeholder="Name" />
-                <Button
-                  variant="icon"
-                  icon={Trash2}
-                  onClick={() => set("characters", f.characters.filter((_, j) => j !== i))}
-                  aria-label="Remove character"
-                />
-              </div>
-              <TextArea rows={4} value={c.description} onChange={(e) => setChar(i, "description", e.target.value)} placeholder="Who they are, how they look, their role..." />
-              <TextInput value={c.personality} onChange={(e) => setChar(i, "personality", e.target.value)} placeholder="Personality and way of speaking (optional)" />
-              {play.on && play.made && c.name?.trim() && (
-                <TextInput value={f.play?.cast?.[c.name] || ""} onChange={(e) => setPlay("cast", { ...(f.play?.cast || {}), [c.name]: e.target.value })} placeholder="Stats, e.g. Health 80" aria-label={`${c.name}'s stats`} />
-              )}
-              <UniverseCharAvatar value={c.avatar} onChange={(v) => setChar(i, "avatar", v)} />
-            </div>
-          ))}
-          </div>
-        </div>
-      )}
-
-      {step === 2 && (
-        <div className="space-y-3">
-          {(f.characters.length > 10 || f.locations.length > 10) && <p role="status" className="text-xs text-amber-300">Every character and place is sent with every reply, so replies use more tokens, get slower and cost more. Scope only scans the first part of a very large universe.</p>}
-          <div className="flex items-center justify-between">
-            <span className="nv-label">Places ({f.locations.length})</span>
-            <Button size="sm" icon={Plus} onClick={() => set("locations", [...f.locations, { id: uid(), name: "", description: "" }])}>
-              Add place
-            </Button>
-          </div>
-          <div className="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-3 lg:items-start">
-          {f.locations.map((l, i) => (
-            <div key={l.id} className="p-3 rounded-xl nv-hair space-y-2">
-              <div className="flex items-center gap-2">
-                <MapPin size={15} className="text-zinc-600 shrink-0" />
-                <TextInput value={l.name} onChange={(e) => setLoc(i, "name", e.target.value)} placeholder="Place name" />
-                <Button
-                  variant="icon"
-                  icon={Trash2}
-                  onClick={() => set("locations", f.locations.filter((_, j) => j !== i))}
-                  aria-label="Remove place"
-                />
-              </div>
-              <TextArea rows={4} value={l.description} onChange={(e) => setLoc(i, "description", e.target.value)} placeholder="What this place is like (optional)" />
-            </div>
-          ))}
-          </div>
-        </div>
-      )}
-
-      {step === 3 && (
-        <ThemeSection theme={f.theme} onChange={(t) => set("theme", t)} />
-      )}
-
       {importing && (
-        <Modal title="Import character" onClose={() => setImporting(false)}>
-          <div className="space-y-2">
-            {existingCharacters.map((c) => (
-              <button
-                key={c.id}
-                onClick={() => {
-                  set("characters", [...f.characters, { id: uid(), name: c.name, avatar: c.avatar || "", description: c.description || "", personality: c.personality || "" }]);
-                  setImporting(false);
-                }}
-                className="w-full flex items-center gap-3 p-3 rounded-lg bg-zinc-900 border border-zinc-800 hover:border-zinc-600 text-left "
-              >
-                <Avatar src={c.avatar} name={c.name} size="w-9 h-9" />
-                <div className="min-w-0">
-                  <p className="text-sm text-zinc-200">{c.name}</p>
-                  <p className="text-xs text-zinc-600 truncate">{c.description || ""}</p>
-                </div>
-              </button>
-            ))}
-          </div>
-        </Modal>
+        <ImportPeople characters={existingCharacters} onClose={() => setImporting(false)} onPick={(c) => {
+          set("characters", [...f.characters, { id: uid(), name: c.name, avatar: c.avatar || "", description: c.description || "", personality: c.personality || "" }]);
+          setImporting(false);
+        }} />
       )}
-    </Modal>
+    </EditorPage>
   );
 }
 
-export function UniverseCharAvatar({ value, onChange }) {
-  const pick = useAvatarFile(onChange);
+function ImportPeople({ characters, onPick, onClose }) {
+  const [q, setQ] = useState("");
+  const words = q.trim().toLowerCase();
+  const found = words ? characters.filter((c) => c.name?.toLowerCase().includes(words)) : characters;
   return (
-    <div className="flex items-center gap-2">
-      <Button type="button" size="sm" icon={ImageIcon} onClick={pick.open} className="text-zinc-400">
-        {value ? "Change avatar" : "Avatar (optional)"}
-      </Button>
-      {value && (
-        <Button type="button" variant="ghost" size="sm" onClick={() => onChange("")} className="text-zinc-500 hover:text-zinc-300">
-          Remove
-        </Button>
-      )}
-      {pick.input}
-      {pick.err && <span className="text-[11px] text-zinc-100">{pick.err}</span>}
-      {pick.editor}
-    </div>
+    <Modal title="Import character" onClose={onClose}>
+      <div className="space-y-3">
+        {characters.length > 8 && <TextInput type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search characters" />}
+        {found.length
+          ? <Block>{found.map((c) => <Row key={c.id} pic={<Avatar src={c.avatar} name={c.name} size="w-9 h-9" />} label={c.name} sub={firstWords(c.description)} chevron={false} onClick={() => onPick(c)} />)}</Block>
+          : <EmptyState title="Nobody by that name" />}
+      </div>
+    </Modal>
   );
 }

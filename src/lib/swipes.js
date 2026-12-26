@@ -18,7 +18,9 @@
    A message whose thinking is kept never sends it back: the prompt reads
    `content` only. */
 
-const EXTRAS = ["via", "reasoning", "reasoningMs"];
+/* `usage`: what the request took (trace.js replyUsage). `varDiff`: the chat's
+   variables it changed, { name: [old, new] }. */
+const EXTRAS = ["via", "reasoning", "reasoningMs", "usage", "varDiff"];
 /* Absent rather than undefined, so none shows up as a stray key. */
 const extrasOf = (o) => Object.fromEntries(EXTRAS.filter((k) => o?.[k] != null && o[k] !== "").map((k) => [k, o[k]]));
 
@@ -54,10 +56,11 @@ export function showSwipe(m, i) {
   return withVersion({ ...m, swipes: list, swipeIdx: k }, list[k]);
 }
 
-/* An edit changes the version on screen and leaves the others alone. */
-export function editMessage(m, text) {
-  if (!Array.isArray(m?.swipes) || !m.swipes.length) return { ...m, content: text };
+/* An edit changes the version on screen and leaves the others alone.
+   `more`: EXTRAS that change with it. */
+export function editMessage(m, text, more) {
+  if (!Array.isArray(m?.swipes) || !m.swipes.length) return { ...m, ...more, content: text };
   const k = swipeIndex(m);
-  const swipes = m.swipes.map((v, i) => (i === k ? { ...v, text } : v));
-  return { ...m, swipes, content: text };
+  const swipes = m.swipes.map((v, i) => (i === k ? { ...v, ...more, text } : v));
+  return { ...m, ...more, swipes, content: text };
 }

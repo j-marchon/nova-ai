@@ -1,0 +1,53 @@
+/* MOTION: what the effects in components/motion/effects.js, Tooltips.jsx and
+   DotSign.jsx draw. Everything here is transform and opacity, and nothing of
+   it exists or runs when nothing happens. */
+
+/* light going once round an edge (lightPass) */
+.nv-pass {
+  position: absolute; inset: 0; z-index: 3; border-radius: inherit; overflow: hidden; pointer-events: none; padding: 1.5px;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  --pass: oklch(.9 calc(.03 + .9 * var(--nv-c, 0)) var(--nv-h, 260)); --pass-2: oklch(.86 calc(.05 + .9 * var(--nv-c, 0)) calc(var(--nv-h, 260) - 45));
+}
+.nv-pass[data-out] { inset: -3px; }
+[data-theme="light"] .nv-pass { --pass: oklch(.58 calc(.06 + 1.2 * var(--nv-c, 0)) var(--nv-h, 260)); --pass-2: oklch(.7 calc(.08 + 1.2 * var(--nv-c, 0)) calc(var(--nv-h, 260) - 45)); }
+.nv-pass > i { position: absolute; left: 50%; top: 50%; border-radius: 50%; background: conic-gradient(transparent 58%, var(--pass-2) 76%, var(--pass) 90%, oklch(1 0 0) 97%, transparent); }
+[data-theme="light"] .nv-pass > i { background: conic-gradient(transparent 58%, var(--pass-2) 76%, var(--pass) 95%, transparent); }
+
+/* the portrait travels (morphFrom, withMorph): the page changes under it */
+html[data-morph]::view-transition { pointer-events: none; }
+html[data-morph]::view-transition-old(root) { animation: nv-fade-out .12s ease-out both; }
+html[data-morph]::view-transition-new(root) { animation: nv-fade-in .2s ease-out both; mix-blend-mode: normal; }
+html[data-morph]::view-transition-group(nv-morph) { animation-duration: .3s; animation-timing-function: var(--ease-drawer, cubic-bezier(.32, .72, 0, 1)); }
+html[data-morph]::view-transition-image-pair(nv-morph) { isolation: auto; overflow: hidden; animation: none; }
+html[data-morph]::view-transition-old(nv-morph), html[data-morph]::view-transition-new(nv-morph) { width: 100%; height: 100%; object-fit: cover; mix-blend-mode: normal; }
+html[data-morph]::view-transition-old(nv-morph) { animation: none; }
+html[data-morph]::view-transition-new(nv-morph) { animation: nv-fade-in .2s ease-out both; }
+@keyframes nv-fade-out { to { opacity: 0; } }
+@keyframes nv-fade-in { from { opacity: 0; } }
+
+/* the one tooltip (Tooltips.jsx) */
+.nv-tip {
+  position: fixed; left: 0; top: 0; z-index: 120; pointer-events: none; contain: layout;
+  display: flex; align-items: center; gap: 8px; width: max-content; max-width: 280px; height: 30px; padding: 0 10px;
+  border-radius: var(--nv-r-control, 10px); background: var(--nv-s3); color: var(--nv-ink); font-size: 13px; line-height: 1; white-space: nowrap;
+  box-shadow: var(--nv-rim, 0 0 #0000), 0 10px 28px -8px oklch(0 0 0 / .5);
+}
+/* a pack's control colour is see-through, its pane is not */
+:root[data-skin][data-skin] .nv-tip { background: var(--nv-s2); }
+.nv-tip > span { overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
+.nv-tip > kbd { flex: none; min-width: 18px; padding: 2px 5px; border-radius: 5px; background: var(--nv-line, oklch(1 0 0 / .09)); color: var(--nv-muted); font: inherit; font-size: 11px; text-align: center; }
+.nv-tip > kbd[hidden] { display: none; }
+.nv-tip[data-on="0"] { visibility: hidden; opacity: 0; scale: .96; transition: opacity .11s ease-out, scale .11s ease-out, visibility 0s .11s; }
+[data-motion="calm"] .nv-tip { scale: none; }
+[data-motion="off"] .nv-tip { scale: none; transition: none; }
+@media (prefers-reduced-motion: reduce) { .nv-tip { scale: none !important; } }
+
+/* nine dots for work in progress (DotSign.jsx) */
+.nv-dots { display: inline-grid; grid-template-columns: repeat(3, 1fr); place-items: center; flex: none; }
+.nv-dots > i { width: 58%; height: 58%; max-width: 6px; max-height: 6px; aspect-ratio: 1; border-radius: 50%; background: currentColor; opacity: .22; }
+.nv-dots > i[data-on] { opacity: .95; }
+@media (prefers-reduced-motion: no-preference) {
+  .nv-root:not([data-motion="calm"], [data-motion="off"]) .nv-dots > i { animation: nv-dot 1.35s linear infinite; }
+}
+@keyframes nv-dot { 0%, 78%, 100% { opacity: .2; } 6% { opacity: 1; } 24% { opacity: .95; } }

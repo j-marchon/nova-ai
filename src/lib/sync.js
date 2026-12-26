@@ -2,6 +2,7 @@ import { activeProvider } from "./providers.js";
 import { endpointFor, sendTo, unreachable, unwrapError } from "./api.js";
 import { CREDENTIAL_KEY, backupParts, backupSummary, readBackup } from "./backup.js";
 import { keepDeviceDefaults } from "./data.js";
+import { swipeIndex, swipeList } from "./swipes.js";
 
 /* ---------- syncing devices through Nova Bridge ----------
 
@@ -41,7 +42,7 @@ export class SyncBehind extends Error {
 
 async function call(settings, path, init = {}) {
   const ep = syncEndpoint(settings);
-  if (!ep) throw new Error("Set up Nova Bridge in Settings → Nova Bridge to sync this device.");
+  if (!ep) throw new Error("Set up Nova Bridge in Settings → Connection to sync this device.");
   const headers = { ...(init.headers || {}), ...(ep.key ? { Authorization: `Bearer ${ep.key}` } : {}) };
   let res;
   try {
@@ -53,7 +54,7 @@ async function call(settings, path, init = {}) {
   if (res.ok) return res;
   const data = await res.json().catch(() => null);
   if (res.status === 409) throw new SyncBehind(Number(data?.rev) || 0);
-  if (res.status === 401 || res.status === 403) throw new Error(unwrapError(data)?.error?.message || "The Bridge did not accept this device. Request access again in Settings → Nova Bridge.");
+  if (res.status === 401 || res.status === 403) throw new Error(unwrapError(data)?.error?.message || "The Bridge did not accept this device. Request access again in Settings → Connection.");
   if (res.status === 404 && path === "/sync") throw new Error("This Bridge cannot sync. Update Nova Bridge.");
   throw new Error(unwrapError(data)?.error?.message || `The Bridge answered with error ${res.status}.`);
 }
@@ -99,33 +100,85 @@ export const deviceName = () => {
 
 const stamp = (x) => Number(x?.updatedAt) || 0;
 
-/* When each chat in the Bridge's copy was last changed, noted at every Send
-   and Get (settings.syncSeen): it tells a chat this device or the other has
-   written in since from one only the other did. */
-export const chatStamps = (chats) => Object.fromEntries((chats || []).filter((c) => c?.id).map((c) => [c.id, stamp(c)]));
+/* A value in a few letters (FNV-1a), to tell later whether it was changed
+   since: "" for nothing there. */
+function digest(v) {
+  if (v == null) return "";
+  const s = JSON.stringify(v) || "";
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(36);
+}
+const digests = (o, skip = []) => Object.fromEntries(Object.entries(o || {}).filter(([k, v]) => v != null && !skip.includes(k)).map(([k, v]) => [k, digest(v)]));
+/* `was`: the digests at the last sync, or nothing when there was none */
+const moved = (was, k, v) => !!was && digest(v) !== (was[k] ?? "");
 
-/* A chat written in on both devices: the newer copy, with the messages only
-   the older one has put back after the one they followed there.
-   shortcut: notes, memory and the phone are the newer copy's alone, merge them too if people miss them. */
+/* What each chat in the Bridge's copy was, noted at every Send and Get
+   (settings.syncSeen): when it last changed and a digest of each field. It
+   tells which device has changed what since. An older Nova noted only the
+   time. */
+const CHAT_CORE = ["id", "messages", "updatedAt"];
+export const chatStamps = (chats) => Object.fromEntries((chats || []).filter((c) => c?.id).map((c) => [c.id, [stamp(c), digests(c, CHAT_CORE)]]));
+
+/* A message reworded on one device or both. With both, the newer wording
+   shows and the other is kept as a version of it. */
+const written = (m) => Math.max(Number(m?.at) || 0, Number(m?.editedAt) || 0);
+function mergeMessage(a, b, at) {
+  if (digest(a) === digest(b)) return a;
+  const [top, other] = written(b) > written(a) ? [b, a] : [a, b];
+  const list = swipeList(top);
+  const extra = swipeList(other).filter((v) => v.text && !list.some((x) => x.text === v.text));
+  if (!extra.length || (at != null && written(top) > at && written(other) <= at)) return top;
+  return { ...top, swipes: [...extra, ...list], swipeIdx: extra.length + swipeIndex(top) };
+}
+
+/* A chat's fields (note, memory, scene, bookmarks, phone and the rest): what
+   only one device changed since the last sync is that device's. Changed on
+   both, bookmarks are joined, a field that carries its own time takes the
+   newer, and any other the newer chat's. */
+function mergeField(k, a, b, was, olderMoved) {
+  if (digest(a) === digest(b)) return a;
+  const movedA = moved(was, k, a), movedB = moved(was, k, b);
+  if (movedA !== movedB) return movedA ? a : b;
+  if (k === "bookmarks" && olderMoved) return unionById(b, a);
+  return (Number(b?.at) || 0) > (Number(a?.at) || 0) ? b : a;
+}
+
+/* A chat on both devices: the newer copy, with the messages only the older
+   one has put back after the one they followed there, and what was changed
+   by hand on the older one. updatedAt orders Chats, so it moves only when
+   the messages do. */
 function mergeChat(mine, theirs, seen) {
+  const [at, was] = Array.isArray(seen) ? seen : [seen, null];
   const [newer, older] = stamp(theirs) > stamp(mine) ? [theirs, mine] : [mine, theirs];
-  if (seen != null && stamp(older) === seen) return newer; // only the newer copy moved on
-  const messages = [...(newer.messages || [])];
-  const have = new Set(messages.map((m) => m?.id));
-  let last = null;
-  for (const m of older.messages || []) {
-    if (!m?.id) continue;
-    if (!have.has(m.id)) messages.splice(last ? messages.findIndex((x) => x?.id === last) + 1 : 0, 0, m);
-    last = m.id;
+  const olderMoved = at == null || stamp(older) !== at;
+  const out = { ...newer };
+  for (const k of new Set([...Object.keys(newer), ...Object.keys(older)])) {
+    if (CHAT_CORE.includes(k)) continue;
+    const v = mergeField(k, newer[k], older[k], was, olderMoved);
+    if (v === undefined) delete out[k];
+    else out[k] = v;
   }
-  /* newer than both, so every device takes the merged one */
-  return messages.length === (newer.messages || []).length ? newer : { ...newer, messages, updatedAt: stamp(newer) + 1 };
+  if (olderMoved) {
+    const theirOwn = new Map((older.messages || []).filter((m) => m?.id).map((m) => [m.id, m]));
+    const messages = (newer.messages || []).map((m) => (theirOwn.has(m?.id) ? mergeMessage(m, theirOwn.get(m.id), at) : m));
+    const have = new Set(messages.map((m) => m?.id));
+    let last = null;
+    for (const m of older.messages || []) {
+      if (!m?.id) continue;
+      if (!have.has(m.id)) messages.splice(last ? messages.findIndex((x) => x?.id === last) + 1 : 0, 0, m);
+      last = m.id;
+    }
+    /* newer than both, so every device takes the merged one */
+    if (messages.length !== (newer.messages || []).length || messages.some((m, i) => m !== newer.messages[i])) Object.assign(out, { messages, updatedAt: stamp(newer) + 1 });
+  }
+  return Object.keys(out).length === Object.keys(newer).length && Object.keys(out).every((k) => out[k] === newer[k]) ? newer : out;
 }
 
 /* Merging: everything on either device is kept. Something on both keeps the
    copy changed more recently (chats, and anything saved in an editor from
    now on, carry updatedAt); with no way to tell, this device's own copy. A
-   chat both devices wrote in keeps the messages of both (mergeChat).
+   chat on both keeps what was written and changed on either (mergeChat).
    Nothing is deleted, so something deleted on one device comes back from
    the other's copy; Replace is for making a device match exactly.
    Returns the patch for update() and what changed, for the note. */
@@ -158,13 +211,13 @@ export function replaceLibrary(remote) {
 }
 
 /* settings that belong to this device, whatever the copy says */
-export const DEVICE_SETTINGS = ["syncRev", "syncAt", "syncSeen", "bridgeLan", "bridgeTailnet", "bridgeCardOpen", "dailyBackup", "updateCheck", "defaultsGen"];
+export const DEVICE_SETTINGS = ["syncRev", "syncAt", "syncSeen", "syncBase", "bridgeLan", "bridgeTailnet", "bridgeCardOpen", "dailyBackup", "updateCheck", "defaultsGen"];
 const isBridge = (p) => p?.preset === "nova-bridge";
 const filled = (v) => v != null && v !== "";
 
 /* The copy's value, with every credential it left blank (a backup sent
    without Include API keys) filled from this device's own. */
-function keepSecrets(theirs, mine) {
+export function keepSecrets(theirs, mine) {
   if (Array.isArray(theirs)) return theirs.map((v, i) => keepSecrets(v, !Array.isArray(mine) ? undefined : v?.id ? mine.find((x) => x?.id === v.id) : mine[i]));
   if (!theirs || typeof theirs !== "object") return theirs;
   const out = {};
@@ -175,31 +228,68 @@ function keepSecrets(theirs, mine) {
   return out;
 }
 
-/* Union by id: the copy's version of each, this device's keys where the
-   copy has none, then what only this device has. */
-function unionById(mine, theirs) {
+/* Union by id: the copy's version of each, or this device's where `ours`
+   says so, either with the other's keys where it has none; then what only
+   this device has. */
+function unionById(mine, theirs, ours = () => false) {
   const own = new Map((mine || []).filter((x) => x?.id).map((x) => [x.id, x]));
-  const out = (theirs || []).filter((x) => x?.id).map((x) => (own.has(x.id) ? keepSecrets(x, own.get(x.id)) : x));
-  const seen = new Set(out.map((x) => x.id));
-  for (const x of mine || []) if (x?.id && !seen.has(x.id)) out.push(x);
+  const out = (theirs || []).filter(Boolean).map((x) => {
+    const o = own.get(x.id);
+    return !o ? x : ours(o, x) ? keepSecrets(o, x) : keepSecrets(x, o);
+  });
+  const seen = new Set(out.map((x) => x.id || digest(x)));
+  for (const x of mine || []) if (x && !seen.has(x.id || digest(x))) out.push(x);
   return out;
 }
 
+/* ---------- what this device changed since the last sync ----------
+
+   settings.syncBase: a digest of each setting, of each entry in the lists
+   below, and of the appearance, as they were then. A change made here and
+   not sent yet is kept through a merge; the rest comes from the copy. */
+const LISTS = ["customStyles", "quickReplies", "authorNotePresets", "providers"];
+const listDigests = (list) => (Array.isArray(list) ? digests(Object.fromEntries(list.filter((x) => x?.id).map((x) => [x.id, x]))) : {});
+const baseOf = (data) => ({
+  settings: digests(data.settings, [...LISTS, ...DEVICE_SETTINGS]),
+  appearance: digests(data.appearance),
+  profile: digests({ username: data.username }),
+  ...Object.fromEntries(LISTS.map((k) => [k, listDigests(data.settings?.[k])])),
+});
+/* What a Send notes: the Bridge's copy is this device now. */
+export const syncNote = (data) => ({ syncSeen: chatStamps(data.chats), syncBase: baseOf(data) });
+/* What a Get notes. Something kept here over the copy keeps its old digest:
+   it still counts as changed here until it is sent. */
+function baseAfter(local, remote, out, how) {
+  const was = how === "merge" && local.settings?.syncBase;
+  const now = baseOf(out);
+  if (!was) return now;
+  const here = baseOf(local), copy = baseOf(remote);
+  for (const [part, of] of Object.entries(now)) for (const [k, d] of Object.entries(of)) {
+    const before = was[part]?.[k] ?? "";
+    if (d === here[part][k] && d !== copy[part][k] && d !== before) of[k] = before || "-";
+  }
+  return now;
+}
+
 /* The settings a device ends up with after getting the copy. `how` is
-   "merge" or "replace"; both take the copy's settings, and differ only in
-   response styles: merging keeps the ones only this device has. */
+   "merge" or "replace". Replacing takes the copy's. Merging takes them too,
+   but for what this device changed since the last sync, and joins the lists:
+   of an entry on both, the one saved later, else the one changed here. */
 export function syncSettings(mine = {}, theirs = {}, how = "merge") {
   const out = keepSecrets({ ...mine, ...theirs }, mine);
+  const was = how === "merge" ? mine.syncBase : null;
+  for (const k of Object.keys(mine)) if (!LISTS.includes(k) && moved(was?.settings, k, mine[k])) out[k] = mine[k];
+  const ours = (k) => (o, x) => how === "merge" && (stamp(o) && stamp(x) && stamp(o) !== stamp(x) ? stamp(o) > stamp(x) : moved(was && (was[k] || {}), o.id, o));
   /* providers: the copy's, this device's keys where it has none, and this
      device's own Nova Bridge (its address and the key it was approved
      with; another device's is no use here) */
   const ownBridges = (mine.providers || []).filter(isBridge);
-  out.providers = [...unionById((mine.providers || []).filter((p) => !isBridge(p)), (theirs.providers || []).filter((p) => !isBridge(p))), ...ownBridges];
+  out.providers = [...unionById((mine.providers || []).filter((p) => !isBridge(p)), (theirs.providers || []).filter((p) => !isBridge(p)), ours("providers")), ...ownBridges];
   if (!out.providers.some((p) => p.id === out.activeProvider)) {
     const was = (theirs.providers || []).find((p) => p.id === theirs.activeProvider);
     out.activeProvider = (isBridge(was) && ownBridges[0]?.id) || mine.activeProvider || out.providers[0]?.id;
   }
-  if (Array.isArray(theirs.customStyles)) out.customStyles = how === "merge" ? unionById(mine.customStyles, theirs.customStyles) : theirs.customStyles;
+  for (const k of LISTS) if (k !== "providers" && Array.isArray(theirs[k])) out[k] = how === "merge" ? unionById(mine[k], theirs[k], ours(k)) : theirs[k];
   if (out.customStyleId && !(out.customStyles || []).some((x) => x.id === out.customStyleId)) out.customStyleId = "";
   for (const k of DEVICE_SETTINGS) {
     if (k in mine) out[k] = mine[k];
@@ -212,11 +302,11 @@ export function syncSettings(mine = {}, theirs = {}, how = "merge") {
    or replaced), settings, appearance (but its UI size) and name. */
 export function applySync(local, remote, how = "merge") {
   const library = how === "merge" ? mergeLibrary(local, remote, local.settings?.syncSeen).patch : replaceLibrary(remote);
-  const appearance = remote.appearance ? { ...local.appearance, ...remote.appearance, uiScale: local.appearance?.uiScale, bubbleScale: local.appearance?.bubbleScale, skinInChat: local.appearance?.skinInChat } : local.appearance;
-  return {
-    ...library,
-    settings: syncSettings(local.settings, remote.settings, how),
-    appearance,
-    username: remote.username || local.username,
-  };
+  const was = how === "merge" ? local.settings?.syncBase : null;
+  const changedHere = Object.fromEntries(Object.entries(local.appearance || {}).filter(([k, v]) => moved(was?.appearance, k, v)));
+  const appearance = remote.appearance ? { ...local.appearance, ...remote.appearance, ...changedHere, uiScale: local.appearance?.uiScale, bubbleScale: local.appearance?.bubbleScale, skinInChat: local.appearance?.skinInChat } : local.appearance;
+  const username = (moved(was?.profile, "username", local.username) && local.username) || remote.username || local.username;
+  const settings = syncSettings(local.settings, remote.settings, how);
+  settings.syncBase = baseAfter(local, remote, { settings, appearance, username }, how);
+  return { ...library, settings, appearance, username };
 }

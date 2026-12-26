@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
    Nova chat with only the new turns sent, a used-up free tier as a 429, and
    Kilo's own device sign-in. */
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "nova-bridge-opencode-"));
-const FAKE = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "fixtures", "fake-opencode.mjs");
+const FAKE = path.join(import.meta.dirname, "fixtures", "fake-opencode.mjs");
 process.env.NOVA_BRIDGE_KEY = "test-bridge-key";
 process.env.NOVA_BRIDGE_HOME = TMP;
 process.env.NOVA_BRIDGE_AUTH_FILE = path.join(TMP, "auth.json");
@@ -105,4 +105,7 @@ it("reports a used-up free tier as a 429 instead of waiting for the retry", asyn
   expect(r.status).toBe(429);
   expect((await r.json()).error.message).toMatch(/Free usage exceeded/);
   expect(log("opencode").some((x) => x.path.endsWith("/abort"))).toBe(true);
+  /* the session it opened goes too, or every retry leaves one in the user's list */
+  const opened = prompts("opencode").at(-1).path.split("/")[2];
+  await expect.poll(() => log("opencode").some((x) => x.method === "DELETE" && x.path === `/session/${opened}`), { timeout: 3000 }).toBe(true);
 });

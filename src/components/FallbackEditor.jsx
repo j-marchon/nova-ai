@@ -1,15 +1,15 @@
 import { useState } from "react";
-import { ArrowDown, ArrowUp, ChevronRight, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
 import { presetOf } from "../lib/providers.js";
-import { Button, Modal, PickRow, Segmented, Toggle, ToggleRow } from "./ui.jsx";
-import { Disclosure } from "./motion/Disclosure.jsx";
+import { Button, Modal, PickRow, Segmented, ToggleRow } from "./ui.jsx";
+import { Fold } from "./SettingRows.jsx";
 import { ModelPicker } from "./models.jsx";
 import { serviceOf } from "./serviceMarks.jsx";
 import { candidateKey } from "../lib/fallback.js";
 
 /* The fallback list: models from any saved provider, tried in order or at
    random when a reply fails, is refused or comes back empty. Used in
-   Settings → Model → Fallback and as the pop-up behind the notice. */
+   Settings → Connection → Fallback and as the pop-up behind the notice. */
 export function FallbackEditor({ settings, setS, bare = false }) {
   const on = settings.serviceFallback !== false;
   const mode = settings.fallbackMode === "random" ? "random" : "priority";
@@ -31,7 +31,7 @@ export function FallbackEditor({ settings, setS, bare = false }) {
 
   return (
     <div className="space-y-3">
-      {!bare && <ToggleRow on={on} onClick={() => setS({ serviceFallback: !on })} title="Fallback" sub="Another model answers when one fails, refuses or sends nothing" />}
+      {!bare && <ToggleRow on={on} onClick={() => setS({ serviceFallback: !on })} title="Use fallback" sub="When a model fails, refuses or sends nothing" />}
       <div className={on ? "space-y-3" : "space-y-3 opacity-50 pointer-events-none"} aria-disabled={!on}>
         <Segmented
           options={[{ id: "priority", label: "In order" }, { id: "random", label: "Random" }]}
@@ -39,19 +39,19 @@ export function FallbackEditor({ settings, setS, bare = false }) {
           onChange={(fallbackMode) => setS({ fallbackMode })}
         />
         {list.length === 0 ? (
-          <p className="text-xs text-zinc-500 leading-snug">No models yet. Add any from your providers or Nova Bridge.</p>
+          <p className="nv-set-note">No models yet. Add any from your providers or Nova Bridge.</p>
         ) : (
-          <ol className="space-y-1.5" aria-label="Fallback models">
+          <ol aria-label="Fallback models">
             {list.map((e, i) => {
               const bridge = providers.find((p) => p.id === e.providerId)?.preset === "nova-bridge";
               const mark = bridge ? serviceOf(e.model) : null;
               return (
-                <li key={candidateKey(e)} className="flex items-center gap-2 rounded-xl bg-[var(--nv-control)] border border-[var(--nv-line)] px-3 py-2">
-                  <span className="text-[11px] text-zinc-500 tabular-nums w-4">{mode === "random" ? "•" : i + 1}</span>
+                <li key={candidateKey(e)} className="nv-fall-row">
+                  <span className="nv-meta nv-num w-4">{mode === "random" ? "•" : i + 1}</span>
                   {mark && <mark.Mark size={16} />}
                   <span className="flex-1 min-w-0">
-                    <span className="block text-xs text-zinc-200 truncate">{e.model.split("/").pop()}</span>
-                    <span className="block text-[11px] text-zinc-500 truncate">{nameOf(e.providerId)}</span>
+                    <span className="block text-sm truncate">{e.model.split("/").pop()}</span>
+                    <span className="nv-meta block truncate">{nameOf(e.providerId)}</span>
                   </span>
                   {mode !== "random" && <>
                     <Button size="sm" variant="ghost" icon={ArrowUp} aria-label={`Move ${e.model} up`} disabled={i === 0} onClick={() => move(i, -1)} />
@@ -88,27 +88,15 @@ export function FallbackEditor({ settings, setS, bare = false }) {
   );
 }
 
-/* The settings card: a switch in its header, the list folded under it */
+/* Its row in Settings: the switch and the list open under it */
 export function FallbackCard({ settings, setS }) {
-  const [open, setOpen] = useState(false);
   const on = settings.serviceFallback !== false;
   const n = (settings.fallbackList || []).length;
   return (
-    <div className="rounded-2xl border border-[var(--nv-line)] bg-[var(--nv-control)]">
-      <div className="flex items-center gap-2 pl-3.5 pr-2 py-2">
-        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex-1 min-w-0 flex items-center gap-2 py-1.5 text-left">
-          <ChevronRight size={15} className="text-zinc-500 shrink-0 nv-chevron" data-angle="90" data-open={open ? "1" : "0"} />
-          <span className="min-w-0">
-            <span className="block text-sm text-zinc-100 truncate">Fallback</span>
-            <span className="block text-[11px] text-zinc-500 truncate">{n ? `${n} model${n === 1 ? "" : "s"} · ${settings.fallbackMode === "random" ? "random" : "in order"}` : "No models yet"}</span>
-          </span>
-        </button>
-        <button type="button" role="switch" aria-checked={on} aria-label="Fallback" onClick={() => setS({ serviceFallback: !on })} className="p-1.5 rounded-full shrink-0"><Toggle on={on} /></button>
-      </div>
-      <Disclosure open={open}>
-        <div><div className="px-3.5 pb-3.5 pt-3 border-t border-[var(--nv-line)]"><FallbackEditor bare settings={settings} setS={setS} /></div></div>
-      </Disclosure>
-    </div>
+    <Fold label="Fallback" sub="Another model answers when one fails"
+      value={!on ? "Off" : n ? `${n} model${n === 1 ? "" : "s"}` : "No models yet"}>
+      <FallbackEditor settings={settings} setS={setS} />
+    </Fold>
   );
 }
 
