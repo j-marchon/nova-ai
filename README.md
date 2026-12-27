@@ -21,21 +21,20 @@ Nova is a roleplay chat app that connects to your own AI providers, and gives yo
 ## Features
 
 | | |
-|---|---|
 | 🎭 **Roleplay chat** | One-on-one chats, that can dynamically increase with new characters as the story progresses |
 | 📱 **Phone-first** | Built for weaker phones, with its own layout on a computer: chats at the side, the open chat's settings beside it |
 | 🔌 **Bring your own provider** | OpenRouter, your subscriptions, local/self-hosted, or any OpenAI-compatible endpoint |
-| 🤖 **Fill with AI** | Describe a character and the AI writes the full card, with an optional interview first to flesh out the details |
+| 🤖 **Fill with AI** | Describe a character and the AI writes the full card, or edit existing cards modularly |
 | 📝 **Advanced character editor** | Structured fields for appearance, story, speech, personality, goals, fears, quirks and limits, or free-form text |
 | 🧠 **Story memory** | Scene tracker, story summary, and recall (RAG) keep the model aware of what has happened |
-| 🎨 **Skins** | The look is a costume: skins change colours, fonts, backgrounds and animations without changing what the app does |
-| 📞 **In-chat phone** | The persona's phone with social apps, messages, a gallery, and a bank — all driven by the story |
+| 🎨 **Skins** | Skins change colours, fonts, backgrounds and animations without changing what the app does |
+| 📞 **In-chat phone** | The persona's phone with social apps, messages, a gallery, and a bank, all driven by the story, completely optional |
 | 🔒 **Fully local** | Everything stays on the device and works offline once installed; no CDN, no telemetry, no account required |
-| 💾 **Backup & sync** | Full backups (with optional skins); sync between devices over your local network |
+| 💾 **Backup & sync** | Full backups; sync between devices over your local network, manually or automatically save your chats and cards without risking any data |
 
 ### Nova Bridge
 
-Nova Bridge is a local gateway that lets Nova use a Gemini account's models. Start it alongside the app:
+Nova Bridge is a local gateway that lets Nova use any subscription, and sync multiple devices. Start it through any desktop build or directly on the terminal:
 
 ```bash
 ./bridgeStart.sh
