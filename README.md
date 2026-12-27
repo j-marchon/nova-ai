@@ -21,6 +21,7 @@ Nova is a roleplay chat app that connects to your own AI providers, and gives yo
 ## Features
 
 | | |
+| ... | ... |
 | 🎭 **Roleplay chat** | One-on-one chats, that can dynamically increase with new characters as the story progresses |
 | 📱 **Phone-first** | Built for weaker phones, with its own layout on a computer: chats at the side, the open chat's settings beside it |
 | 🔌 **Bring your own provider** | OpenRouter, your subscriptions, local/self-hosted, or any OpenAI-compatible endpoint |
