@@ -24,7 +24,7 @@ describe("moving off the three fixed sources", () => {
   it("keeps an OpenRouter key, model and favourites", () => {
     const d = normalizeData({ settings: { apiKey: "sk-or-v1-abc", model: "x/y:free", favoriteModels: ["a/b"] } });
     expect(d.settings.providers).toHaveLength(2);
-    expect(d.settings.providers[0]).toMatchObject({ id: "nova-bridge", name: "Nova Bridge" });
+    expect(d.settings.providers[0]).toMatchObject({ id: "nova-bridge", name: "Subscriptions" });
     expect(d.settings.providers[1]).toMatchObject({ id: "openrouter", key: "sk-or-v1-abc", model: "x/y:free", favorites: ["a/b"] });
     expect(d.settings.activeProvider).toBe("openrouter");
     expect(d.settings.apiKey).toBeUndefined();
@@ -43,12 +43,21 @@ describe("moving off the three fixed sources", () => {
     expect(s.activeProvider).toBe(server.id);
     expect(server).toMatchObject({ base: "http://192.168.1.5:5001/v1", key: "koboldpass", local: true });
     /* the key was the server's, not OpenRouter's */
-    expect(s.providers[0].key).toBe("");
+    expect(s.providers.some((p) => p.preset === "openrouter")).toBe(false);
     expect(sourceOf({ ...base(), ...s })).toBe("local");
     expect(activeModel({ ...base(), ...s })).toBe("local");
   });
 
-  it("starts a fresh install on OpenRouter with no model picked and no key", () => {
+  it("starts a fresh install without a provider", async () => {
+    vi.resetModules();
+    const fresh = await vi.importActual("../src/lib/data.js");
+    const s = fresh.normalizeData({}).settings;
+    expect(s.providers.map((p) => p.preset)).toEqual(["nova-bridge"]);
+    expect(hasKey(s)).toBe(false);
+    expect(hasKey({ ...s, bridgeLan: "http://192.168.1.5:5005/v1" })).toBe(true);
+  });
+
+  it("has no key or model on a provider just added", () => {
     const s = base();
     expect(sourceOf(s)).toBe("openrouter");
     expect(activeModel(s)).toBe("");
@@ -67,7 +76,7 @@ describe("moving off the three fixed sources", () => {
     const g = newProvider("groq");
     const d = normalizeData({ settings: { providers: [g, b], activeProvider: "groq" } });
     expect(d.settings.providers.map((p) => p.preset)).toEqual(["nova-bridge", "groq"]);
-    expect(d.settings.providers[0]).toMatchObject({ name: "Nova Bridge", key: "k" });
+    expect(d.settings.providers[0]).toMatchObject({ name: "Subscriptions", key: "k" });
   });
 });
 

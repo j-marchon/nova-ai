@@ -2,6 +2,7 @@ import { lineOf } from "../../components/shell/chats.js";
 import { fold } from "../../lib/command.js";
 import { fillNames } from "../../lib/cards.js";
 import { greetingsOf } from "../../lib/data.js";
+import { withoutPictures } from "../../lib/pictures.js";
 
 export const TYPE_KEY = { character: "characters", universe: "universes", persona: "personas", lorebook: "lorebooks", story: "stories" };
 export const KIND = Object.fromEntries(Object.entries(TYPE_KEY).map(([kind, type]) => [type, kind]));
@@ -44,7 +45,7 @@ export const initialOf = (name) => ([...String(name || "").replace(/[^\p{L}\p{N}
 /* A card's text as one plain sentence: its own name for {{char}}, and none of
    the headings, tags and bracketed notes card writers leave for the model. */
 export function plainLine(text, name, max = 200) {
-  const said = String(text || "").slice(0, 6000)
+  const said = withoutPictures(String(text || "").slice(0, 6000))
     .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
     .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
     .replace(/\[[^\]]*(?:\]|$)/g, " ")

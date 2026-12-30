@@ -57,6 +57,8 @@ export const PARTIAL_TAG = /^<\/?\|?[a-zA-Z]{0,9}\|?$/;
 export function makeThinkFilter({ inside: startInside = false } = {}) {
   let buf = "";
   let inside = startInside;
+  /* a real thought was read and the reply has not begun: its line breaks are not the reply's */
+  let lead = false;
 
   const step = (final) => {
     let text = "";
@@ -97,6 +99,9 @@ export function makeThinkFilter({ inside: startInside = false } = {}) {
     else text += buf.slice(0, keep);
     buf = buf.slice(keep);
 
+    if (reasoning.trim()) lead = true;
+    if (lead) text = text.replace(/^[\r\n]+/, "");
+    if (text.trim()) lead = false;
     return { text, reasoning };
   };
 

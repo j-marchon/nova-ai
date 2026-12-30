@@ -16,9 +16,11 @@ export function Connection({ data, s, setS }) {
   const row = useRef(null);
   const endpoint = useEndpointLabel(s);
   const active = activeProvider(s);
-  const some = (s.providers || []).length > 0;
+  /* the subscriptions entry is always in the list, connected or not */
+  const some = hasKey(s) || (s.providers || []).some((p) => p.preset !== "nova-bridge");
   return (
     <>
+      <ProvidersPanel settings={s} onChange={setS} bridgeCard={false} />
       {some && (
         <Block>
           <div ref={row} className="nv-fold">
@@ -28,7 +30,6 @@ export function Connection({ data, s, setS }) {
           <FallbackCard settings={s} setS={setS} />
         </Block>
       )}
-      <ProvidersPanel settings={s} onChange={setS} bridgeCard={false} />
       <Block title="Your subscriptions"><NovaBridgeCard settings={s} onChange={setS} alwaysOpen /></Block>
       {some && <ModelRoles settings={s} onChange={setS} />}
       <Block><Fold label="Usage" sub="Tokens and what is left of each plan"><UsageTab data={data} /></Fold></Block>

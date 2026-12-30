@@ -891,7 +891,7 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
     };
 
     setContinuingId(msg.id);
-    stream.set({ text: "", think: "" });
+    stream.set({ text: "", think: "", status: "", stats: null });
     setIsThinking(false);
     thinkAcc.current = "";
 
@@ -935,6 +935,8 @@ function chatWork({ getData, update, chatId, stream = createStreamStore(), handl
         names: { user: userName, char: character?.name || universe?.name || "" },
         onToken: (t) => { acc += t; paint(); },
         onReasoning: (t) => { if (typeof t === "string") thinkAcc.current += t; setIsThinking(true); },
+        onStatus: (status) => stream.set({ status }),
+        onStats: (stats) => stream.set({ stats }),
       });
       used = usage;
       if (res && (res.cost != null || res.ttft != null || res.ttfb != null)) recordSpend(res);

@@ -6,7 +6,7 @@ import { rank } from "../../lib/command.js";
 const INDEX = {
   connection: [
     ["Model", "llm ai temperature thinking reasoning"], ["Providers", "api key openrouter google openai anthropic address koboldcpp lm studio ollama llama.cpp local server"],
-    ["Fallback", "backup model fails error refuse"], ["Nova Bridge", "claude chatgpt gemini subscription pair computer tailscale"],
+    ["Fallback", "backup model fails error refuse"], ["Subscriptions", "nova bridge claude chatgpt gemini subscription pair computer tailscale"],
     ["Models used", "roles writer"], ["Pictures", "image generation"], ["Voice", "speech tts read aloud"], ["Usage", "tokens cost spend limits money"],
   ],
   writing: [

@@ -188,7 +188,7 @@ export const PROVIDERS = [
      device. */
   {
     id: "nova-bridge",
-    name: "Nova Bridge",
+    name: "Subscriptions",
     tag: "Recommended",
     base: "http://localhost:5005/v1",
     keyPlaceholder: "Optional",
@@ -214,10 +214,12 @@ export const TAG_ORDER = ["Recommended", "Free & fast", "Roleplay subscriptions"
 /* One tap fills in the usual address for a server on this machine. Another
    device on the network needs the computer's address in place of localhost. */
 export const LOCAL_PRESETS = [
-  { name: "KoboldCpp", base: "http://localhost:5001/v1" },
-  { name: "Ollama", base: "http://localhost:11434/v1" },
-  { name: "LM Studio", base: "http://localhost:1234/v1" },
-  { name: "llama.cpp", base: "http://localhost:8080/v1" },
+  { name: "KoboldCpp", base: "http://localhost:5001/v1", protocol: "text" },
+  { name: "Strata", base: "http://localhost:8080/v1", protocol: "openai" },
+  { name: "PolyStrata", base: "http://localhost:8080/v1", protocol: "openai" },
+  { name: "Ollama", base: "http://localhost:11434/v1", protocol: "openai" },
+  { name: "LM Studio", base: "http://localhost:1234/v1", protocol: "openai" },
+  { name: "llama.cpp", base: "http://localhost:8080/v1", protocol: "openai" },
 ];
 
 export const presetOf = (id) => PROVIDERS.find((p) => p.id === id) || CUSTOM;
@@ -277,9 +279,6 @@ export function newProvider(presetId, extra = {}, existing = []) {
   };
 }
 
-/* normalizeData adds Nova Bridge in front of these, on every load */
-export const DEFAULT_PROVIDERS = [newProvider("openrouter")];
-
 /* The provider in use, or null when every one has been removed. */
 export function activeProvider(settings) {
   const list = settings?.providers || [];
@@ -305,14 +304,14 @@ export function providersFromLegacy(s = {}) {
   const apiKey = s.apiKey || "";
   const list = [];
 
-  const or = newProvider("openrouter", {
-    /* the one key field served both; a key that is plainly not
-       OpenRouter's belonged to the server */
-    key: s.baseUrl && apiKey && !apiKey.startsWith("sk-or-") ? "" : apiKey,
+  /* the one key field served both; a key that is plainly not
+     OpenRouter's belonged to the server */
+  const orKey = s.baseUrl && !apiKey.startsWith("sk-or-") ? "" : apiKey;
+  if (orKey || s.model || s.favoriteModels?.length) list.push(newProvider("openrouter", {
+    key: orKey,
     model: s.model || "",
     favorites: Array.isArray(s.favoriteModels) ? s.favoriteModels : s.model ? [s.model] : [],
-  });
-  list.push(or);
+  }));
 
   if (s.googleKey || s.source === "google") {
     list.push(newProvider("google", { key: s.googleKey || "", model: s.googleModel || "" }));
@@ -330,7 +329,7 @@ export function providersFromLegacy(s = {}) {
     list.push(server);
   }
 
-  const active = s.source === "google" ? "google" : server ? server.id : "openrouter";
+  const active = s.source === "google" ? "google" : server ? server.id : list[0]?.id || "";
   return { providers: list, activeProvider: active };
 }
 

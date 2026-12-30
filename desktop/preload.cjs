@@ -5,6 +5,8 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("novaDesktop", {
   platform: process.platform,
   startBridge: () => ipcRenderer.invoke("nova:start-bridge"),
+  /* this computer's addresses on the home network, where Nova looks for model servers */
+  addresses: () => ipcRenderer.invoke("nova:addresses"),
   setSkin: (id) => ipcRenderer.invoke("nova:skin", String(id || "nova")),
   setScheme: (scheme) => ipcRenderer.invoke("nova:scheme", String(scheme || "dark")),
   setIcon: (id) => ipcRenderer.invoke("nova:icon", String(id || "nova")),

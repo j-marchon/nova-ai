@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Flag, Gauge, Minus, Plus, ShoppingBag, Signpost, Smartphone, Timer, Zap } from "lucide-react";
+import { LinkedPicture } from "../../components/linked.jsx";
 import { RP } from "../../components/RP.jsx";
 import { Button, Pic } from "../../components/ui.jsx";
 import { pop } from "../../components/motion/runtime.js";
 import { phoneTags } from "../../lib/phone.js";
+import { splitPictures } from "../../lib/pictures.js";
 import { hasStoryTags, storyParts } from "../../lib/play.js";
 import { Drain, GameCard, Head, card, cardStyle, useCountdown } from "./Game.jsx";
 
@@ -24,13 +26,19 @@ import { Drain, GameCard, Head, card, cardStyle, useCountdown } from "./Game.jsx
 export function StoryText({ m, look, depth, actions, streaming = false }) {
   const text = String(m.content || "");
   const display = look?.display;
-  if (!hasStoryTags(text)) return <RP text={text} display={display} role={m.role} depth={depth} />;
+  const words = (t, key) => {
+    const parts = look?.pictures?.size ? splitPictures(t, look.pictures) : [t];
+    return parts.map((p, i) => (typeof p === "string"
+      ? <RP key={`${key}${i}`} text={p} display={display} role={m.role} depth={depth} />
+      : <LinkedPicture key={`${key}${i}`} {...p} onOpen={actions?.preview} />));
+  };
+  if (!hasStoryTags(text)) return words(text, "t");
 
   const out = [];
   let phoneIdx = 0;
   const tags = phoneTags(text);
   storyParts(text, { streaming }).forEach((p, i) => {
-    if (p.type === "text") { out.push(<RP key={`t${i}`} text={p.text.trim()} display={display} role={m.role} depth={depth} />); return; }
+    if (p.type === "text") { out.push(...words(p.text.trim(), `t${i}-`)); return; }
     if (p.type === "phone") { const t = tags[phoneIdx++]; if (t) out.push(<PhoneTag key={`p${i}`} tag={t} onOpen={() => actions?.openPhone?.(t.kind === "post" ? { app: "murmur" } : { app: "messages" })} />); return; }
     /* gains and losses are gathered under the turn, person by person (TurnStats) */
     if (p.type === "popup") out.push(<Popup key={`u${i}`} part={p} />);

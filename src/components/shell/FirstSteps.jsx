@@ -8,7 +8,7 @@ import { ActionMenu, Button, PageHead } from "../ui.jsx";
 export function FirstSteps({ hasModel, hasPeople, alone, onModel, onWrite, onImport, onBrowse, onChat, onSkip }) {
   const [adding, setAdding] = useState(null);
   const steps = [
-    { title: "Connect a model", text: "Your own key, a server of yours, or Nova Bridge.", done: hasModel, go: onModel, does: "Connect" },
+    { title: "Connect a model", text: "Your own key, a local server, or your subscriptions.", done: hasModel, go: onModel, does: "Connect" },
     { title: "Add a character", text: "Pick one on Chub, write your own, or import a card.", done: hasPeople, go: (e) => setAdding(e.currentTarget), does: "Add" },
     { title: "Start a chat", text: "Pick who you talk to and say something.", done: false, go: onChat, does: "Start" },
   ];

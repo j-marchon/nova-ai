@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ExternalLink, RefreshCw, Search, Star, User } from "lucide-react";
 import { Button, EmptyState, Skeleton } from "../components/ui.jsx";
+import { LinkedPictures } from "../components/linked.jsx";
 import { Media } from "../components/media.jsx";
 import { morphFrom, withMorph } from "../components/motion/effects.js";
 import { CHUB_PAGE, chubCreator, chubNotes, chubPicture, chubSearch, isAdultHit } from "../lib/chub.js";
+import { withoutPictures } from "../lib/pictures.js";
 import { calculateCardTokens } from "../lib/tokens.js";
 import { CardGrid, ChubCard } from "./library/Card.jsx";
 import { FilterChips } from "./library/Menus.jsx";
@@ -135,7 +137,7 @@ export function ChubBrowser({ data, update, find, setFind, setText, size, blurb,
 
       {d && (
         <Detail title={d.name} onClose={() => setDetail(null)} pic={<Media src={mine?.avatar || chubPicture(d)} alt={d.name} lazy={false} />}>
-          {d.tagline && <p className="lib-line whitespace-pre-wrap break-words">{d.tagline}</p>}
+          <ChubNotes fullPath={d.fullPath} tagline={d.tagline} />
           <div className="lib-actions">
             {mine
               ? <Button variant="primary" onClick={() => { setDetail(null); onStartChat(mine); }}>Start chat</Button>
@@ -164,7 +166,6 @@ export function ChubBrowser({ data, update, find, setFind, setText, size, blurb,
               {d.topics.slice(0, 24).map((t) => <button key={t} type="button" className="lib-tag" onClick={() => searchTag(t)} aria-label={`Every card tagged ${t}`}>{t}</button>)}
             </div>
           )}
-          <ChubNotes fullPath={d.fullPath} tagline={d.tagline} />
         </Detail>
       )}
     </>
@@ -211,14 +212,27 @@ function CreatorHeader({ username, onBack }) {
 }
 
 /* The card's full public description, fetched when its page opens. */
+/* The card's words. Chub cuts its short line at 200 characters, mid-word, so Read more opens the whole description. */
 function ChubNotes({ fullPath, tagline }) {
-  const [notes, setNotes] = useState(null);
+  const [said, setSaid] = useState(null);
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     let alive = true;
-    setNotes(null);
-    chubNotes(fullPath).then((n) => alive && setNotes(n)).catch(() => alive && setNotes(""));
+    setSaid(null); setOpen(false);
+    chubNotes(fullPath).then((n) => alive && setSaid(n)).catch(() => alive && setSaid(""));
     return () => { alive = false; };
   }, [fullPath]);
-  if (notes === null) return <Skeleton className="h-16" />;
-  return notes && notes !== tagline ? <p className="nv-block lib-notes">{notes}</p> : null;
+  const line = String(tagline || "").trim(), notes = said === null ? null : withoutPictures(said);
+  if (!line && notes === null) return <Skeleton className="h-16" />;
+  if (!line && !said) return null;
+  const more = line ? !!notes && notes !== line : notes.length > 240;
+  const full = !line || notes?.startsWith(line.slice(0, 60)) ? notes : `${line}\n\n${notes}`;
+  const cut = line.length > 190 && /[\p{L}\p{N},]$/u.test(line);
+  return (
+    <div>
+      <p className={`lib-line whitespace-pre-wrap break-words ${line || open ? "" : "line-clamp-4"}`}>{open || !line ? full : cut ? `${line}…` : line}</p>
+      {more && <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="lib-more">{open ? "Read less" : "Read more"}</button>}
+      <LinkedPictures from={said} />
+    </div>
+  );
 }

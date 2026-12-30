@@ -36,6 +36,7 @@ await mkdir(path.join(STAGE, "bridge-app", "vendor"), { recursive: true });
 
 /* the app shell, and what Nova's page may ask of it (Start Bridge, the skin) */
 await copyFile(path.join(ROOT, "desktop", "main.cjs"), path.join(STAGE, "main.cjs"));
+await copyFile(path.join(ROOT, "desktop", "localCors.cjs"), path.join(STAGE, "localCors.cjs"));
 await copyFile(path.join(ROOT, "desktop", "preload.cjs"), path.join(STAGE, "preload.cjs"));
 
 /* the Bridge window (run as its own process: main.cjs --nova-bridge); its

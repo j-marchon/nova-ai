@@ -1,5 +1,28 @@
 # Changelog
 
+## [2.0.1] - 2026-12-28
+
+- **Reading prompt** moves from the first second and never stands still at zero. On PolyStrata and Strata it follows what the server says it has read.
+- **Models on your own machine** keep track of the scene: with the Default preset they open each reply with short private notes on who is there, what was left where and who knows what. The notes show as the reply's thought, never in the story. Turn Model thinking off in Reply style to go without. Hover tags start off for these models.
+- **Following a reply** keeps the newest line in sight even when the device draws slowly.
+- **Linked pictures**: pictures that a character's card links to now show in Chub, on the character's page and in the chat, and open large with a tap.
+- **Default preset**: rewritten at about 2,000 tokens, with toggles split into Writing and Graphics. Its scripts follow the toggles. New: voice tones, and optional scene header, bonds panel and surprises.
+- **Loading** shows Sending, Reading, Thinking and Writing for every provider, with token speed and count.
+- **Hover tags** can be opened while the reply is still being written, and translations work for a second language.
+- **Reply style pop-up** scrolls with the mouse on desktop.
+- **Buttons under a message**: the three dots come last, and their backdrop matches the bubble opacity, as do the name and the top bar buttons.
+- **Desktop title bar** no longer shows the icon and name.
+- **Local servers**: type any address, or search this device and your home network. Change the program, address or name at any time. Strata is supported beside PolyStrata.
+- **Waiting time** counts only the part of the chat the server has not read yet, and now shows for local chat completion too. Speed is at the top of the reply while it is written.
+- **Opening a chat** starts at the beginning of the last reply or greeting.
+- **Buttons under a message** line up with the bubble, are smaller on the phone, and include Delete.
+- **Chub**: Read more shows a card's whole description, and Back to your characters stays on screen.
+- **Connection**: providers come before the model, and a new install starts with none. Nova searches by itself only once.
+- **Pictures** no longer stop the chat on a local server that cannot read them.
+- **Local models**: Local is under Recommended when you add a provider. Search finds KoboldCpp, PolyStrata, Ollama, LM Studio and llama.cpp, or you pick one and type its address.
+- **PolyStrata** works on the computer and on the phone, with the model's name and context size shown.
+- **Subscriptions** is the new name of the Nova Bridge provider.
+
 ## [2.0.0] - 2026-12-26
 
 ### A new look

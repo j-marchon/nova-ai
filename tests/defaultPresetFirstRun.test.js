@@ -18,18 +18,38 @@ describe("Default preset on first run", () => {
 });
 
 import { customStyleList } from "../src/lib/styles.js";
+import { applyRegex } from "../src/lib/tavern.js";
 describe("a saved copy of Default", () => {
-  it("keeps only the switches; the built-in text and scripts are always the current ones", () => {
-    const copy = { id: DEFAULT_PRESET_ID, name: "Default", text: "old", st: { blocks: [{ id: "x", name: "Dialogue", on: false }, { id: "y", name: "Gone", on: true }] }, display: [{ name: "06 Side characters", disabled: true }, { name: "07 Scene bar", find: "x" }] };
+  it("keeps only the part switches; the built-in text and scripts are always the current ones", () => {
+    const copy = { id: DEFAULT_PRESET_ID, name: "Default", text: "old", st: { blocks: [{ id: "x", name: "Props", on: false }, { id: "y", name: "Gone", on: true }] }, display: [{ name: "06 Side characters", disabled: true }, { name: "07 Scene bar", find: "x" }] };
     const [d] = customStyleList({ customStyles: [copy] });
-    expect(d.st.blocks.find((b) => b.name === "Dialogue").on).toBe(false);
+    expect(d.st.blocks.find((b) => b.name === "Props").on).toBe(false);
     expect(d.st.blocks.find((b) => b.name === "Hover tags").on).toBe(true);
-    expect(d.display.find((r) => r.name === "06 Side characters").disabled).toBe(true);
-    expect(d.display.some((r) => /Scene/.test(r.name))).toBe(false);
-  });
-  it("a script switched back on stays on", () => {
-    const copy = { id: DEFAULT_PRESET_ID, display: [{ name: "06 Side characters", disabled: false }] };
-    const [d] = customStyleList({ customStyles: [copy] });
+    /* script switches are gone from the page, so an old one is not kept */
     expect(d.display.find((r) => r.name === "06 Side characters").disabled).toBeFalsy();
+    expect(d.display.some((r) => r.name === "07 Scene bar")).toBe(false);
+  });
+});
+
+describe("Default's scripts follow its parts", () => {
+  const script = (d, name) => d.display.find((r) => r.name === name);
+  const switched = (name, on) => customStyleList({ customStyles: [{ id: DEFAULT_PRESET_ID, st: { blocks: [{ name, on }] } }] })[0];
+  it("switching a part off takes its scripts with it", () => {
+    expect(script(switched("Hover tags", false), "03 Tags: tell").disabled).toBe(true);
+    expect(script(switched("Voice tones", false), "05 Voice tones").disabled).toBe(true);
+  });
+  it("a part that starts off brings its scripts when switched on", () => {
+    expect(script(customStyleList({})[0], "05 Bonds: panel").disabled).toBe(true);
+    const d = switched("Bonds", true);
+    expect(d.st.blocks.find((b) => b.name === "Bonds").on).toBe(true);
+    expect(script(d, "05 Bonds: panel").disabled).toBe(false);
+  });
+  it("draws the new tags", () => {
+    const d = switched("Bonds", true);
+    const out = applyRegex('<shout>"Out!"</shout>\n<bonds>\nMara | 46 | still annoyed\n</bonds>', d.display, "assistant", 0, {});
+    expect(out).toContain("<span class='nv-shout'>");
+    expect(out).toContain("width:46%");
+    expect(out).toContain("<details class='nv-bonds'");
+    expect(out).not.toContain("<bonds>");
   });
 });

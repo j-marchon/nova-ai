@@ -15,7 +15,8 @@ const chat = () => data.chats[0];
 const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 4)); };
 const kindOf = (b) => (b.max_tokens === 1 ? "warm" : /You keep the long-term memory/.test(b.prompt) ? "memory" : /You keep the tracker/.test(b.prompt) ? "scene" : "reply");
 const last = (kind) => sent.filter((r) => r.kind === kind).at(-1);
-const finish = async (request, text) => { request.finish(text); await settle(); };
+/* a reply opens with its scene notes: on by default for a local model */
+const finish = async (request, text) => { request.finish(request.kind === "reply" ? `<think>\nWhere: the quay.\n</think>\n${text}` : text); await settle(); };
 const say = async (text) => {
   update((d) => ({ ...d, chats: [{ ...chat(), messages: [...chat().messages, { id: `u${chat().messages.length}`, role: "user", content: text }] }] }));
   void startReply({ getData, update, chatId: "c" });

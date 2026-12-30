@@ -3,7 +3,7 @@ import { RefreshCw, Search } from "lucide-react";
 import { Button, Row } from "./ui.jsx";
 import { SelectRow } from "./SettingRows.jsx";
 import { fetchLocalServer, localName, localServerOf, subscribeLocal, templateForModel } from "../lib/localServer.js";
-import { findKobold } from "../lib/bridgeFind.js";
+import { findLocalServers } from "../lib/bridgeFind.js";
 import { INSTRUCT_TEMPLATES } from "../lib/instruct.js";
 import { textTemplateOf } from "../lib/api.js";
 
@@ -36,15 +36,6 @@ export function useLocalServer(base, key = "", { poll = 0 } = {}) {
   return { info, checking, refresh };
 }
 
-/* what has to be true for Nova to reach it, for someone who has never run one */
-export const SetupSteps = ({ name = "KoboldCpp" }) => (
-  <ol className="nv-set-note list-decimal pl-5 space-y-1">
-    <li>Open {name} on your computer and load a model</li>
-    <li>Keep this device on the same Wi-Fi</li>
-    <li>Allow {name} if Windows asks about networks</li>
-  </ol>
-);
-
 const hostOf = (u) => { try { return new URL(u).host; } catch { return u || ""; } };
 const kTokens = (n) => (n >= 1000 ? `${(n / 1024).toFixed(n % 1024 ? 1 : 0)}k` : String(n));
 
@@ -57,8 +48,9 @@ export function serverLine(info) {
 /* Rows for a Block, under the model of a server on your own machine: it serves
    the one model it was started with, so this shows that model, the server,
    its context and last speed, and the prompt format, picked from the
-   model's own template or its name unless chosen by hand. */
-export function LocalServerCard({ provider, onChange, bridgeLan }) {
+   model's own template or its name unless chosen by hand. `find`: offer a
+   search while it is off. */
+export function LocalServerCard({ provider, onChange, bridgeLan, find = true }) {
   const { info, checking, refresh } = useLocalServer(provider.base, provider.key, { poll: 15000 });
   const [looking, setLooking] = useState(false);
   const tpl = textTemplateOf(provider);
@@ -72,8 +64,8 @@ export function LocalServerCard({ provider, onChange, bridgeLan }) {
   const search = async () => {
     setLooking(true);
     try {
-      const hit = await findKobold({ saved: provider.base, bridgeLan });
-      if (hit) { onChange({ base: hit.base }); await fetchLocalServer(hit.base, provider.key, { fresh: true }); }
+      const [hit] = await findLocalServers({ saved: provider.base, bridgeLan });
+      if (hit) { onChange({ base: hit.base, protocol: hit.protocol }); await fetchLocalServer(hit.base, provider.key, { fresh: true }); }
     } finally { setLooking(false); }
   };
 
@@ -85,10 +77,9 @@ export function LocalServerCard({ provider, onChange, bridgeLan }) {
         sub={info?.online ? serverLine(info) : `${hostOf(provider.base)} · start ${name === "Local server" ? "it" : name} on the computer`}
         trailing={<Button size="sm" variant="ghost" icon={RefreshCw} onClick={() => refresh(true)} disabled={checking} aria-label="Check again" />}
       />
-      {!info?.online && !checking && (
+      {find && !info?.online && !checking && (
         <div className="nv-set-pad">
-          <SetupSteps name={name === "Local server" ? "the server" : name} />
-          <Button className="justify-self-start" icon={Search} onClick={search} disabled={looking}>{looking ? "Looking on your Wi-Fi…" : "Find on Wi-Fi"}</Button>
+          <Button className="justify-self-start" icon={Search} onClick={search} disabled={looking}>{looking ? "Searching…" : "Search this device and network"}</Button>
         </div>
       )}
       {text && <SelectRow label="Prompt format" sub={auto ? format : null} value={auto ? "" : tpl.name}

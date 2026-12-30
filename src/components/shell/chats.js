@@ -1,6 +1,7 @@
 import { ensembleTitle, linkedCards } from "../../lib/scope.js";
 import { userNameOf } from "../../lib/data.js";
 import { unread } from "../../lib/phone.js";
+import { withoutPictures } from "../../lib/pictures.js";
 import { plainText } from "../../lib/text.js";
 
 /* What a list says about a chat. Everything is kept per chat object: a chat
@@ -18,7 +19,7 @@ const perChat = (work) => {
 export const searchText = perChat((chat) => chat.messages.map((m) => String(m.content || "").toLowerCase()).join("\n"));
 
 /* one line, so a long reply does not go into the page whole */
-export const lineOf = (content, max = 200) => plainText(content).replace(/\*+/g, "").replace(/\s+/g, " ").trim().slice(0, max);
+export const lineOf = (content, max = 200) => plainText(withoutPictures(content)).replace(/\*+/g, "").replace(/\s+/g, " ").trim().slice(0, max);
 
 /* a chat found by what was said in it: the words around the first match */
 export function snippet(chat, q) {

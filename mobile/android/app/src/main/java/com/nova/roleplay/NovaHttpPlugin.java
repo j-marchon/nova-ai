@@ -35,9 +35,21 @@ public class NovaHttpPlugin extends Plugin {
     /* cancelled before or while the connection opened */
     private final Set<String> cancelled = ConcurrentHashMap.newKeySet();
 
+    /* the same addresses as localHost() in lib/providerTransport.js */
+    static boolean localHost(String host) {
+        String h = host.toLowerCase(Locale.ROOT);
+        if (h.equals("localhost") || h.endsWith(".local") || h.endsWith(".ts.net")) return true;
+        if (h.startsWith("[")) return h.equals("[::1]") || h.matches("\\[(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):.*");
+        if (!h.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) return false;
+        String[] p = h.split("\\.");
+        int a = Integer.parseInt(p[0]), b = Integer.parseInt(p[1]);
+        return a == 127 || a == 10 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31) || (a == 100 && b >= 64 && b <= 127);
+    }
+
     static HttpURLConnection providerConnection(URL endpoint) throws java.io.IOException {
-        if (!"https".equals(endpoint.getProtocol()) || endpoint.getUserInfo() != null) {
-            throw new IllegalArgumentException("Native providers require HTTPS.");
+        boolean home = "http".equals(endpoint.getProtocol()) && localHost(endpoint.getHost());
+        if (!("https".equals(endpoint.getProtocol()) || home) || endpoint.getUserInfo() != null) {
+            throw new IllegalArgumentException("Native providers require HTTPS, or HTTP on a home network.");
         }
         HttpURLConnection conn = (HttpURLConnection) endpoint.openConnection();
         conn.setInstanceFollowRedirects(false);
@@ -63,7 +75,8 @@ public class NovaHttpPlugin extends Plugin {
                 open.put(id, conn);
                 if (cancelled.contains(id)) throw new Exception("Cancelled");
                 conn.setRequestMethod(method);
-                conn.setConnectTimeout(30000);
+                /* a network search tries many silent addresses */
+                conn.setConnectTimeout(url.startsWith("http:") ? 5000 : 30000);
                 /* a thinking model can sit quiet for a while between lines */
                 conn.setReadTimeout(300000);
                 conn.setUseCaches(false);

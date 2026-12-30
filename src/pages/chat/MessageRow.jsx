@@ -1,6 +1,6 @@
 import { enter, respond } from "../../components/motion/runtime.js";
 import { memo, useMemo, useRef, useLayoutEffect, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Copy, EyeOff, Gamepad2, Languages, MoreHorizontal, Pencil, RefreshCw, RotateCcw, Smartphone, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Copy, EyeOff, Gamepad2, Languages, MoreHorizontal, Pencil, RefreshCw, RotateCcw, Smartphone, Trash2, X } from "lucide-react";
 import { ErrorBoundary } from "../../components/ErrorBoundary.jsx";
 import { RP } from "../../components/RP.jsx";
 import { Skeleton } from "../../components/ui.jsx";
@@ -184,6 +184,7 @@ function RowBody({
     ...(isLast && m.role === "assistant" ? [{ icon: RefreshCw, label: "Regenerate", run: () => actions.regenerate(m) }] : []),
     { icon: Pencil, label: "Edit", run: () => actions.edit(m) },
     { icon: Copy, label: "Copy", run: () => actions.copy(m) },
+    { icon: Trash2, label: "Delete", danger: true, run: () => actions.remove(m) },
     { icon: MoreHorizontal, label: "More", run: (e) => actions.openMenu(m, e.currentTarget) },
   ];
   const versions = swipeList(m).length;
@@ -326,7 +327,7 @@ function RowBody({
               </div>
             )}
             {tools.map((a) => (
-              <button key={a.label} type="button" className="nv-tool" onClick={a.run} aria-label={a.label} data-tip={a.label}><a.icon size={16} /></button>
+              <button key={a.label} type="button" className="nv-tool" data-danger={a.danger ? "" : undefined} onClick={a.run} aria-label={a.label} data-tip={a.label}><a.icon size={16} /></button>
             ))}
           </div>
         )}

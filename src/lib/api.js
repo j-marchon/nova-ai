@@ -1,15 +1,17 @@
-import { providerFetch, checkProviderUrl, localHost, ProviderAddressError } from "./providerTransport.js";
+import { createMeter, serverFrame } from "./streamMeter.js";
+import { providerFetch, abortError, NULL_BODY, nativePlugins, nativeStream, checkProviderUrl, localHost, ProviderAddressError } from "./providerTransport.js";
 import { NON_CHAT } from "./models.js";
 import { ModelJsonError, parseModelJson, repairJsonRequest } from "./json.js";
 import { PROVIDERS, activeProvider, bridgeTrusted, isLocalProvider, presetOf } from "./providers.js";
 import { findBridgeOnce, pageHost } from "./bridgeFind.js";
-import { STYLE_TUNING, genParams, lightSampler, thinkingValue } from "./styles.js";
+import { STYLE_TUNING, genParams, lightSampler, thinkingValue, writesNotes } from "./styles.js";
 import { LOCAL_THINKING_ROOM, makeThinkFilter, thinkDirective } from "./thinking.js";
 import { activityModelLabel, startActivity } from "./activity.js";
 import { PLACEHOLDER, postProcess, PROMPT_PROCESSING } from "./stPrompt.js";
 import { INSTRUCT_TEMPLATES, canThink, renderInstruct, templateOf } from "./instruct.js";
-import { countLocalTokens, fetchLocalPerf, fetchLocalServer, localServerOf, templateForModel } from "./localServer.js";
+import { countLocalTokens, fetchLocalPerf, fetchLocalServer, localServerOf, planRead, tellsProgress, templateForModel } from "./localServer.js";
 import { candidateKey, clearCooling, coolingUntil, isExhausted, isRefusal, markExhausted, noteLimit, openFallbackCard, serviceKey, tally } from "./fallback.js";
+import { NOTES_TOKENS } from "./defaultPreset.js";
 import { showToast } from "./toast.js";
 import { uid } from "./util.js";
 import { msgTokens } from "./window.js";
@@ -70,7 +72,7 @@ function modelActivityRequest(opts, request, maxTokens, model = activeModel(opts
       /* what Nova Bridge says it is waiting on ("Waiting for a free Gemini slot") */
       onStatus: (text) => { if (text) setPhase(text); opts.onStatus?.(text); },
       /* a local server's stage, while nothing has been written yet */
-      onStats: (st) => { if (st.stage === "prompt") setPhase("Reading prompt"); opts.onStats?.(st); },
+      onStats: (st) => { if (st.stage === "sending") setPhase("Sending"); if (st.stage === "reading") setPhase("Reading prompt"); opts.onStats?.(st); },
     }); };
     /* only the chat model has a fallback; the card writer's own model is counted */
     if (model !== activeModel(opts.settings)) return counted(opts.settings, model, once);
@@ -89,7 +91,7 @@ export function fallbackCandidates(settings, here = null) {
     const p = (settings.providers || []).find((x) => x.id === e.providerId);
     if (!p || !e.model || (here && candidateKey(e) === candidateKey(here))) continue;
     const bridge = p.preset === "nova-bridge";
-    out.push({ providerId: p.id, model: e.model, name: e.model.split("/").pop(), provider: bridge ? BRIDGE_SERVICE_NAMES[e.model.split("/")[0]] || "Nova Bridge" : p.name || presetOf(p.preset).name, bridge });
+    out.push({ providerId: p.id, model: e.model, name: e.model.split("/").pop(), provider: bridge ? BRIDGE_SERVICE_NAMES[e.model.split("/")[0]] || "Subscriptions" : p.name || presetOf(p.preset).name, bridge });
   }
   if (settings?.fallbackMode === "random") for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
   return out;
@@ -129,7 +131,7 @@ const COOLDOWN_NOTICE_MS = 5 * 60 * 1000;
 async function withFallback(settings, once, { started, wrote, signal, onSwitch }) {
   const model = activeModel(settings);
   const bridged = providerOf(settings).preset === "nova-bridge";
-  const here = { providerId: providerOf(settings).id, model, provider: bridged ? BRIDGE_SERVICE_NAMES[model.split("/")[0]] || "Nova Bridge" : endpointFor(settings).name };
+  const here = { providerId: providerOf(settings).id, model, provider: bridged ? BRIDGE_SERVICE_NAMES[model.split("/")[0]] || "Subscriptions" : endpointFor(settings).name };
   const on = settings?.serviceFallback !== false;
   const tried = new Set();
   let at = here;
@@ -251,7 +253,9 @@ export function shownModel(settings) {
 export function hasKey(settings) {
   const p = activeProvider(settings);
   if (!p) return false;
-  if (p.preset === "custom" || p.preset === "nova-bridge") return !!p.base;
+  /* the subscriptions entry is in every library; it counts once a Bridge was found or set up */
+  if (p.preset === "nova-bridge") return !!p.base && !!(p.key || settings.bridgeLan || (p.model && p.model !== "auto"));
+  if (p.preset === "custom") return !!p.base;
   return !!p.key;
 }
 
@@ -291,76 +295,6 @@ export function needsNative(url) {
   return NO_CORS_HOSTS.has(host);
 }
 
-function nativePlugins() {
-  const cap = globalThis.window?.Capacitor;
-  return cap?.isNativePlatform?.() ? cap.Plugins || null : null;
-}
-
-const abortError = () => new DOMException("Aborted", "AbortError");
-const NULL_BODY = new Set([101, 204, 205, 304]);
-let streamIds = 0;
-
-/* A real streamed Response from NovaHttpPlugin. The plugin resolves once the
-   status and headers are in, then sends the body as "chunk" events (whole
-   lines, newlines kept) and finishes with "end" or "error". Listeners go in
-   before the request starts so no early chunk is missed; Stop disconnects
-   the native connection. */
-async function nativeStream(plugin, url, init) {
-  const { signal } = init;
-  if (signal?.aborted) throw abortError();
-  const id = `${Date.now().toString(36)}-${++streamIds}`;
-  const encoder = new TextEncoder();
-  const cancel = () => Promise.resolve(plugin.cancel({ id })).catch(() => {});
-  let controller;
-  let finished = false;
-  let rejectHead;
-  const headAborted = new Promise((_, reject) => { rejectHead = reject; });
-  headAborted.catch(() => {});
-
-  const finish = (last) => {
-    if (finished) return;
-    finished = true;
-    signal?.removeEventListener("abort", onAbort);
-    for (const l of listeners) Promise.resolve(l).then((h) => h?.remove?.()).catch(() => {});
-    try { last?.(); } catch {}
-  };
-  const onAbort = () => {
-    cancel();
-    rejectHead(abortError());
-    finish(() => controller.error(abortError()));
-  };
-
-  const body = new ReadableStream({
-    start(c) { controller = c; },
-    cancel() { if (!finished) { cancel(); finish(); } },
-  });
-  const listeners = [
-    plugin.addListener("chunk", (e) => { if (e?.id === id && !finished) controller.enqueue(encoder.encode(e.text ?? "")); }),
-    plugin.addListener("end", (e) => { if (e?.id === id) finish(() => controller.close()); }),
-    plugin.addListener("error", (e) => {
-      if (e?.id === id) finish(() => controller.error(new TypeError(e.message || "Network request failed")));
-    }),
-  ];
-  await Promise.all(listeners);
-  signal?.addEventListener("abort", onAbort, { once: true });
-  if (signal?.aborted) { onAbort(); throw abortError(); }
-
-  let head;
-  try {
-    head = await Promise.race([
-      plugin.stream({ id, url, method: init.method || "GET", headers: Object.fromEntries(new Headers(init.headers || {})), body: init.body ?? null }),
-      headAborted,
-    ]);
-  } catch (e) {
-    finish();
-    if (e?.name === "AbortError" || signal?.aborted) throw abortError();
-    /* shaped like fetch's own failure, so callers word it the same way */
-    throw new TypeError(e?.message || "Network request failed");
-  }
-  const status = Number(head?.status) || 0;
-  return new Response(NULL_BODY.has(status) ? null : body, { status, headers: head?.headers || {} });
-}
-
 /* fetch cannot tell how much of a request body has gone; an upload that
    wants to show it (Sync's Send) goes by XMLHttpRequest instead, shaped like
    fetch: a Response back, a TypeError when the network fails, an AbortError
@@ -394,7 +328,7 @@ export async function send(url, init = {}) {
   checkProviderUrl(url);
   const plugins = needsNative(url) && nativePlugins();
   if (!plugins && init.onUploadProgress && typeof XMLHttpRequest === "function") return xhrFetch(url, init);
-  if (!plugins) return fetch(url, { ...init, redirect: "error" });
+  if (!plugins) return providerFetch(url, init);
   if (plugins.NovaHttp && (init.body == null || typeof init.body === "string")) {
     return nativeStream(plugins.NovaHttp, url, init);
   }
@@ -683,7 +617,7 @@ export function providerError(res, payload, { name, model }) {
   let msg = upstream ? `${name}: ${upstream}` : `${name} answered with error ${status}.`;
 
   /* the Bridge words its errors for Nova's user (a lost Gemini sign-in is a 401, not a bad key) */
-  if (name === "Nova Bridge" && upstream) {
+  if (name === "Subscriptions" && upstream) {
     msg = upstream;
   } else if (status === 401) {
     msg = `${name} rejected the key. Check it in Settings → Connection.`;
@@ -911,8 +845,7 @@ export const supportsVision = (model) => !model || (INPUTS.get(String(model))?.i
 
 const imageNote = (img) => `[Attached image: ${typeof img === "string" ? "image" : img.name || "image"}]`;
 
-export function formatOpenAIMessages(messages = [], model) {
-  const sees = supportsVision(model);
+export function formatOpenAIMessages(messages = [], model, sees = supportsVision(model)) {
   return messages.map((m) => {
     if (!m?.images?.length) return m;
     const { images, ...rest } = m;
@@ -964,6 +897,8 @@ const noThinking = (fixed) => ({ levels: [], off: true, fixed });
 export function thinkingControl(settings) {
   const ep = endpointFor(settings);
   const model = String(activeModel(settings) || "").replace(/^models\//, "");
+  /* notes are part of the reply, so any model can write them */
+  if (writesNotes(settings, true)) return SWITCH;
   if (ep.protocol === "text") {
     const tpl = textTemplateOf(ep.provider);
     return canThink(tpl) ? SWITCH : noThinking(`No switch in the ${tpl.name} format`);
@@ -1024,6 +959,11 @@ function thinkingRoom(ep, model, think) {
   if (ep.src === "local") return LOCAL_THINKING_ROOM;
   return { low: 1200, high: 8000 }[think] || 3000;
 }
+
+/* What the server is asked for: a model writing notes in its reply does no
+   thinking of its own, and the notes get their room beside the reply. */
+const serverThinking = (settings) => !writesNotes(settings) && thinkingFor(settings);
+const replyRoom = (ep, settings) => (writesNotes(settings) ? NOTES_TOKENS : thinkingRoom(ep, activeModel(settings) || "", thinkingFor(settings)));
 
 /* DeepSeek, GLM and Kimi think unless told not to: on their makers' own
    services, known by address since most are typed in as custom ones, and on
@@ -1170,7 +1110,7 @@ const cachedOf = (usage) => {
 
 export function streamChat(opts) {
   const ep = endpointFor(opts.settings);
-  const cap = genParams(opts.settings).max_tokens + thinkingRoom(ep, activeModel(opts.settings) || "", thinkingFor(opts.settings));
+  const cap = genParams(opts.settings).max_tokens + replyRoom(ep, opts.settings);
   return modelActivityRequest(opts, streamChatRequest, cap);
 }
 
@@ -1216,11 +1156,22 @@ async function streamChatRequest({ settings, messages, onSent, onToken, onReason
   messages = postProcess(messages, promptProcessingFor(settings, ep));
   /* what goes out, and to whom: after a fallback switch this is called again */
   onSent?.(messages, { model: activeModel(settings), provider: ep.name });
-  if (ep.protocol === "anthropic") return streamAnthropic({ settings, ep, messages, onToken, onReasoning, signal });
-  if (ep.src === "google") return streamGoogle({ settings, ep, messages, onToken, onReasoning, signal });
   if (ep.protocol === "text") return streamTextCompletion({ settings, ep, messages, onToken, onReasoning, onStats, signal, names });
+  if (ep.protocol === "anthropic" || ep.src === "google") {
+    const meter = createMeter(onStats, { promptTokens: messages.reduce((n, m) => n + msgTokens(m), 0), key: `${ep.base} ${activeModel(settings)}` });
+    const run = ep.protocol === "anthropic" ? streamAnthropic : streamGoogle;
+    try {
+      const res = await run({
+        settings, ep, messages, signal, meter,
+        onToken: (t) => { meter.out("writing", t); onToken(t); },
+        onReasoning: (t) => { meter.out("thinking", t); onReasoning?.(t); },
+      });
+      meter.done();
+      return res;
+    } finally { meter.stop(); }
+  }
   const style = genParams(settings);
-  const thinking = thinkingFor(settings);
+  const thinking = serverThinking(settings);
   const { src, base } = ep;
   const isLocal = src === "local";
   /* the routing and sampler extras below are OpenRouter's own fields */
@@ -1229,14 +1180,15 @@ async function streamChatRequest({ settings, messages, onSent, onToken, onReason
   learnSaved(activeModel(settings), ep.provider);
   const body = {
     model: activeModel(settings),
-    messages: formatOpenAIMessages(messages, activeModel(settings)),
+    /* a local server says itself whether it was started with its picture reader, and refuses the whole turn without one */
+    messages: formatOpenAIMessages(messages, activeModel(settings), isLocal && localServerOf(base)?.vision === false ? false : undefined),
     stream: true,
   };
   /* The sampler, then the cap: when thinking is allowed it has to have its
      own room, or it eats the reply's budget and the visible answer is empty
      or truncated. */
   Object.assign(body, samplerBody(style, ep));
-  body.max_tokens = style.max_tokens + thinkingRoom(ep, body.model, thinking);
+  body.max_tokens = style.max_tokens + replyRoom(ep, settings);
   /* a local context gives the reply what the prompt left, as in localTextRequest */
   const ctx = isLocal ? localServerOf(base)?.ctx : null;
   if (ctx) body.max_tokens = Math.max(128, Math.min(body.max_tokens, ctx - messages.reduce((n, m) => n + msgTokens(m), 0) - 8));
@@ -1347,8 +1299,18 @@ async function streamChatRequest({ settings, messages, onSent, onToken, onReason
      quietly hiding the thing it was there to measure. */
   const t0 = Date.now();
   let ttfb = null;
+  const estPrompt = messages.reduce((n, m) => n + msgTokens(m), 0);
+  /* how long a local server should take to read it, as for a text completion */
+  const plan = isLocal ? planRead(base, body.messages.map((m) => `\n${m.role}\n${typeof m.content === "string" ? m.content : JSON.stringify(m.content)}`).join(""), estPrompt) : null;
+  let reply = "";
+  const progress = isLocal && tellsProgress(base);
+  if (progress) Object.assign(body, { return_progress: true, timings_per_token: true });
+  const meter = createMeter(onStats, { promptTokens: estPrompt, readTokens: plan?.readTokens, ppSpeed: plan?.ppSpeed || 0, exact: isLocal, key: isLocal ? "" : `${base} ${body.model}`, uploadMs: isLocal ? 400 : 1500 });
+  let timings = null;
+  const tick = (stage, text) => meter.out(stage, text);
 
-  const res = await postChat({ ep, settings, body, signal, strict });
+  const res = await postChat({ ep, settings, body, signal, strict }).catch((e) => { meter.stop(); throw e; });
+  meter.accepted();
   const think = makeThinkFilter();
   let finishReason = null;
   let sawThinking = false;
@@ -1387,11 +1349,17 @@ async function streamChatRequest({ settings, messages, onSent, onToken, onReason
   await readFrames(ep, res, (frame, whole) => {
     /* Nova Bridge saying what it waits on: not the reply starting */
     if (typeof frame.nova_status === "string") { onStatus?.(frame.nova_status); return; }
+    serverFrame(meter, frame);
+    /* progress through the prompt is not the reply starting */
+    if (frame.prompt_progress && !frame.choices?.[0]?.delta?.content) return;
+    /* nor is the empty "assistant" frame PolyStrata opens with, before it has read anything */
+    if (progress && ttfb === null && frame.choices?.[0]?.delta?.role && Object.values(frame.choices[0].delta).filter(Boolean).length === 1 && !frame.choices[0].finish_reason) return;
     /* Any frame at all ends the waiting phase — a thinking token counts,
        since by then the provider has accepted the work and started. */
-    if (ttfb === null) ttfb = Date.now() - t0;
+    if (ttfb === null) { ttfb = Date.now() - t0; plan?.done(); }
     if (frame.model) servedBy = frame.model;
     if (frame.usage) usage = frame.usage;
+    if (frame.timings) timings = frame.timings;
     const err = frameError(frame, whole);
     if (err) { streamError = err; return; }
 
@@ -1400,18 +1368,32 @@ async function streamChatRequest({ settings, messages, onSent, onToken, onReason
     if (choice.finish_reason) finishReason = choice.finish_reason;
 
     const d = readDelta(choice.delta || (whole && choice.message));
-    emitThinking(d.thought);
+    if (d.thought) { tick("thinking", d.thought); emitThinking(d.thought); }
     if (d.text) {
       if (ttft === null) ttft = Date.now() - t0;
       const out = think.push(d.text);
+      if (out.text || out.reasoning?.trim()) tick(out.text ? "writing" : "thinking", out.text || out.reasoning);
       emitThinking(out.reasoning);
-      if (out.text) onToken(out.text);
+      if (out.text) { reply += out.text; onToken(out.text); }
     }
   });
+  if (plan && !streamError) {
+    plan.done(`\nassistant\n${reply}`);
+    if (timings?.prompt_per_second != null) plan.timed(Number(timings.prompt_per_second), Number(timings.prompt_n) || 0);
+    else if (ttfb > 0) plan.timed(plan.readTokens / (ttfb / 1000), plan.readTokens);
+  }
 
   const tail = think.flush();
   emitThinking(tail.reasoning);
   if (tail.text) onToken(tail.text);
+  const final = {};
+  if (timings) {
+    if (timings.prompt_n != null) Object.assign(final, { promptTokens: Number(timings.prompt_n), estimated: false });
+    if (timings.prompt_per_second != null) final.ppSpeed = Number(timings.prompt_per_second);
+    if (timings.predicted_per_second != null) final.tps = Number(timings.predicted_per_second);
+    if (timings.predicted_n != null) Object.assign(final, { tokens: Number(timings.predicted_n), approx: false });
+  }
+  meter.done(final);
   /* Raised only now, so any text that did arrive before the failure is
      still handed back to the caller and saved. */
   if (streamError) throw apiError({ status: errorStatus(streamError), headers: emptyHeaders }, { error: streamError }, errorFrom(ep, body.model, strict));
@@ -2106,7 +2088,7 @@ function anthropicSampling(model, { temperature, topP, topK }) {
 
 /* One streamed request in Anthropic's format. Text and thinking are handed
    out as they arrive; the result has the same shape streamChat returns. */
-export async function anthropicRequest({ ep, model, system = "", messages, maxTokens, temperature, topP, topK, thinking, signal, onText, onThinking, cacheSystem = false, prefill = false, useSystem = true }) {
+export async function anthropicRequest({ ep, model, system = "", messages, maxTokens, temperature, topP, topK, thinking, signal, onText, onThinking, cacheSystem = false, prefill = false, useSystem = true, meter }) {
   const conv = toAnthropicMessages(messages, model, { prefill: prefill && !thinking, useSystem });
   const sys = [system, conv.system].filter(Boolean).join("\n\n");
   const adaptive = CLAUDE_ADAPTIVE.test(model);
@@ -2147,6 +2129,8 @@ export async function anthropicRequest({ ep, model, system = "", messages, maxTo
     throw providerError(res, payload, { name: ep.name, model });
   }
 
+  meter?.accepted();
+
   let finishReason = null;
   let sawThinking = false;
   let servedBy = null;
@@ -2171,6 +2155,7 @@ export async function anthropicRequest({ ep, model, system = "", messages, maxTo
       servedBy = ev.message?.model || null;
       tokensIn = usageIn(ev.message?.usage);
       cached = ev.message?.usage?.cache_read_input_tokens ?? null;
+      if (tokensIn) meter?.server({ promptTokens: tokensIn, estimated: false, readTokens: tokensIn - (cached || 0) });
     } else if (ev.type === "content_block_delta") {
       if (["text_delta", "thinking_delta"].includes(ev.delta?.type)) say(ev.delta);
     } else if (ev.type === "message_delta") {
@@ -2199,7 +2184,7 @@ export async function anthropicRequest({ ep, model, system = "", messages, maxTo
 
 /* The chat's reply in Anthropic's format, from the same style settings the
    OpenAI-format path reads. */
-function streamAnthropic({ settings, ep, messages, onToken, onReasoning, signal }) {
+function streamAnthropic({ settings, ep, messages, onToken, onReasoning, signal, meter }) {
   const style = genParams(settings);
   const tuned = style.tuned;
   return anthropicRequest({
@@ -2217,6 +2202,7 @@ function streamAnthropic({ settings, ep, messages, onToken, onReasoning, signal 
     prefill: true,
     cacheSystem: true,
     useSystem: usesSystem(settings),
+    meter,
   });
 }
 
@@ -2284,7 +2270,7 @@ export function googleThinkingConfig(model, on) {
 
 const GOOGLE_STOP = { STOP: "stop", MAX_TOKENS: "length", SAFETY: "content_filter", PROHIBITED_CONTENT: "content_filter", BLOCKLIST: "content_filter", SPII: "content_filter", RECITATION: "content_filter", OTHER: "content_filter" };
 
-async function streamGoogle({ settings, ep, messages, onToken, onReasoning, signal }) {
+async function streamGoogle({ settings, ep, messages, onToken, onReasoning, signal, meter }) {
   const style = genParams(settings);
   const tuned = style.tuned;
   const model = activeModel(settings).replace(/^models\//, "");
@@ -2323,6 +2309,7 @@ async function streamGoogle({ settings, ep, messages, onToken, onReasoning, sign
     try { payload = JSON.parse(raw); } catch {}
     throw googleError(res, payload, model);
   }
+  meter.accepted();
   let finishReason = null, blocked = null, sawThinking = false, servedBy = null, usage = null, streamError = null;
   await readFrames(ep, res, (f) => {
     if (ttfb === null) ttfb = Date.now() - t0;
@@ -2339,6 +2326,8 @@ async function streamGoogle({ settings, ep, messages, onToken, onReasoning, sign
       if (ttft === null) ttft = Date.now() - t0;
       onToken(p.text);
     }
+    const u = f.usageMetadata;
+    if (u?.promptTokenCount) meter.server({ promptTokens: u.promptTokenCount, estimated: false, ...(u.candidatesTokenCount ? { tokens: u.candidatesTokenCount } : {}), ...(u.thoughtsTokenCount ? { thinkTokens: u.thoughtsTokenCount } : {}) });
   });
   if (streamError) throw googleError({ status: errorStatus(streamError) }, { error: streamError }, model);
   if (blocked) throw new Error(`Google blocked the prompt (${blocked}) before the model saw it. Something in the chat or the preset tripped its filter; edit it out, or use another model.`);
@@ -2358,9 +2347,9 @@ async function streamGoogle({ settings, ep, messages, onToken, onReasoning, sign
    same as the chat path's, local names included. */
 async function streamTextCompletion({ settings, ep, messages, onToken, onReasoning, onStats, signal, names, until }) {
   const style = genParams(settings);
-  const thinking = !!thinkingFor(settings) && canThink(textTemplateOf(ep.provider));
+  const thinking = !!serverThinking(settings) && canThink(textTemplateOf(ep.provider));
   const sampler = samplerBody(style, ep);
-  sampler.max_tokens += thinkingRoom(ep, activeModel(settings), thinking);
+  sampler.max_tokens += writesNotes(settings) || thinking ? replyRoom(ep, settings) : 0;
   return localTextRequest({
     settings, ep, messages, names, signal, onToken, onReasoning, onStats,
     sampler, thinking, until,
@@ -2447,20 +2436,31 @@ async function localTextRequest({ settings, ep, messages, names, signal, onToken
   const onAbort = () => koboldAbort(ep, headers, body.genkey);
   if (local) signal?.addEventListener("abort", onAbort, { once: true });
   /* how long the prompt should take, from the server's last measured speed */
-  const info = local ? localServerOf(ep.base) : null;
-  const stats = { stage: "prompt", promptTokens: counted || Math.round(prompt.length / 3.6), estimated: !counted, ppSpeed: info?.perf?.ppSpeed || 0, tokens: 0, thinkTokens: 0, tps: 0, at: Date.now() };
-  const report = () => onStats?.({ ...stats });
-  report();
+  const total = counted || Math.round(prompt.length / 3.6);
+  const plan = local ? planRead(ep.base, prompt, total) : null;
+  const meter = createMeter(onStats, { promptTokens: total, estimated: !counted, readTokens: plan?.readTokens, ppSpeed: plan?.ppSpeed || 0, exact: local, key: local ? "" : `${ep.base} ${model}`, uploadMs: local ? 400 : 1500 });
+  if (local && tellsProgress(ep.base)) Object.assign(body, { return_progress: true, timings_per_token: true });
   try {
-    const res = await readTextCompletion({ ep, settings, body, headers, model, signal, onToken, onReasoning, inThought, stats, report });
-    if (local && !until) fetchLocalPerf(ep.base, ep.key).then((perf) => { if (perf && onStats) onStats({ ...stats, stage: "done", promptTokens: perf.promptTokens || stats.promptTokens, tps: perf.speed || stats.tps, ppSpeed: perf.ppSpeed }); });
+    let reply = "";
+    const res = await readTextCompletion({
+      ep, settings, body, headers, model, signal, onReasoning, inThought, meter,
+      onToken: (t) => { if (!reply) plan?.done(); reply += t; onToken(t); },
+    });
+    meter.done();
+    /* a read-ahead's one token is thrown away */
+    plan?.done(until ? "" : reply);
+    if (local && !until) fetchLocalPerf(ep.base, ep.key).then((perf) => {
+      plan.timed(perf?.ppSpeed || plan.readTokens * 1000 / (res.ttfb || Infinity), plan.readTokens);
+      if (perf) meter.done({ ...(perf.promptTokens ? { promptTokens: perf.promptTokens } : {}), ...(perf.speed ? { tps: perf.speed } : {}), ppSpeed: perf.ppSpeed });
+    });
     return res;
   } finally {
+    meter.stop();
     signal?.removeEventListener("abort", onAbort);
   }
 }
 
-async function readTextCompletion({ ep, settings, body, headers, model, signal, onToken, onReasoning, inThought = false, stats = null, report = () => {} }) {
+async function readTextCompletion({ ep, settings, body, headers, model, signal, onToken, onReasoning, inThought = false, meter = null }) {
   const t0 = Date.now();
   let ttfb = null, ttft = null;
   let res;
@@ -2478,27 +2478,20 @@ async function readTextCompletion({ ep, settings, body, headers, model, signal, 
   }
   const think = makeThinkFilter({ inside: inThought });
   let finishReason = null, sawThinking = false, usage = null, streamError = null;
-  /* a local server sends one token per frame, so frames count tokens */
-  let firstAt = 0, lastReport = 0;
-  const tick = (stage) => {
-    if (!stats) return;
-    const now = Date.now();
-    if (!firstAt) firstAt = now;
-    if (stage === "thinking") stats.thinkTokens++; else stats.tokens++;
-    const n = stats.tokens + stats.thinkTokens;
-    stats.stage = stage;
-    stats.tps = n > 1 ? (n - 1) / ((now - firstAt) / 1000) : 0;
-    if (now - lastReport > 250 || n === 1) { lastReport = now; report(); }
-  };
+  meter?.accepted();
+  let stage = "";
   const emit = (t) => {
     const out = think.push(t);
     /* a piece held back as a possible tag brings neither, so the stage stays as it is */
-    tick(out.text ? "writing" : out.reasoning?.trim() ? "thinking" : stats?.stage);
+    stage = out.text ? "writing" : out.reasoning?.trim() ? "thinking" : stage;
+    if (stage) meter?.out(stage, out.text || out.reasoning);
     /* Gemma 4's empty thought channel leaves a bare newline: not thinking */
     if (out.reasoning && (sawThinking || out.reasoning.trim())) { sawThinking = true; onReasoning?.(out.reasoning); }
     if (out.text) { if (ttft === null) ttft = Date.now() - t0; onToken(out.text); }
   };
   await readFrames(ep, res, (f, whole) => {
+    if (meter) serverFrame(meter, f);
+    if (f.prompt_progress && !(f.choices?.[0]?.text ?? f.content)) return;
     if (ttfb === null) ttfb = Date.now() - t0;
     if (f.usage) usage = f.usage;
     const err = frameError(f, whole);

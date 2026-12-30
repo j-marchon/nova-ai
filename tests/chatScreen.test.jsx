@@ -36,13 +36,13 @@ describe("the entries active this turn", () => {
 });
 
 const page = { height: 0 };
-const Chat = ({ id = "k", streaming = false }) => {
+const Chat = ({ id = "k", streaming = false, last }) => {
   const ref = useRef(null);
   useOpening(ref, id, streaming);
   return <div ref={(n) => {
     ref.current = n;
     if (n) Object.defineProperty(n, "scrollHeight", { configurable: true, get: () => page.height });
-  }}><div /></div>;
+  }}><div>{last && <p data-chat-message="1" data-role={last.role} ref={(n) => { if (n) n.getBoundingClientRect = () => ({ top: last.top }); }} />}</div></div>;
 };
 
 describe("opening a chat", () => {
@@ -66,6 +66,10 @@ describe("opening a chat", () => {
     if (what === "wheel") el.dispatchEvent(new Event("wheel")); else await show(props);
     grow(5640);
     expect(el.scrollTop).toBe(5000);
+  });
+  it.each([["assistant", 288], ["user", 5000]])("opens on the first line of a long last message, unless it is yours (%s)", async (role, at) => {
+    await show({ last: { role, top: 300 } });
+    expect(el.scrollTop).toBe(at);
   });
   it("holds the next chat too", async () => {
     await show();

@@ -1,4 +1,5 @@
 import { CARD_AVATAR_PX, IMPORT_BG_PX, b64ToBytes, cardFields, characterFromCard } from "./cards.js";
+import { picturesIn, withoutPictures } from "./pictures.js";
 import { readImage } from "./util.js";
 
 /* ---------- Chub ----------
@@ -189,6 +190,9 @@ export function plainNotes(text) {
     .trim();
 }
 
+/* a card's own notes keep their pictures, listed after the words */
+const cardNotes = (text) => [plainNotes(withoutPictures(text)), ...picturesIn(text).map((p) => `![${p.alt}](${p.url})`)].filter(Boolean).join("\n\n");
+
 /* The full public description of one card, for its detail sheet. Cached, so
    opening the same card twice costs one request. */
 const notesCache = new Map();
@@ -196,7 +200,7 @@ export async function chubNotes(fullPath) {
   if (notesCache.has(fullPath)) return notesCache.get(fullPath);
   const r = await chubGet(`${CHUB_API}/api/characters/${fullPath}?full=true`);
   const node = r?.node || {};
-  const out = plainNotes(node.description || node.definition?.description || "");
+  const out = cardNotes(node.description || node.definition?.description || "");
   notesCache.set(fullPath, out);
   return out;
 }
@@ -241,7 +245,7 @@ export async function chubImport(fullPath) {
   const ch = characterFromCard(fields, avatar, { kind: "chub", fullPath }, background);
   /* the card's public description and one-line tagline come along, so the
      card still says what it is once it is yours */
-  const notes = plainNotes(d.description || node.description);
+  const notes = cardNotes(d.description || node.description);
   return {
     ...ch,
     ...(node.tagline ? { tagline: String(node.tagline).trim() } : {}),

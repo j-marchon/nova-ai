@@ -57,7 +57,7 @@ const BRIDGE = [
     "Gemini: paste your gemini.google.com cookies (chat only).",
   ]],
   ["Use it", [
-    "Pick Nova Bridge and a model in Settings → Connection.",
+    "Pick Subscriptions and a model in Settings → Connection.",
   ]],
 ];
 

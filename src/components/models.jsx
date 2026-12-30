@@ -5,7 +5,7 @@ import { activeModel, fetchOpenAIModels, fetchProviderModels, priceLabel, provid
 import { LOCAL_PRESETS, activeProvider, isLocalProvider, patchProvider } from "../lib/providers.js";
 import { forgetHealth, healthRev, loadHealth, peekHealth, retirement, subscribeHealth } from "../lib/modelHealth.js";
 import { cleanModelName, fetchLocalServer, localName, localServerOf, subscribeLocal } from "../lib/localServer.js";
-import { findKobold } from "../lib/bridgeFind.js";
+import { findLocalServers } from "../lib/bridgeFind.js";
 import { withThinking } from "../lib/styles.js";
 import { isWide } from "../lib/wide.js";
 import { modelLabel } from "../lib/models.js";
@@ -448,8 +448,8 @@ function NoServer({ provider, name, busy, onRetry, bridgeLan, onFound }) {
   const search = async () => {
     setLooking(true);
     try {
-      const hit = await findKobold({ saved: provider.base, bridgeLan });
-      if (hit) onFound({ base: hit.base });
+      const [hit] = await findLocalServers({ saved: provider.base, bridgeLan });
+      if (hit) onFound({ base: hit.base, protocol: hit.protocol });
     } finally { setLooking(false); }
   };
   return (
@@ -462,7 +462,7 @@ function NoServer({ provider, name, busy, onRetry, bridgeLan, onFound }) {
       </ul>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" icon={RefreshCw} onClick={onRetry} disabled={busy}>{busy ? "Asking" : "Try again"}</Button>
-        {name === "KoboldCpp" && onFound && <Button size="sm" icon={Search} onClick={search} disabled={looking}>{looking ? "Looking" : "Find on Wi-Fi"}</Button>}
+        {onFound && <Button size="sm" icon={Search} onClick={search} disabled={looking}>{looking ? "Searching" : "Search network"}</Button>}
       </div>
     </div>
   );

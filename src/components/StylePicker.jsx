@@ -36,18 +36,23 @@ const hasParts = (c) => !!c && ((c.st?.blocks || []).some((b) => !b.marker) || O
    straight away through save(item). */
 function PresetParts({ c, save }) {
   const blocks = (c.st?.blocks || []).map((b, i) => ({ b, i })).filter((x) => !x.b.marker);
-  const scripts = Object.keys(SCRIPT_KINDS)
+  /* Nova's Default shows only its switches, writing and graphics apart: its scripts follow them */
+  const builtIn = c.id === DEFAULT_PRESET_ID;
+  const groups = builtIn
+    ? [["Writing", blocks.filter((x) => x.b.group !== "graphics")], ["Graphics", blocks.filter((x) => x.b.group === "graphics")]]
+    : [["Parts", blocks]];
+  const scripts = builtIn ? [] : Object.keys(SCRIPT_KINDS)
     .flatMap((k) => (Array.isArray(c[k]) ? c[k] : []).map((r, i) => ({ k, i, r })))
     .sort((a, b) => byName(a.r, b.r));
   return (
     <div className="space-y-5" data-preset-parts>
-      {blocks.length > 0 && (
-        <Block title={`Parts · ${blocks.filter((x) => x.b.on).length} of ${blocks.length} on`}>
-          {blocks.map(({ b, i }) => (
+      {groups.map(([title, list]) => list.length > 0 && (
+        <Block key={title} title={`${title} · ${list.filter((x) => x.b.on).length} of ${list.length} on`}>
+          {list.map(({ b, i }) => (
             <ToggleRow key={i} title={b.name} on={!!b.on} onClick={() => save({ ...c, st: { ...c.st, blocks: c.st.blocks.map((x, j) => (j === i ? { ...x, on: !x.on } : x)) } })} />
           ))}
         </Block>
-      )}
+      ))}
       {scripts.length > 0 && (
         <Block title={`Scripts · ${scripts.filter((x) => !x.r.disabled).length} of ${scripts.length} on`}>
           {scripts.map(({ k, i, r }) => (

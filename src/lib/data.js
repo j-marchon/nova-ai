@@ -1,6 +1,6 @@
 import { UI_BASE, normalizeBubbleScale, normalizeUiScale } from "./uiScale.js";
 import { isPackId } from "../skins/pack.js";
-import { DEFAULT_PROVIDERS, newProvider, providersFromLegacy } from "./providers.js";
+import { newProvider, providersFromLegacy } from "./providers.js";
 import { DEFAULT_STYLE, STYLE_PRESETS, customStyleList, tuningKey } from "./styles.js";
 import { DEFAULT_PRESET_ID } from "./defaultPreset.js";
 import { uid } from "./util.js";
@@ -182,8 +182,8 @@ export const emptyData = {
   settings: {
     /* Saved providers, each with its own key, model and favourites, and the
        one replies come from. See lib/providers.js. */
-    providers: DEFAULT_PROVIDERS,
-    activeProvider: "openrouter",
+    providers: [],
+    activeProvider: "",
     /* Check for updates (lib/updates.js): on, until the user turns it off */
     updateCheck: true,
     /* Which generation of these defaults the data has been moved onto
@@ -454,8 +454,8 @@ export function normalizeData(input) {
       if (!Array.isArray(p.settings?.providers)) Object.assign(d.settings, providersFromLegacy(p.settings || {}));
       for (const k of ["apiKey", "model", "baseUrl", "source", "googleKey", "googleModel", "favoriteModels"]) delete d.settings[k];
       d.settings.providers = d.settings.providers.map((x) => ({ ...newProvider(x.preset), ...x }));
-      /* Nova Bridge is always there, first, under its own name (it cannot be edited or removed) */
-      const bridges = d.settings.providers.filter((x) => x.preset === "nova-bridge").map((x) => ({ ...x, name: "Nova Bridge" }));
+      /* Subscriptions (the Bridge) is always there, first, under its own name (it cannot be edited or removed) */
+      const bridges = d.settings.providers.filter((x) => x.preset === "nova-bridge").map((x) => ({ ...x, name: "Subscriptions" }));
       d.settings.providers = [...(bridges.length ? bridges : [newProvider("nova-bridge", {}, d.settings.providers)]), ...d.settings.providers.filter((x) => x.preset !== "nova-bridge")];
       if (!d.settings.providers.some((x) => x.id === d.settings.activeProvider)) d.settings.activeProvider = d.settings.providers[0]?.id || "";
       if (!d.settings.voice || typeof d.settings.voice !== "object") {

@@ -11,7 +11,7 @@ import { lineOf, searchText, snippet, timeOf } from "./chats.js";
 
 /* The sections of Settings (SettingsPage.jsx), with other words they are found by */
 const SETTINGS = [
-  { id: "connection", label: "Connection", words: "model provider api key openrouter google connect nova bridge claude chatgpt subscription computer pair usage tokens cost spend fallback" },
+  { id: "connection", label: "Connection", words: "model provider api key openrouter google connect nova bridge subscriptions local claude chatgpt subscription computer pair usage tokens cost spend fallback" },
   { id: "writing", label: "Writing", words: "replies length style prompt preset memory summary scope context tokens banned translate translation voice read aloud" },
   { id: "chats", label: "Chats", words: "phone bubble width text size colour activity" },
   { id: "look", label: "Look", words: "theme dark light skin appearance text size background motion icon colour font" },

@@ -157,4 +157,5 @@
 .nv-page-wrap:has(.nv-set-stack > .nv-style-page) > .nv-set-back { display: none; }
 .nv-set-stack > .nv-style-page > .nv-style-head h3 { font-size: 22px; font-stretch: 116%; }
 .nv-page-wrap .nv-set-stack > .nv-style-page { padding-top: calc(8px + var(--sa-t)); }
-.nv-popup .nv-style-bare { padding: 0; }
+/* the pop-up is the one that scrolls: a scroller of its own here would swallow the wheel */
+.nv-popup .nv-style-bare { height: auto; overflow: visible; overscroll-behavior: auto; padding: 0; }

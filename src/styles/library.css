@@ -52,6 +52,9 @@
 .lib-chub .nv-row-label { font-weight: 650; }
 .lib-chub[aria-pressed="true"] { width: auto; min-height: 44px; padding: 6px 16px 6px 12px; gap: 10px; background: var(--nv-s2); box-shadow: var(--nv-rim); }
 .lib-chub[aria-pressed="true"] > svg { width: 18px; height: 18px; }
+/* the way back stays in reach however far down Chub you are */
+.lib-chub[aria-pressed="true"] { position: sticky; top: calc(var(--sa-t) + 8px); z-index: 19; }
+@media (min-width: 1024px) { :root:not([data-skin]) .lib-chub[aria-pressed="true"] { top: calc(76px + var(--sa-t)); } }
 @media (hover: hover) { .lib-chub:hover { filter: brightness(1.12); } }
 
 /* ---------- the grid ---------- */
@@ -157,7 +160,8 @@
 .lib-turn { transition: transform .18s var(--ease-out); }
 .lib-turn[data-open] { transform: rotate(180deg); }
 .lib-text { padding: 0 16px 14px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.55; color: var(--nv-muted); }
-.lib-notes { padding: 14px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+.lib-more { min-height: 44px; margin-bottom: -10px; font-size: 14px; font-weight: 600; color: var(--nv-muted); }
+@media (hover: hover) { .lib-more:hover { color: var(--nv-ink); } }
 .nv-root .lib-maker { margin-left: calc(var(--nv-btn-pad) * -1); }
 .nv-root .lib-tag { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-height: 26px; min-width: 0; padding: 3px 9px; border-radius: 8px; font-size: 12px; background: var(--nv-control); color: var(--nv-muted); box-shadow: var(--nv-rim); }
 @media (hover: hover) { .nv-root .lib-tag:hover { color: var(--nv-ink); } }

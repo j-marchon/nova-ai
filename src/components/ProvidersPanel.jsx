@@ -1,14 +1,14 @@
 import { providerFetch } from "../lib/providerTransport.js";
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, CircleHelp, ExternalLink, Eye, EyeOff, Plus, RefreshCw, Search, Zap } from "lucide-react";
+import { ChevronLeft, CircleHelp, ExternalLink, Eye, EyeOff, Plus, Search, Zap } from "lucide-react";
 import { DeleteRow } from "./DeleteRow.jsx";
 import { AccBtn, Block, Button, Field, Modal, Row, Segmented, TextArea, TextInput } from "./ui.jsx";
 import { Disclosure } from "./motion/Disclosure.jsx";
 import { Fold } from "./SettingRows.jsx";
 import { fetchProviderModels, textTemplateOf } from "../lib/api.js";
 import { localName } from "../lib/localServer.js";
-import { findBridgeOnce, findKobold, healthOf, pageHost, probe } from "../lib/bridgeFind.js";
-import { LocalServerCard, SetupSteps, useLocalServer, useLocalServers } from "./LocalServer.jsx";
+import { findBridgeOnce, findLocalServers, findServerAt, healthOf, pageHost, probe } from "../lib/bridgeFind.js";
+import { LocalServerCard, useLocalServers } from "./LocalServer.jsx";
 import { SUBSCRIPTION_PROVIDERS } from "../lib/subBridge.js";
 import { INSTRUCT_TEMPLATES, instructFrom, templateOf } from "../lib/instruct.js";
 import {
@@ -35,6 +35,9 @@ export function addressOf(text) {
   const url = /^https?:\/\//i.test(t) ? t : `${isPrivateBase(`http://${t}`) ? "http" : "https"}://${t}`;
   try { new URL(url); return url; } catch { return ""; }
 }
+
+/* a name Nova gave, not one typed by hand */
+const presetName = (name) => !name || ["Local server", "Your server"].includes(name) || LOCAL_PRESETS.some((l) => l.name === name);
 
 /* `bridgeCard`: Nova Bridge's own card above the list (Settings shows it in
    a frame of its own instead) */
@@ -130,13 +133,12 @@ function AddProvider({ list, bridgeLan, onSave, onClose }) {
     <Modal title={draft ? `Add ${presetOf(draft.preset) === CUSTOM ? (draft.local ? "a local server" : "a custom address") : presetOf(draft.preset).name}` : "Add a provider"} onClose={onClose}>
       {!draft ? (
         <div className="nv-set-stack">
-          {[...TAG_ORDER.slice(0, 1), "On your computer", ...TAG_ORDER.slice(1), "Anything else"].map((tag) => {
-            const rows = tag === "On your computer"
-              ? [{ id: "local", name: "Local server", sub: "KoboldCpp, LM Studio, Ollama or llama.cpp on your Wi-Fi", added: list.filter((p) => isLocalProvider(p)).length,
-                onClick: () => setDraft(newProvider("custom", { name: "KoboldCpp", base: "", protocol: "text", local: true, instructAuto: true }, list)) }]
-              : tag === "Anything else"
+          {[...TAG_ORDER, "Anything else"].map((tag) => {
+            const rows = tag === "Anything else"
               ? [{ id: "custom", name: "Custom address", sub: "Any server that speaks like OpenAI or Anthropic", added: count("custom"), onClick: () => pick("custom") }]
               : services.filter((p) => p.tag === tag).map((p) => ({ id: p.id, name: p.name, sub: p.blurb, added: count(p.id), onClick: () => pick(p.id) }));
+            if (tag === "Recommended") rows.push({ id: "local", name: "Local", sub: "KoboldCpp, Strata, Ollama, LM Studio or llama.cpp", added: list.filter((p) => isLocalProvider(p)).length,
+              onClick: () => setDraft(newProvider("custom", { name: "Local server", base: "", protocol: "openai", local: true, instructAuto: true }, list)) });
             return rows.length > 0 && (
               <Block key={tag} title={tag}>
                 {rows.map((r) => <Row key={r.id} label={r.name} sub={r.sub} value={r.added ? `${r.added} added` : undefined} onClick={r.onClick} />)}
@@ -175,52 +177,114 @@ function ProviderForm(props) {
   return <RemoteForm {...props} />;
 }
 
-/* A server on your own machine: found on this device or the Wi-Fi, so there
-   is nothing to type. The address, the format and a password (only for a
-   KoboldCpp started with --password) are under More. */
+/* A server on your own machine. A new one is looked for once by itself; from
+   there a server is picked from what was found, or its address typed. */
 function LocalForm({ bridgeLan, draft, setDraft, onSave, onRemove, isNew = false }) {
-  /* the search ends after more typing, so it patches the newest draft */
+  /* a search ends after more typing, so it patches the newest draft */
   const latest = useRef(draft);
   latest.current = draft;
-  const set = (patch) => setDraft({ ...latest.current, ...patch });
-  const { info, refresh } = useLocalServer(draft.base, draft.key);
-  const [looking, setLooking] = useState(false);
-  const search = async () => {
-    setLooking(true);
-    try {
-      const hit = await findKobold({ saved: draft.base, bridgeLan });
-      if (hit) set({ base: hit.base });
-    } finally { setLooking(false); }
+  const set = (patch) => setDraft(latest.current = { ...latest.current, ...patch });
+  const [found, setFound] = useState([]);
+  const [busy, setBusy] = useState(""); // "" | "search" | "connect"
+  const [note, setNote] = useState("");
+  /* the address as typed: it becomes the server's once it is connected or saved */
+  const [typed, setTyped] = useState(draft.base);
+  const typedNow = useRef(typed);
+  const type = (text) => { typedNow.current = text; setTyped(text); };
+  useEffect(() => type(draft.base), [draft.base]);
+  /* leaving the form ends its search */
+  const stop = useRef(null);
+  useEffect(() => () => stop.current?.abort(), []);
+
+  const use = (hit) => {
+    type(hit.base);
+    set({ base: hit.base, protocol: hit.protocol, local: true, ...(presetName(latest.current.name) ? { name: hit.name } : {}) });
   };
-  /* a new one goes looking straight away */
-  useEffect(() => { if (isNew && !draft.base) search(); }, []);
-  const base = addressOf(draft.base);
-  const ready = !!base;
+  const search = async (asked) => {
+    stop.current?.abort();
+    const { signal } = stop.current = new AbortController();
+    setBusy("search");
+    setNote("");
+    const show = (hits) => {
+      if (signal.aborted) return;
+      setFound(hits);
+      if (isNew && !typedNow.current) use(hits[0]);
+    };
+    const hits = await findLocalServers({ saved: latest.current.base, bridgeLan, all: true, signal, onFound: show });
+    if (signal.aborted) return;
+    setBusy("");
+    if (!hits.length) setFound([]);
+    /* the search nobody asked for says nothing when it finds nothing */
+    if (asked && !hits.length) setNote("No server answered. Check that it is running with a model loaded, and that it allows other devices on the network.");
+  };
+  useEffect(() => { if (isNew && !draft.base) search(false); }, []);
+
+  const connect = async () => {
+    const address = addressOf(typedNow.current);
+    if (!address) return;
+    stop.current?.abort();
+    setBusy("connect");
+    setNote("");
+    const hits = await findServerAt(address, latest.current.key);
+    setBusy("");
+    if (hits.length) {
+      setFound((list) => [...hits, ...list.filter((h) => !hits.some((x) => x.base === h.base))]);
+      use(hits[0]);
+      return;
+    }
+    const base = new URL(address).pathname === "/" ? `${address.replace(/\/+$/, "")}/v1` : address;
+    type(base);
+    set({ base, local: true });
+    setNote(`Nothing answered at ${hostOf(base)}. You can still ${isNew ? "add" : "save"} it.`);
+  };
+  /* the usual port of another program, on the computer already typed */
+  const pickKind = (l) => {
+    const at = addressOf(typedNow.current);
+    const host = at ? new URL(at).hostname : "localhost";
+    const base = l.base.replace("localhost", host);
+    type(base);
+    setNote("");
+    set({ base, name: l.name, protocol: l.protocol, local: true });
+  };
+  const save = async () => {
+    if (typedNow.current !== latest.current.base) await connect();
+    onSave(latest.current);
+  };
+  const running = localName(draft);
   return (
     <div className="nv-set-form">
-      {draft.base ? (
-        <div className="nv-frame nv-rows"><LocalServerCard provider={draft} bridgeLan={bridgeLan} onChange={set} /></div>
-      ) : (
-        <>
-          <div role="status">
-            <p className="nv-set-strong">{looking ? "Looking for a model server…" : "No model server found"}</p>
-            <p className="nv-set-note">{looking ? "This device, then your Wi-Fi" : "Check these, then search again, or type its address under More."}</p>
+      <Field label="Address">
+        <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); connect(); }}>
+          <div className="flex-1 min-w-0">
+            <TextInput value={typed} onChange={(e) => { type(e.target.value.trim()); setNote(""); }} aria-label="Server address"
+              placeholder="192.168.1.10:5001" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
           </div>
-          {!looking && <><SetupSteps /><Button className="justify-self-start" icon={Search} onClick={search}>Search again</Button></>}
-        </>
+          <Button type="submit" disabled={!addressOf(typed) || busy === "connect"} className="shrink-0">{busy === "connect" ? "Connecting…" : "Connect"}</Button>
+        </form>
+      </Field>
+      <Button className="justify-self-start" icon={Search} onClick={() => search(true)} disabled={busy === "search"}>
+        {busy === "search" ? "Searching…" : "Search this device and network"}
+      </Button>
+      {note && <p role="status" className="nv-set-note">{note}</p>}
+      {found.length > 0 && (
+        <div className="nv-frame nv-rows">
+          {found.map((h) => (
+            <Row key={h.base} label={h.name} sub={hostOf(h.base)} value={draft.base === h.base ? "Selected" : undefined} chevron={false}
+              aria-pressed={draft.base === h.base} onClick={() => use(h)} />
+          ))}
+        </div>
       )}
-      <Fold label="More" sub="Address, name, format and password">
+      <Field label="Program">
+        <div className="nv-set-actions">
+          {LOCAL_PRESETS.map((l) => (
+            <Button key={l.name} size="sm" selected={!!draft.base && running === l.name} onClick={() => pickKind(l)}>{l.name}</Button>
+          ))}
+        </div>
+      </Field>
+      {draft.base && <div className="nv-frame nv-rows"><LocalServerCard provider={draft} bridgeLan={bridgeLan} onChange={set} find={false} /></div>}
+      <Fold label="More" sub="Name, format and password">
           <Field label="Name">
-            <TextInput value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="KoboldCpp" />
-          </Field>
-          <Field label="Address">
-            <TextInput
-              value={draft.base}
-              onChange={(e) => set({ base: e.target.value.trim() })}
-              onBlur={() => { if (base && base !== draft.base) set({ base }); else if (base) refresh(true); }}
-              placeholder="http://192.168.1.10:5001/v1"
-              inputMode="url" autoCapitalize="off" autoCorrect="off"
-            />
+            <TextInput value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="Local server" />
           </Field>
           <FormatField>
             <Segmented
@@ -235,7 +299,7 @@ function LocalForm({ bridgeLan, draft, setDraft, onSave, onRemove, isNew = false
       </Fold>
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex-1" />
-        <AccBtn disabled={!ready || (isNew && !info?.online)} onClick={() => onSave({ ...draft, base })} icon={isNew ? Plus : undefined}>{isNew ? "Add" : "Save"}</AccBtn>
+        <AccBtn disabled={!addressOf(typed) || busy === "connect"} onClick={save} icon={isNew ? Plus : undefined}>{isNew ? "Add" : "Save"}</AccBtn>
       </div>
       {onRemove && <div className="nv-set-remove"><DeleteRow label="Remove this provider" onConfirm={onRemove} /></div>}
     </div>
@@ -447,6 +511,9 @@ function usePageVisible() {
   return visible;
 }
 
+/* only the first search of a session goes looking on the network by itself */
+let lookedOnce = false;
+
 /* `alwaysOpen`: in Settings the card is not folded */
 export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
   const list = settings.providers || [];
@@ -497,12 +564,15 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
     return findBridgeOnce({ saved: saved?.base, lan: s.bridgeLan, tailnet: s.bridgeTailnet, pageHost: pageHost(), ...opts });
   };
 
-  /* the full search, again whenever "Search again" is tapped */
+  /* the full search once by itself, then whenever Search is tapped; after
+     that first one, reopening the panel only checks the likely addresses */
   useEffect(() => {
     if (found.status === "found" && entry?.base === found.base) return;
     let cancelled = false;
     setFound({ status: "looking" });
-    search().then((hit) => {
+    const deep = round > 0 || !lookedOnce;
+    lookedOnce = true;
+    search({ deep }).then((hit) => {
       if (cancelled) return;
       if (hit) settle(hit);
       else setFound({ status: "missing" });
@@ -513,16 +583,16 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
     return () => { cancelled = true; };
   }, [round, entry?.base]);
 
-  /* while missing, keep looking (no network sweep): a bridge started after
-     the panel opened, or back after a restart, shows up by itself */
+  /* a paired bridge that went away: its own addresses are checked, nothing is
+     searched, so it is back by itself after a restart */
   useEffect(() => {
-    if (found.status !== "missing" || !visible) return;
+    if (found.status !== "missing" || !entry?.key || !visible) return;
     let cancelled = false;
     const t = setInterval(() => {
-      search({ sweep: false }).then((hit) => { if (hit && !cancelled) settle(hit); }).catch((e) => console.warn("Bridge search failed", e));
+      search().then((hit) => { if (hit && !cancelled) settle(hit); }).catch((e) => console.warn("Bridge search failed", e));
     }, 6000);
     return () => { cancelled = true; clearInterval(t); };
-  }, [found.status, visible]);
+  }, [found.status, !!entry?.key, visible]);
 
   /* while found, keep the status honest (and sign-ins moving) */
   const bridgeKey = entry && !bridgeTrusted(entry, found.base) ? "" : key;
@@ -558,8 +628,13 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
   const startBridge = async () => {
     setLaunching(true);
     try { await window.novaDesktop.startBridge(); } catch (e) { console.warn("Could not start Nova Bridge", e); }
-    /* the window opens and starts hosting in a moment: look again then */
-    setTimeout(() => { setLaunching(false); setRound((r) => r + 1); }, 2500);
+    /* the window opens and starts hosting in a moment */
+    for (let i = 0; i < 8; i++) {
+      await new Promise((done) => setTimeout(done, 2500));
+      const hit = await search({ deep: false }).catch(() => null);
+      if (hit) { settle(hit); break; }
+    }
+    setLaunching(false);
   };
 
   /* `auto`: this computer's own session pairing by itself; it does not
@@ -622,13 +697,13 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
   };
 
   const summary = status === "looking" ? "Looking…"
-    : status === "missing" ? "Not found"
+    : status === "missing" ? (round ? "Not found" : "Not connected")
     : locked ? pairing?.status === "pending" ? "Awaiting approval" : "Access required"
     : connected.length ? `${connected.length} connected` : "Running";
 
   return (
     <div className="nv-fold">
-      <Row icon={Zap} label="Nova Bridge" sub={summary}
+      <Row icon={Zap} label="Subscriptions" sub={summary}
         {...(alwaysOpen ? {} : { onClick: () => onChange({ bridgeCardOpen: !open }), "aria-expanded": open })} />
 
       {open && (
@@ -768,7 +843,7 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
           {status === "found" && !locked && (
             !entry ? (
               <Button variant="primary" icon={Plus} onClick={addBridge} className="justify-self-start">
-                Add Nova Bridge
+                Add Subscriptions
               </Button>
             ) : (
               <p className="nv-set-note">{inUse ? "In use" : "Added"}</p>
@@ -781,8 +856,8 @@ export function NovaBridgeCard({ settings, onChange, alwaysOpen = false }) {
                 <p>Use your Google (including the Gemini app), Claude or ChatGPT subscription like OpenRouter, at no API cost.</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Button icon={RefreshCw} onClick={() => setRound((r) => r + 1)}>
-                  Search again
+                <Button icon={Search} onClick={() => setRound((r) => r + 1)}>
+                  Search
                 </Button>
                 {!manual && (
                   <Button variant="ghost" size="sm" onClick={() => setManual(true)} >

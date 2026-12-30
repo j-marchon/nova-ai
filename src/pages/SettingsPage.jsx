@@ -29,7 +29,7 @@ const GROUPS = [
 ];
 const SECTIONS = GROUPS.flat();
 /* where other screens' older names for a section now live: [section, setting] */
-const MOVED = { model: ["connection"], bridge: ["connection", "Nova Bridge"], usage: ["connection", "Usage"], replies: ["writing"], memory: ["writing", "Context window"], backup: ["data"], update: ["about", "Updates"] };
+const MOVED = { model: ["connection"], bridge: ["connection", "Subscriptions"], usage: ["connection", "Usage"], replies: ["writing"], memory: ["writing", "Context window"], backup: ["data"], update: ["about", "Updates"] };
 
 const KEY = "nova-settings-section";
 const lastSection = () => {

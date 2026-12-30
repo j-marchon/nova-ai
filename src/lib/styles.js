@@ -6,7 +6,7 @@
 
 import { activeModel, givenSampler, sourceOf } from "./api.js";
 import { readTavernPreset, stPresetOf } from "./tavern.js";
-import { DEFAULT_PRESET, DEFAULT_PRESET_ID } from "./defaultPreset.js";
+import { DEFAULT_PRESET, DEFAULT_PRESET_ID, LOCAL_DEFAULT_PRESET, withParts } from "./defaultPreset.js";
 
 export const STYLE_PRESETS = [
   { id: "neutral", name: "No prompt", desc: "Only your card and the conversation", bare: true, frame: "a roleplay", limit: "", body: "", temperature: 1, maxTokens: 1000 },
@@ -236,10 +236,14 @@ export function withTuning(settings, presetId, tune) {
 }
 
 /* Thinking on or off, remembered per model like the tuning above. A model
-   never switched starts from the old app-wide switch. */
+   never switched starts from the old app-wide switch, except on your own
+   machine with Nova's Default, where thinking is the scene notes: those start on. */
 /* false, true (the model's own amount) or "low" / "medium" / "high" (api.js thinkingControl) */
-export const thinkingValue = (settings) => settings?.modelThinking?.[tuningKey(settings)] ?? settings?.thinking ?? false;
+export const thinkingValue = (settings) => settings?.modelThinking?.[tuningKey(settings)] ?? (writesNotes(settings, true) || (settings?.thinking ?? false));
 export const thinkingOn = (settings) => !!thinkingValue(settings);
+/* whether a reply opens with SCENE_NOTES; `could`: would if thinking were on */
+export const writesNotes = (settings, could = false) =>
+  !!settings && sourceOf(settings) === "local" && !!activePreset(settings).custom && activeCustomStyle(settings)?.id === DEFAULT_PRESET_ID && (could || thinkingOn(settings));
 
 export const withThinking = (settings, value) =>
   ({ ...settings, modelThinking: { ...(settings.modelThinking || {}), [tuningKey(settings)]: value } });
@@ -272,16 +276,16 @@ export function styleTuning(settings, preset) {
 
    Written or imported, kept in settings.customStyles, so they are saved on
    the device with everything else and travel with a backup. */
-/* The built-in Default always comes from the app; a saved copy of it only carries which parts and scripts were switched off, by name, so a newer Default is never hidden behind an older copy */
+/* The built-in Default always comes from the app; a saved copy of it only carries which parts were switched, by name, so a newer Default is never hidden behind an older copy. Its scripts follow its parts. */
 function withSwitches(base, mine) {
-  const parts = new Set((mine.st?.blocks || []).filter((b) => b.on === false).map((b) => b.name));
-  const scripts = Object.fromEntries(["regex", "display", "saved"].map((k) => [k, new Set((mine[k] || []).filter((x) => x?.disabled).map((x) => x.name))]));
+  const switched = new Map((mine.st?.blocks || []).map((b) => [b.name, b.on !== false]));
+  const blocks = base.st.blocks.map((b) => (b.marker || !switched.has(b.name) ? b : { ...b, on: switched.get(b.name) }));
   return {
     ...base,
     ...(mine.name ? { name: mine.name } : {}),
     ...(mine.sampler ? { sampler: mine.sampler } : {}),
-    st: { ...base.st, blocks: base.st.blocks.map((b) => (parts.has(b.name) ? { ...b, on: false } : b)) },
-    ...Object.fromEntries(["regex", "display", "saved"].filter((k) => base[k]).map((k) => [k, base[k].map((r) => (scripts[k].has(r.name) ? { ...r, disabled: true } : r))])),
+    st: { ...base.st, blocks },
+    display: withParts(base.display, blocks),
   };
 }
 
@@ -289,7 +293,8 @@ export function customStyleList(settings) {
   const saved = Array.isArray(settings?.customStyles) ? settings.customStyles : [];
   /* Nova's Default leads; a saved copy of it (an edit) stands in for the original */
   const mine = saved.find((x) => x?.id === DEFAULT_PRESET_ID);
-  return [mine ? withSwitches(DEFAULT_PRESET, mine) : DEFAULT_PRESET, ...saved.filter((x) => x?.id !== DEFAULT_PRESET_ID)];
+  const base = settings && sourceOf(settings) === "local" ? LOCAL_DEFAULT_PRESET : DEFAULT_PRESET;
+  return [mine ? withSwitches(base, mine) : base, ...saved.filter((x) => x?.id !== DEFAULT_PRESET_ID)];
 }
 
 /* What a prompt brings besides its text, for the icons beside its name:

@@ -333,7 +333,8 @@ function Nova({ data, setData }) {
     const check = () => {
       const s = dataRef.current?.settings;
       const p = s && activeProvider(s);
-      if (p?.preset !== "nova-bridge") return;
+      /* one never paired is searched for once, by its card in Settings */
+      if (p?.preset !== "nova-bridge" || !p.key) return;
       findBridgeOnce({ saved: p.base, lan: s.bridgeLan, tailnet: s.bridgeTailnet, pageHost: pageHost() })
         .then((hit) => { if (hit) moveTo(hit); })
         .catch((e) => console.error("Nova Bridge lookup failed", e));
@@ -476,7 +477,9 @@ function Nova({ data, setData }) {
     const el = pageEl.current;
     if (!el) return;
     stop(el);
-    set(el, { x: toLayout(x), opacity: x ? 1 - Math.min(Math.abs(x) / 400, .35) : 1 });
+    /* at rest nothing stays behind: any transform, even a zero one, makes the pop-ups inside open relative to the page's top */
+    if (x) set(el, { x: toLayout(x), opacity: 1 - Math.min(Math.abs(x) / 400, .35) });
+    else set(el, { clearProps: "transform,opacity" });
     el.style.willChange = x ? "transform" : "";
   };
 

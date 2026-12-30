@@ -46,14 +46,14 @@ export const IMAGE_PROVIDERS = [
    with its Images API. Both speak the OpenAI images format. */
 export const SAVED_IMAGE_PRESETS = ["nova-bridge", "openai", "openrouter"];
 export const savedImageProviders = (settings) =>
-  /* OpenRouter is in every install, so it is offered once it has a key */
+  /* OpenRouter is often saved without a key, so it is offered once it has one */
   (settings?.providers || []).filter((p) => SAVED_IMAGE_PRESETS.includes(p.preset) && (p.preset !== "openrouter" || p.key));
 
 /* the choices a picker shows: saved providers first, then the services */
 export function imageChoices(settings) {
   const saved = savedImageProviders(settings).map((p) => ({
     id: `saved:${p.id}`,
-    label: p.name || (p.preset === "nova-bridge" ? "Nova Bridge" : p.preset === "openrouter" ? "OpenRouter" : "OpenAI"),
+    label: p.name || (p.preset === "nova-bridge" ? "Subscriptions" : p.preset === "openrouter" ? "OpenRouter" : "OpenAI"),
     sub: p.preset === "nova-bridge" ? "ChatGPT subscription through the Bridge" : p.preset === "openrouter" ? "Any picture model OpenRouter lists" : "OpenAI Images API",
   }));
   return [

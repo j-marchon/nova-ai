@@ -2,12 +2,9 @@
    window's bar (bridge/app/bridge.css), in the skin and scheme Nova wears,
    on a clear background over Nova's page. */
 
-@font-face { font-family: "Archivo"; src: url("../../src/assets/fonts/archivo-latin-normal.woff2") format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; }
-@font-face { font-family: "TASA Orbiter"; src: url("../../bridge/app/aero/tasa-orbiter-latin.woff2") format("woff2"); font-weight: 400 800; }
 
 :root {
   color-scheme: dark;
-  --display: "Archivo", system-ui, sans-serif;
   --ink: oklch(1 0 0);
   --muted: oklch(1 0 0 / .62);
   --control: oklch(1 0 0 / .06);
@@ -22,7 +19,6 @@ html[data-scheme="light"] {
 }
 html[data-skin="aero"] {
   color-scheme: light;
-  --display: "TASA Orbiter", system-ui, sans-serif;
   --ink: oklch(0.27 0.075 252);
   --muted: oklch(0.36 0.075 248 / .82);
   --control: oklch(1 0 0 / .55);
@@ -33,9 +29,7 @@ html[data-skin="aero"] {
 html, body { height: 100%; overflow: hidden; background: transparent; color: var(--ink); -webkit-font-smoothing: antialiased; user-select: none; }
 
 /* dragged to move the window; a double click maximizes it */
-.bar { -webkit-app-region: drag; height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 6px 0 14px; }
-.mark { width: 18px; height: 18px; border-radius: 5px; filter: grayscale(1); }
-.title { font: 500 13px/1 var(--display); color: var(--muted); letter-spacing: .01em; }
+.bar { -webkit-app-region: drag; height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 6px; }
 .grow { flex: 1; }
 .win { -webkit-app-region: no-drag; width: 32px; height: 28px; border: 0; border-radius: 10px; display: grid; place-items: center; background: transparent; color: var(--muted); cursor: pointer; }
 .win:hover { background: var(--control); color: var(--ink); }
@@ -43,5 +37,3 @@ html, body { height: 100%; overflow: hidden; background: transparent; color: var
 .win .two, [data-max="1"] .win .one { display: none; }
 [data-max="1"] .win .two { display: inline; }
 
-html[data-skin="aero"] .mark { filter: none; }
-html[data-skin="aero"] .title { color: var(--ink); font-weight: 600; letter-spacing: .02em; }

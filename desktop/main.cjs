@@ -17,8 +17,10 @@
 const { app, BrowserWindow, WebContentsView, Menu, dialog, shell, nativeTheme, ipcMain } = require("electron");
 const { spawn } = require("node:child_process");
 const http = require("node:http");
+const os = require("node:os");
 const path = require("node:path");
 const fs = require("node:fs");
+const { allowLocalServers } = require("./localCors.cjs");
 
 /* the packaged layout keeps everything beside this file; a checkout has it one level up */
 const packed = fs.existsSync(path.join(__dirname, "bridge-app"));
@@ -243,6 +245,9 @@ else {
   /* Nova's page may ask for only these things, and only Nova's own page */
   const fromNova = (e) => !!nova && e.sender === nova && e.senderFrame === nova.mainFrame && String(e.senderFrame.url).startsWith(ORIGIN + "/");
   ipcMain.handle("nova:start-bridge", (e) => (fromNova(e) ? startBridge() : undefined));
+  /* vEthernet: Hyper-V and WSL, networks with nobody else on them */
+  ipcMain.handle("nova:addresses", (e) => (fromNova(e) ? Object.entries(os.networkInterfaces()).filter(([name]) => !name.startsWith("vEthernet")).flatMap(([, list]) => list)
+    .filter((a) => a.family === "IPv4" && !a.internal).map((a) => a.address) : []));
   ipcMain.handle("nova:skin", (e, id) => { if (fromNova(e)) { look.skin = typeof id === "string" ? id : "nova"; shareSkin(look.skin, look.scheme); sendLook(); } });
   ipcMain.handle("nova:icon", (e, id) => { if (fromNova(e)) skinIcon(typeof id === "string" ? id : "nova", win); });
   ipcMain.handle("nova:scheme", (e, scheme) => { if (fromNova(e)) { look.scheme = scheme === "light" ? "light" : "dark"; shareSkin(look.skin, look.scheme); sendLook(); } });
@@ -329,6 +334,7 @@ else {
       webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true, preload: path.join(__dirname, "preload.cjs") },
     });
     nova = win.webContents;
+    allowLocalServers(nova.session, ORIGIN);
     if (OWN_BAR) {
       bar = new WebContentsView({ webPreferences: { contextIsolation: true, sandbox: true, preload: path.join(__dirname, "titlebar", "preload.cjs") } });
       bar.setBackgroundColor("#00000000");

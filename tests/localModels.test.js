@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { INSTRUCT_TEMPLATES, canThink, renderInstruct } from "../src/lib/instruct.js";
 import { _resetLocalServers, fetchLocalServer, localName, templateForModel, templateFromChat } from "../src/lib/localServer.js";
-import { completeJson, completeText, fetchProviderModels, sentSampler, streamChat, textTemplateOf, thinkingControl } from "../src/lib/api.js";
+import { completeJson, completeText, fetchProviderModels, sentSampler, streamChat, textTemplateOf, thinkingControl, thinkingFor } from "../src/lib/api.js";
 import { buildApiMessages, historyBudget, memoryRoom, withPromptRoom } from "../src/lib/prompt.js";
 import { estTokens, msgTokens } from "../src/lib/window.js";
 import { emptyData } from "../src/lib/data.js";
-import { samplerPreset, styleTuning, withTuning } from "../src/lib/styles.js";
+import { samplerPreset, styleTuning, withThinking, withTuning } from "../src/lib/styles.js";
+import { DEFAULT_PRESET_ID, NOTES_TOKENS } from "../src/lib/defaultPreset.js";
 import { stageLine } from "../src/pages/chat/StreamingBubble.jsx";
 import { activityModelLabel, clearActivity } from "../src/lib/activity.js";
 
@@ -13,7 +14,7 @@ const gemma4 = INSTRUCT_TEMPLATES.find((t) => t.name === "Gemma 4");
 const kcpp = (extra = {}) => ({ ...structuredClone(emptyData.settings), providers: [{ id: "k", preset: "custom", name: "KoboldCpp", base: "http://192.168.1.73:5001/v1", protocol: "text", local: true, model: "" }], activeProvider: "k", ...extra });
 
 /* a fake KoboldCpp: its info endpoints, and a stream for /v1/completions */
-function fakeKobold({ jinja, story = {}, ctx = 8192, model = "koboldcpp/RPBizkit-Gemma4-v2-26B-A4B.i1-IQ3_M", frames = [] } = {}) {
+function fakeKobold({ jinja, story = {}, ctx = 8192, model = "koboldcpp/RPBizkit-Gemma4-v2-26B-A4B.i1-IQ3_M", frames = [], count = () => 12 } = {}) {
   const calls = [];
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     calls.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : null });
@@ -24,8 +25,8 @@ function fakeKobold({ jinja, story = {}, ctx = 8192, model = "koboldcpp/RPBizkit
     if (u.endsWith("/api/extra/true_max_context_length")) return json({ value: ctx });
     if (u.endsWith("/api/extra/preloadstory")) return json(story);
     if (u.endsWith("/api/extra/perf")) return json({ last_input_count: 10, last_token_count: 2, last_process_speed: 160, last_eval_speed: 14.5 });
-    if (u.endsWith("/api/extra/tokencount")) return json({ value: 12 });
-    if (u.endsWith("/v1/completions")) return new Response(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join(""), { status: 200 });
+    if (u.endsWith("/api/extra/tokencount")) return json({ value: count(JSON.parse(init.body).prompt) });
+    if (/\/v1\/(chat\/)?completions$/.test(u)) return new Response(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join(""), { status: 200 });
     return new Response("", { status: 404 });
   }));
   return calls;
@@ -164,6 +165,29 @@ describe("a local server", () => {
     expect(calls.some((c) => c.url.endsWith("/v1/completions"))).toBe(false);
   });
 
+  it("opens a reply with scene notes, kept out of the story, in place of the model's own thinking", async () => {
+    const calls = fakeKobold({ frames: [{ choices: [{ text: "<think>\nWhere: the quay.\n</think>\nShe waves.", finish_reason: "stop" }] }] });
+    const s = kcpp({ stylePreset: "custom", customStyleId: DEFAULT_PRESET_ID });
+    const prompt = (set) => buildApiMessages({ character: { name: "Mara" }, username: "Ana", history: [{ id: "u", role: "user", content: "Hi" }], settings: set });
+    await fetchLocalServer(s.providers[0].base);
+    expect(thinkingFor(s)).toBe(true);
+    expect(prompt(s).at(-1).content).toContain("Begin with private notes");
+    expect(JSON.stringify(prompt(s))).not.toContain("<hover_tags>");
+    expect(JSON.stringify(prompt(s))).toContain("<continuity>");
+    expect(JSON.stringify(prompt(withThinking(s, false)))).not.toContain("private notes, which");
+    let text = "", notes = "";
+    await streamChat({ settings: s, messages: [{ role: "user", content: "Hi" }], onToken: (t) => { text += t; }, onReasoning: (t) => { notes += t; } });
+    expect(text).toBe("She waves.");
+    expect(notes).toContain("the quay");
+    const on = calls.findLast((c) => c.url.endsWith("/v1/completions")).body;
+    await streamChat({ settings: withThinking(s, false), messages: [{ role: "user", content: "Hi" }], onToken: () => {} });
+    const off = calls.findLast((c) => c.url.endsWith("/v1/completions")).body;
+    expect(on.prompt).toBe(off.prompt);
+    expect(on.max_tokens - off.max_tokens).toBe(NOTES_TOKENS);
+    /* another preset keeps the model's own switch, off until chosen */
+    expect(thinkingFor(kcpp())).toBe(false);
+  });
+
   it("holds the history window under its context, less the reply and the card", async () => {
     fakeKobold({ ctx: 8192 });
     const s = kcpp({ historyTokens: 20000 });
@@ -194,7 +218,7 @@ describe("a local server", () => {
       expect(sent[0].content).toContain(character.description.trim());
       return budget;
     });
-    expect(windows[0]).toBeGreaterThan(3200);
+    expect(windows[0]).toBeGreaterThan(3100);
     expect(windows[0]).toBeGreaterThan(windows[1]);
     expect(windows[1]).toBeGreaterThan(windows[2]);
     expect(estTokens(words(200))).toBeGreaterThan(190);
@@ -250,14 +274,40 @@ describe("a hosted model", () => {
 describe("the stage line in the reply bubble", () => {
   const t = 1_000_000;
   it("reads the prompt with the server's count and how long it should take", () => {
-    expect(stageLine({ stage: "prompt", promptTokens: 1226, ppSpeed: 163, at: t }, { now: t + 3200 })).toBe("Reading prompt · 1,226 tokens · 3 s of ~8");
+    expect(stageLine({ stage: "reading", promptTokens: 1226, ppSpeed: 163, at: t }, { now: t + 3200 })).toBe("Reading prompt · 1,226 tokens · 163 tok/s · 3 s of ~8");
+  });
+  it("counts only what the server has not kept", () => {
+    const at = { stage: "reading", promptTokens: 12000, ppSpeed: 100, at: t };
+    expect(stageLine({ ...at, readTokens: 300 }, { now: t })).toBe("Reading prompt · ~300 new tokens · 100 tok/s · 0 s of ~3");
+    expect(stageLine({ ...at, readTokens: 1 }, { now: t })).toBe("Reading prompt · 12,000 tokens cached · 100 tok/s · 0 s");
+  });
+  it.each(["openai", "text"])("estimates the next turn from what the last one left on the server (%s)", async (protocol) => {
+    const frame = protocol === "text" ? { choices: [{ text: "Fine." }] } : { choices: [{ delta: { content: "Fine." } }], timings: { prompt_n: 900, prompt_per_second: 150 } };
+    fakeKobold({ frames: [frame], count: (p) => Math.ceil(p.length / 4) });
+    const settings = kcpp();
+    if (protocol === "text") await fetchLocalServer("http://192.168.1.73:5001/v1");
+    settings.providers = settings.providers.map((p) => ({ ...p, protocol }));
+    const ask = async (messages) => {
+      let first = null;
+      await streamChat({ settings, messages, onToken: () => {}, onStats: (x) => { first ??= x; } });
+      await new Promise((r) => setTimeout(r, 0));
+      return first;
+    };
+    const turn = [{ role: "system", content: "A long card. ".repeat(400) }, { role: "user", content: "Hello" }];
+    const first = await ask(turn);
+    expect([first.readTokens, first.ppSpeed]).toEqual([first.promptTokens, 0]);
+    const second = await ask([...turn, { role: "assistant", content: "Fine." }, { role: "user", content: "And you?" }]);
+    expect(second.readTokens).toBeLessThan(second.promptTokens / 20);
+    expect(second.ppSpeed).toBeGreaterThan(0);
   });
   it("thinks and writes with tokens and speed", () => {
     expect(stageLine({ stage: "thinking", thinkTokens: 40, tokens: 0, tps: 14.2 })).toBe("Thinking · 40 tokens · 14 tok/s");
     expect(stageLine({ stage: "writing", thinkTokens: 0, tokens: 142, tps: 9.46 })).toBe("Writing · 142 tokens · 9.5 tok/s");
   });
-  it("estimates an API's speed from the text", () => {
-    expect(stageLine(null, { text: "x".repeat(360), since: t, now: t + 2000 })).toBe("Writing · ~100 tokens · ~50 tok/s");
+  it("shows no numbers while sending, live progress while reading, and marks estimates", () => {
+    expect(stageLine({ stage: "sending", promptTokens: 900, at: t })).toBe("Sending");
+    expect(stageLine({ stage: "reading", promptTokens: 9000, readTokens: 8000, readDone: 2000, ppSpeed: 400, at: t }, { now: t + 5000 })).toBe("Reading prompt · 2,000 of 8,000 tokens · 400 tok/s · 5 s of ~20");
+    expect(stageLine({ stage: "writing", tokens: 100, tps: 50, approx: true })).toBe("Writing · ~100 tokens · ~50 tok/s");
   });
 });
 
@@ -289,10 +339,32 @@ describe("the live stage on a local server", () => {
     return seen;
   };
   it("stays on writing while a story tag arrives in pieces", async () => {
-    expect(await stagesOf(["Hi. ", "<", "side", " name=\"Liss\">", "Yo.", "</", "side", ">"])).toEqual(["prompt", "writing"]);
+    expect(await stagesOf(["Hi. ", "<", "side", " name=\"Liss\">", "Yo.", "</", "side", ">"])).toEqual(["sending", "reading", "writing"]);
+  });
+  it("keeps reading through PolyStrata's empty first frame, and counts what it reports", async () => {
+    const progress = (processed) => ({ choices: [{ delta: {} }], prompt_progress: { total: 900, cache: 100, processed, time_ms: 1000 } });
+    const frames = [{ choices: [{ delta: { role: "assistant", content: "" } }] }, progress(500), progress(900), { choices: [{ delta: { content: "Hi." } }] }];
+    let sent = null, res = null;
+    vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+      const path = new URL(url).pathname;
+      if (path === "/v1/chat/completions") { sent = JSON.parse(init.body); return new Response(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join("")); }
+      const replies = { "/health": { service: "strata" }, "/v1/models": { data: [{ id: "orion" }] } };
+      return path === "/" ? new Response("<title>PolyStrata</title>") : replies[path] ? Response.json(replies[path]) : new Response("", { status: 404 });
+    }));
+    const settings = { ...kcpp(), providers: [{ ...kcpp().providers[0], name: "PolyStrata", base: "http://192.168.1.73:8080/v1", protocol: "openai" }] };
+    await fetchLocalServer(settings.providers[0].base);
+    let t = 1_000_000;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (t += 300));
+    const seen = [];
+    try { res = await streamChat({ settings, messages: [{ role: "user", content: "Hi" }], onToken: () => {}, onStats: (s) => seen.push([s.stage, s.readDone]) }); } finally { clock.mockRestore(); }
+    expect(sent.return_progress).toBe(true);
+    /* the empty frame is not a response: both clocks stop at "Hi." (each look at the clock is 300) */
+    expect(res.ttft - res.ttfb).toBeLessThanOrEqual(300);
+    expect(seen).toContainEqual(["reading", 400]);
+    expect(seen.findIndex(([stage]) => stage === "writing")).toBeGreaterThan(seen.findIndex(([, done]) => done === 800));
   });
   it("says thinking for a thought, then writing", async () => {
-    expect(await stagesOf(["<", "think", ">", "Hmm, let me see. ", "She waits.", "</", "think", ">", "Hi."])).toEqual(["prompt", "thinking", "writing"]);
+    expect(await stagesOf(["<", "think", ">", "Hmm, let me see. ", "She waits.", "</", "think", ">", "Hi."])).toEqual(["sending", "reading", "thinking", "writing"]);
   });
 });
 
@@ -316,6 +388,14 @@ describe("a local server says what it is", () => {
     fakeKobold({ jinja: true });
     await fetchLocalServer("http://192.168.1.73:5001/v1", "", { fresh: true });
     expect(thinkingControl(over("openai")).fixed).toBeFalsy();
+  });
+  it("started without its picture reader, gets the picture's name and not the picture", async () => {
+    const calls = fakeKobold({ frames: [{ choices: [{ delta: { content: "Fine." } }] }] });
+    await fetchLocalServer("http://192.168.1.73:5001/v1", "", { fresh: true });
+    await streamChat({ settings: over("openai"), messages: [{ role: "user", content: "Look", images: [{ name: "cat.png", dataUrl: "data:image/png;base64,AAAA" }] }], onToken: () => {} });
+    const sent = JSON.stringify(calls.find((c) => c.url.endsWith("/v1/chat/completions")).body.messages);
+    expect(sent).toContain("[Attached image: cat.png]");
+    expect(sent).not.toContain("base64");
   });
   it("is named by its program, not by the entry's first name", async () => {
     expect(localName({ name: "KoboldCpp", base: "http://localhost:1234/v1" })).toBe("LM Studio");

@@ -243,7 +243,7 @@ function Silent({ name, u, now, extra }) {
 function BridgeCard({ b, now }) {
   const up = b.startedAt ? timeLeft(new Date(2 * now - b.startedAt).toISOString(), now) : "";
   return (
-    <Card title="Nova Bridge" status={b.connected ? "ok" : null}>
+    <Card title="Subscriptions" status={b.connected ? "ok" : null}>
       <div>
         <Row label="Subscriptions connected" value={String(b.connected || 0)} />
         <Row label="Requests answered" value={fmtNum(b.requests)} />

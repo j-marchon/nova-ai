@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { StoryText } from "./StoryText.jsx";
 import { Voice } from "./bubbles.jsx";
-import { DotSign } from "../../components/DotSign.jsx";
+import { PhaseSign } from "../../components/PhaseSign.jsx";
 import { voiceSegments } from "../../lib/storyVoice.js";
 import { useStream } from "./streamStore.js";
 
@@ -13,29 +13,41 @@ const SHIMMER = {
 };
 
 const num = (n) => Math.round(n).toLocaleString();
-const rate = (n) => (n >= 10 ? Math.round(n) : n.toFixed(1));
+const rate = (n) => (n >= 10 ? num(n) : n.toFixed(1));
 
-/* What the model is doing, in words: reading the prompt (with the server's
-   count and how long it should take), thinking, writing, each with its
-   tokens and speed. A local server reports its own numbers (`stats`);
-   for an API the speed is worked out from the text as it arrives, marked ~. */
-export function stageLine(stats, { text = "", since = 0, now = Date.now(), thinking = false } = {}) {
-  if (stats?.stage === "prompt") {
-    const secs = Math.max(0, (now - stats.at) / 1000);
-    const eta = stats.ppSpeed > 0 ? stats.promptTokens / stats.ppSpeed : 0;
-    return [`Reading prompt`, `${stats.estimated ? "~" : ""}${num(stats.promptTokens)} tokens`, `${Math.floor(secs)} s${eta >= 1 ? ` of ~${Math.ceil(eta)}` : ""}`].join(" · ");
+/* How long the reading should take and how far it has got (0 to 1). The
+   server's own count is carried on at its speed between two reports; a guess
+   from the time leads it a little, and stands alone where no count comes. It
+   slows as it nears the end, so the bar never stops and never starts at zero.
+   shortcut: a speed nobody has measured is taken as 250 tok/s on your own
+   machine and 3 s in all elsewhere, until the first reply has taught it. */
+export function readingOf(stats, now = Date.now()) {
+  const secs = Math.max(0, (now - stats.at) / 1000);
+  const unread = stats.readTokens ?? stats.promptTokens;
+  const eta = stats.ppSpeed > 0 ? unread / stats.ppSpeed : 0;
+  const wait = eta || (stats.approx ? 3 : unread / 250);
+  const guess = 1 - Math.exp(-1.8 * (secs + .3) / wait);
+  const read = stats.readDone > 0 && unread > 0 ? (stats.readDone + (stats.ppSpeed || 0) * Math.min(3, Math.max(0, now - (stats.readAt ?? now)) / 1000)) / unread : null;
+  return { secs, unread, eta, part: wait < 1 ? null : Math.min(.97, read == null ? guess : Math.max(read, Math.min(guess, read + .12))) };
+}
+
+/* The reply's stage in words, the same for every provider: sending (no
+   numbers yet), reading the prompt (what the server has not kept from the
+   last turn, its speed and how long it should take), thinking, writing,
+   each with tokens and speed. A number worked out here is marked ~. */
+export function stageLine(stats, { now = Date.now() } = {}) {
+  if (!stats || stats.stage === "sending") return "Sending";
+  if (stats.stage === "reading") {
+    const about = stats.estimated ? "~" : "";
+    const { secs, unread, eta } = readingOf(stats, now);
+    const size = stats.readDone > 0 ? `${num(stats.readDone)} of ${num(unread)} tokens`
+      : unread >= stats.promptTokens * .95 ? `${about}${num(stats.promptTokens)} tokens`
+      : unread < 20 ? `${about}${num(stats.promptTokens)} tokens cached` : `~${num(unread)} new tokens`;
+    return ["Reading prompt", size, stats.ppSpeed > 0 ? `${stats.guessed ? "~" : ""}${rate(stats.ppSpeed)} tok/s` : "", `${Math.floor(secs)} s${eta >= 1 && secs < eta ? ` of ~${Math.ceil(eta)}` : ""}`].filter(Boolean).join(" · ");
   }
-  if (stats && (stats.stage === "thinking" || stats.stage === "writing" || stats.stage === "done")) {
-    const writing = stats.stage !== "thinking";
-    const n = writing ? stats.tokens : stats.thinkTokens;
-    return [writing ? (stats.stage === "done" ? "Done" : "Writing") : "Thinking", `${num(n)} tokens`, stats.tps > 0 ? `${rate(stats.tps)} tok/s` : ""].filter(Boolean).join(" · ");
-  }
-  if (text && since) {
-    const est = text.length / 3.6;
-    const secs = (now - since) / 1000;
-    return ["Writing", `~${num(est)} tokens`, secs > 0.5 ? `~${rate(est / secs)} tok/s` : ""].filter(Boolean).join(" · ");
-  }
-  return thinking ? "Thinking" : "";
+  const writing = stats.stage !== "thinking";
+  const about = stats.approx ? "~" : "";
+  return [writing ? (stats.stage === "done" ? "Done" : "Writing") : "Thinking", `${about}${num(writing ? stats.tokens : stats.thinkTokens)} tokens`, stats.tps > 0 ? `${about}${rate(stats.tps)} tok/s` : ""].filter(Boolean).join(" · ");
 }
 
 /* the reading-the-prompt line counts its seconds up while it waits */
@@ -63,15 +75,19 @@ export function StreamingBubble({
   const thinkText = useStream(store, "think") || "";
   /* what Nova Bridge says the request waits on ("Waiting for a free Gemini slot") */
   const status = useStream(store, "status") || "";
-  const stats = useStream(store, showActivity ? "stats" : null);
-  /* when the first words came, for an API's estimated speed */
-  const since = useRef(0);
-  if (!streamText) since.current = 0;
-  else if (!since.current) since.current = Date.now();
-  useTicking(showActivity && stats?.stage === "prompt" && !streamText);
-  const stage = showActivity ? stageLine(stats, { text: streamText, since: since.current, thinking: isThinking }) : "";
+  const stats = useStream(store, "stats");
+  /* sending, reading, thinking or writing: whichever the provider has got to */
+  const phase = streamText ? "writing" : isThinking || stats?.stage === "thinking" ? "thinking" : stats?.stage === "reading" ? "reading" : "sending";
+  useTicking(showActivity && phase === "reading");
+  /* a model that thinks without sending thoughts is only known to be thinking */
+  const stage = !showActivity || (stats && phase === "thinking" && stats.stage !== "thinking") ? "" : stageLine(stats);
+  const waitingOn = status === "Thinking" ? "" : status.replace(/…$/, "");
   /* the words beside the animation; off leaves the animation alone */
-  const label = showActivity ? (stats && stage) || status.replace(/…$/, "") || stage || "Sending" : "";
+  const label = !showActivity ? "" : phase === "thinking" ? stage || "Thinking" : waitingOn || stage;
+  /* a speed that turns out lower never pulls the bar back */
+  const furthest = useRef(0);
+  const reached = showActivity && phase === "reading" ? readingOf(stats).part : null;
+  const part = reached == null ? null : (furthest.current = Math.max(furthest.current, reached));
   /* the thinking stays one tap away once the reply has started */
   const thought = thinkText.trim();
   const bubbleStyle = { background: look.aiBubbleBg, color: look.aiBubbleFg };
@@ -85,8 +101,12 @@ export function StreamingBubble({
   const caret = <span className="inline-block w-0.5 h-4 ml-0.5 align-text-bottom nv-caret" style={{ background: "var(--acc)" }} />;
   const text = (content) => <StoryText m={{ id: "stream", role: "assistant", content }} look={look} actions={actions} streaming />;
 
+  /* at the top, where the reader is while the text grows down */
+  const speed = streamText && stage && <span className="nv-meta flex items-center gap-1.5 mb-1.5 tabular-nums" role="status"><PhaseSign phase="writing" size={14} />{stage}</span>;
+
   const segs = voiced && streamText ? voiceSegments(streamText) : null;
   if (segs && (segs.length > 1 || segs[0]?.name)) {
+    const firstText = segs.findIndex((x) => !x.card);
     return (
       <div className="nv-bubble"><div className="nv-bubble-box"><div className="nv-voices">
         {segs.map((seg, i) => {
@@ -95,6 +115,7 @@ export function StreamingBubble({
           return (
             <Voice key={i} src={seg.name ? actions?.picOf?.(seg.name) : null} name={seg.name} head={!!seg.name && before !== seg.name}>
               <div className={bubbleCls} style={bubbleStyle}>
+                {i === firstText && speed}
                 {text(seg.text)}
                 {i === segs.length - 1 && caret}
               </div>
@@ -109,6 +130,7 @@ export function StreamingBubble({
     <div className="nv-bubble"><div className="nv-bubble-box">
       <Voice src={src} name={name} head={!voiced || !!streamSpeaker}>
         <div className={bubbleCls} style={bubbleStyle}>
+          {speed}
           {streamText && thought && (
             <span className="block mb-1.5">
               <button type="button" onClick={onToggleThink} aria-expanded={thinkOpen} className="nv-thought">
@@ -121,9 +143,8 @@ export function StreamingBubble({
             </span>
           )}
           {streamText ? <div className="nv-fade">{text(streamText)}</div> : (
-            /* Two waiting states, told apart by how they move rather than by
-               any text: the writing sign while the request is still in the air, the
-               thinking one once the model has started.
+            /* Each stage is told apart by its own drawing and movement, words
+               or no words.
                The arrow opens the thinking itself, greyed and small so it
                never reads as the reply. Closed, nothing of it is shown. */
             isThinking ? (
@@ -135,7 +156,7 @@ export function StreamingBubble({
                   aria-label={thinkOpen ? "Hide thinking" : "Show thinking"}
                   className="nv-waiting"
                 >
-                  <DotSign kind="think" size={18} />
+                  <PhaseSign phase="thinking" />
                   {label && <span className="nv-shimmer" style={SHIMMER}>{label}</span>}
                   <ChevronDown size={12} className="text-[var(--nv-faint)] nv-chevron" data-open={thinkOpen ? "1" : "0"} />
                 </button>
@@ -147,15 +168,15 @@ export function StreamingBubble({
               </span>
             ) : (
               <span className="nv-waiting">
-                <DotSign kind="write" size={18} />
-                {label && <span key={label.split(" · ")[0]} className="nv-fade nv-shimmer tabular-nums" style={SHIMMER} role="status">{label}</span>}
+                <PhaseSign key={phase} phase={phase} className="nv-fade" />
+                <span>
+                  {label && <span key={label.split(" · ")[0]} className="nv-fade nv-shimmer tabular-nums" style={SHIMMER} role="status">{label}</span>}
+                  {part != null && <span className="nv-readbar" aria-hidden="true"><i style={{ transform: `scaleX(${part})` }} /></span>}
+                </span>
               </span>
             )
           )}
           {streamText && caret}
-          {streamText && stage && (
-            <span className="nv-meta block mt-1.5 tabular-nums" role="status">{stage}</span>
-          )}
         </div>
       </Voice>
     </div></div>

@@ -202,7 +202,7 @@ export function ImageGenModal({
           </select>
           <p className="mt-1.5 text-xs text-zinc-500 leading-relaxed">
             {choices.find((c) => c.id === provider)?.sub || "Pick where pictures are made."}
-            {!choices.some((c) => c.id.startsWith("saved:")) && " Add Nova Bridge (ChatGPT) or an OpenAI key in Settings → Connection to use them here."}
+            {!choices.some((c) => c.id.startsWith("saved:")) && " Add Subscriptions (ChatGPT) or an OpenAI key in Settings → Connection to use them here."}
           </p>
         </Field>
 

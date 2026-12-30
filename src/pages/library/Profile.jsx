@@ -2,11 +2,13 @@ import { useState } from "react";
 import { ChevronDown, MessageCircle, MoreHorizontal, Pencil, Plus } from "lucide-react";
 import { Block, Button, Modal, Row } from "../../components/ui.jsx";
 import { Media } from "../../components/media.jsx";
+import { LinkedPictures } from "../../components/linked.jsx";
 import { Disclosure } from "../../components/motion/Disclosure.jsx";
 import { lineOf, newestFirst, timeOf } from "../../components/shell/chats.js";
 import { DESCRIPTION, PERSONALITY, dialogueText, profileSections } from "../../lib/characterTemplate.js";
 import { fillNames } from "../../lib/cards.js";
 import { greetingsOf } from "../../lib/data.js";
+import { withoutPictures } from "../../lib/pictures.js";
 import { useWide } from "../../lib/wide.js";
 import { blurbOf, count, nameOf, plainLine } from "./cards.js";
 import { NoPicture } from "./Card.jsx";
@@ -35,7 +37,7 @@ function Part({ title, text, name }) {
   return (
     <div className="lib-known">
       <Row label={title} sub={open ? undefined : plainLine(text, name)} onClick={() => setOpen(!open)} aria-expanded={open} chevron={false} value={<ChevronDown size={16} className="lib-turn" data-open={open ? "1" : undefined} aria-hidden="true" />} />
-      <Disclosure open={open}><div><p className="lib-text">{fillNames(text, name, "you").replace(/\*\*/g, "")}</p></div></Disclosure>
+      <Disclosure open={open}><div><p className="lib-text">{fillNames(withoutPictures(text), name, "you").replace(/\*\*/g, "")}</p></div></Disclosure>
     </div>
   );
 }
@@ -68,6 +70,7 @@ export function Profile({ kind, item, chats, onClose, onOpenChat, onNewChat, onS
         <Button icon={Pencil} onClick={onEdit} aria-label="Edit" title="Edit" />
         <Button icon={MoreHorizontal} onClick={(e) => onMenu(e.currentTarget)} aria-label="More" title="More" />
       </div>
+      <LinkedPictures from={item} />
       {openings.length > 0 && (
         <Block title={openings.length > 1 ? "Start with an opening" : "Opening"}>
           {openings.map((g, i) => <Row key={g.id} className="lib-opening" label={g.label || (openings.length > 1 ? `Opening ${i + 1}` : "How it starts")} sub={plainLine(g.text, name, 320)} onClick={() => onStartWith(g.id)} />)}

@@ -1,17 +1,26 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { toLayout } from "../../lib/uiScale.js";
 
 const TYPING = "input,textarea,select,[contenteditable]";
 
-/* A chat opens on its last pixel and stays there while pictures, fonts and the
-   older rows settle, until the reader touches it or a reply starts. Returns a
-   function that lets go, for anything else that moves the view. */
+/* A chat opens on its last pixel, or on the first line of a last message too
+   long for the view (a card's greeting), and stays there while pictures, fonts
+   and the older rows settle, until the reader touches it or a reply starts.
+   Returns a function that lets go, for anything else that moves the view. */
 export function useOpening(ref, chatId, streaming) {
   const pinned = useRef(false);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return undefined;
     pinned.current = true;
-    const land = () => { if (pinned.current) el.scrollTop = el.scrollHeight; };
+    const land = () => {
+      if (!pinned.current) return;
+      const row = [...el.querySelectorAll("[data-chat-message]")].at(-1);
+      const start = row && row.dataset.role !== "user"
+        ? el.scrollTop + toLayout(row.getBoundingClientRect().top - el.getBoundingClientRect().top) - 12
+        : Infinity;
+      el.scrollTop = Math.min(start, el.scrollHeight);
+    };
     const free = () => { pinned.current = false; };
     const onKey = (e) => { if (!e.target?.closest?.(TYPING)) free(); };
     land();

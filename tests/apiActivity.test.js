@@ -34,7 +34,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe.each(requests)("%s activity", (_name, request) => {
+describe.each(requests)("%s activity", (name, request) => {
   it("creates and finishes one default job without retaining the response", async () => {
     const stream = streamResponse();
     const done = request({ settings: settingsFor() });
@@ -76,7 +76,7 @@ describe.each(requests)("%s activity", (_name, request) => {
     expect(activity.get()[0].status).toBe("running");
     stream.close();
     await done;
-    expect(phases.mock.calls.map(([phase]) => phase)).toEqual(["Thinking", "Writing"]);
+    expect(phases.mock.calls.map(([phase]) => phase)).toEqual([...(name === "streamChat" ? ["Sending", "Reading prompt"] : []), "Thinking", "Writing"]);
     expect(onReasoning).toHaveBeenCalledWith("Let me think");
     expect([...onToken.mock.calls, ...onProgress.mock.calls].filter(([value]) => value).length).toBe(2);
     expect(progress.mock.calls.every(([percent]) => percent <= 95)).toBe(true);

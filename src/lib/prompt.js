@@ -1,13 +1,13 @@
-import { activeModel, endpointFor, prefillMode } from "./api.js";
+import { activeModel, endpointFor, prefillMode, thinkingFor } from "./api.js";
 import { localServerOf } from "./localServer.js";
 import { buildStMessages } from "./stPrompt.js";
 import { DEFAULT_HISTORY_TOKENS, MAX_HISTORY_TOKENS } from "./data.js";
-import { genParams, thinkingOn } from "./styles.js";
+import { genParams, thinkingOn, writesNotes } from "./styles.js";
 import { LOCAL_THINKING_ROOM, thinkDirective } from "./thinking.js";
 import { estTokens, msgTokens, trimHistory } from "./window.js";
 import { MEMORY_MIN, activeSummary, memoryCovered } from "./memory.js";
 import { DEFAULT_LORE_BUDGET, loreOptions, lorePlace, loreRules, selectLore } from "./lore.js";
-import { DEFAULT_PRESET_ID } from "./defaultPreset.js";
+import { DEFAULT_PRESET_ID, NOTES_TOKENS, SCENE_NOTES } from "./defaultPreset.js";
 import { runMacros } from "./macros.js";
 import { PLAY_RULES, compactGames, playOf } from "./play.js";
 import { SCENE_VOICE } from "./storyVoice.js";
@@ -89,7 +89,7 @@ export function historyCeiling(settings) {
    the server is not local or has not said its context */
 function localLeft(settings) {
   const room = localRoom(settings);
-  return room && room.ctx - room.reply - (thinkingOn(settings) ? LOCAL_THINKING_ROOM : 0) - (settings.promptRoom ?? LOCAL_PROMPT_ROOM) - NOTES_ROOM - (settings.ragOn ? RECALL_ROOM : 0);
+  return room && room.ctx - room.reply - (writesNotes(settings) ? NOTES_TOKENS : thinkingFor(settings) ? LOCAL_THINKING_ROOM : 0) - (settings.promptRoom ?? LOCAL_PROMPT_ROOM) - NOTES_ROOM - (settings.ragOn ? RECALL_ROOM : 0);
 }
 
 /* How long the memory may grow before older lines are shortened: a quarter of
@@ -455,6 +455,7 @@ export function buildApiMessages({
     };
     const blocks = [...style.st.blocks];
     if (sections.cardPost) blocks.splice(blocks.findIndex((b) => b.id === "chatHistory") + 1, 0, { id: "cardPost", marker: true });
+    if (writesNotes(settings)) blocks.push(SCENE_NOTES);
     /* Nova's own context, as SillyTavern's extensions add theirs: the
        author's note and the card's note at their depth, notes on the scene
        just above the newest message, Nova Scope right under it */
@@ -512,7 +513,7 @@ export function buildApiMessages({
       names: { user: userName, char: charName, cast: cast.map((c) => c.name).filter(Boolean) },
       prefill: prefillMode(settings),
     });
-    const directive = thinkDirective(activeModel(settings), thinkingOn(settings));
+    const directive = thinkDirective(activeModel(settings), thinkingOn(settings) && !writesNotes(settings));
     if (directive) out.unshift({ role: "system", content: directive });
     return out;
   }

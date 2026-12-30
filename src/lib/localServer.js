@@ -8,11 +8,13 @@
    address and asked again once it is stale, so the history window, the
    model row and the reply's progress all read the same numbers.
 
-   After each reply the server's own timings (/api/extra/perf) are kept too:
-   how fast it read the prompt is what the next "Reading prompt" estimate
-   uses. */
+   After each reply the server's own timings (KoboldCpp's /api/extra/perf, or
+   the ones on a chat completion's last frame) are kept too: how fast it read
+   the prompt is what the next "Reading prompt" estimate uses. */
 
+import { strataName } from "./bridgeFind.js";
 import { LOCAL_PRESETS } from "./providers.js";
+import { providerFetch } from "./providerTransport.js";
 
 const STALE_MS = 30000;
 const cache = new Map();
@@ -23,25 +25,28 @@ const notify = () => listeners.forEach((f) => f());
 export const rootOf = (base) => String(base || "").trim().replace(/^(?!$|[a-z][a-z\d+.-]*:\/\/)/i, "http://").replace(/\/+$/, "").replace(/\/v1$/, "");
 export const localServerOf = (base) => cache.get(rootOf(base))?.info || null;
 /* what a server that does not say its name is, by the port its program uses */
-const byPort = (base) => {
+const byPort = (base, name = "") => {
   const port = (u) => { try { return new URL(rootOf(u)).port; } catch { return ""; } };
-  return LOCAL_PRESETS.find((p) => port(p.base) === port(base))?.name || "";
+  const fits = LOCAL_PRESETS.filter((p) => port(p.base) === port(base));
+  return (fits.find((p) => p.name === name) || fits[0])?.name || "";
 };
 /* The name of a server on your own machine: the one it was given by hand, or
    what it is. An entry still called after one program may point at another. */
 export function localName(p) {
   const info = localServerOf(p?.base);
-  if (p?.name && p.name !== "Your server" && !LOCAL_PRESETS.some((x) => x.name === p.name)) return p.name;
-  if (info?.online) return { koboldcpp: "KoboldCpp", "llama.cpp": "llama.cpp" }[info.kind] || info.server;
-  return byPort(p?.base) || "Local server";
+  if (p?.name && !["Your server", "Local server"].includes(p.name) && !LOCAL_PRESETS.some((x) => x.name === p.name)) return p.name;
+  if (info?.online) return { koboldcpp: "KoboldCpp", "llama.cpp": "llama.cpp", strata: "Strata", polystrata: "PolyStrata", ollama: "Ollama", lmstudio: "LM Studio" }[info.kind] || info.server;
+  return byPort(p?.base, p?.name) || "Local server";
 }
+/* servers that say how far through the prompt they are when asked (return_progress) */
+export const tellsProgress = (base) => ["llama.cpp", "strata", "polystrata"].includes(localServerOf(base)?.kind);
 export const subscribeLocal = (f) => { listeners.add(f); return () => listeners.delete(f); };
 
 async function getJson(url, key, ms = 4000) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), ms);
   try {
-    const res = await fetch(url, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: ctl.signal });
+    const res = await providerFetch(url, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: ctl.signal });
     return res.ok ? await res.json() : null;
   } catch { return null; } finally { clearTimeout(t); }
 }
@@ -56,21 +61,36 @@ export async function fetchLocalServer(base, key = "", { fresh = false } = {}) {
   if (!fresh && hit?.info && Date.now() - hit.at < STALE_MS) return hit.info;
   if (!fresh && hit?.pending) return hit.pending;
   const pending = (async () => {
-    const [models, version, ctx, props, story] = await Promise.all([
+    const [models, version, ctx, props, story, health] = await Promise.all([
       getJson(`${root}/v1/models`, key),
       getJson(`${root}/api/extra/version`, key),
       getJson(`${root}/api/extra/true_max_context_length`, key),
       getJson(`${root}/props`, key),
       getJson(`${root}/api/extra/preloadstory`, key),
+      getJson(`${root}/health`, key),
     ]);
     const kobold = version?.result === "KoboldCpp";
+    const strata = health?.service === "strata" && await strataName(root);
+    const m0 = models?.data?.[0];
+    const portName = byPort(root);
+    const kind = kobold ? "koboldcpp"
+      : strata ? strata.toLowerCase()
+      : props ? "llama.cpp"
+      : portName === "Ollama" ? "ollama"
+      : portName === "LM Studio" ? "lmstudio"
+      : "server";
+    const modelCtx = Number(m0?.context_length || m0?.max_model_len || m0?.max_context_length || m0?.meta?.n_ctx || health?.max_context) || null;
     const info = {
-      online: !!(models || version || props),
-      kind: kobold ? "koboldcpp" : props ? "llama.cpp" : "server",
-      server: kobold ? `KoboldCpp ${version.version || ""}`.trim() : props ? "llama.cpp" : ["Ollama", "LM Studio"].find((n) => n === byPort(root)) || "Local server",
-      model: cleanModelName(models?.data?.[0]?.id || models?.data?.[0]?.name || props?.model_alias || ""),
-      ctx: Number(ctx?.value) || Number(props?.default_generation_settings?.n_ctx) || null,
-      vision: kobold ? !!version.vision : null,
+      online: !!(models || version || props || health),
+      kind,
+      server: kobold ? `KoboldCpp ${version.version || ""}`.trim()
+        : strata ? strata
+        : props ? "llama.cpp"
+        : ["Ollama", "LM Studio"].includes(portName) ? portName
+        : "Local server",
+      model: cleanModelName(m0?.id || m0?.name || health?.model || props?.model_alias || ""),
+      ctx: Number(ctx?.value) || Number(props?.default_generation_settings?.n_ctx) || modelCtx || null,
+      vision: kobold ? !!version.vision : strata ? !!health.images : null,
       /* false: it ignores the thinking switch in chat completions */
       jinja: kobold ? version.jinja ?? null : null,
       template: templateFromChat(props?.chat_template),
@@ -80,12 +100,46 @@ export async function fetchLocalServer(base, key = "", { fresh = false } = {}) {
       sampler: (kobold ? story?.savedsettings : props?.default_generation_settings) || null,
       perf: hit?.info?.perf || null,
     };
+    /* stopped, or another model: nothing it had read is kept */
+    if (!info.online || (hit?.info && hit.info.model !== info.model)) reads.delete(root);
     cache.set(root, { info, at: Date.now() });
     notify();
     return info;
   })();
   cache.set(root, { ...(hit || {}), pending });
   return pending;
+}
+
+/* What each server read last, and how fast: it keeps a chat it has read, so a
+   prompt that starts the same costs only what is new. `ppSpeed` comes from a
+   read long enough to measure.
+   shortcut: two prompts a server, as many as KoboldCpp's --smartcache 1 and
+   PolyStrata keep; ask the server once one can say what it still holds. */
+const reads = new Map();
+const shared = (a, b) => {
+  const end = Math.min(a.length, b.length);
+  let n = 0;
+  while (n < end && a.charCodeAt(n) === b.charCodeAt(n)) n++;
+  return n;
+};
+export function planRead(base, text, tokens) {
+  const root = rootOf(base);
+  const known = reads.get(root);
+  const kept = Math.max(0, ...(known?.prompts || []).map((p) => shared(p, text)));
+  return {
+    readTokens: text.length ? Math.max(1, Math.round(tokens * (1 - kept / text.length))) : tokens,
+    ppSpeed: known?.ppSpeed || 0,
+    /* the prompt went in, and `reply` was written after it */
+    done: (reply = "") => {
+      const now = text + reply;
+      const others = (reads.get(root)?.prompts || []).filter((p) => shared(p, now) < p.length / 2);
+      reads.set(root, { ...reads.get(root), prompts: [now, ...others].slice(0, 2) });
+    },
+    timed: (ppSpeed, n) => {
+      const was = reads.get(root);
+      if (ppSpeed > 0 && n >= Math.min(200, was?.timedOn || 50)) reads.set(root, { ...was, ppSpeed, timedOn: n });
+    },
+  };
 }
 
 /* KoboldCpp's own timings for the reply that just finished */
@@ -145,4 +199,4 @@ export function templateForModel(name) {
   return null;
 }
 
-export function _resetLocalServers() { cache.clear(); }
+export function _resetLocalServers() { cache.clear(); reads.clear(); }

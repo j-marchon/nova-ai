@@ -352,3 +352,12 @@
 .nv-splash[data-quiet] .nv-splash-mark::before { animation: none; opacity: 1; }
 .nv-splash[data-quiet] .nv-splash-mark::after { content: none; }
 .nv-splash[data-quiet][data-phase="leave"] { animation: nv-splash-out .25s linear forwards; }
+
+/* pictures a card links to (components/linked.jsx) */
+.nv-linked { display: block; max-width: 100%; margin-block: 4px; border-radius: var(--nv-r-row, 14px); overflow: hidden; cursor: zoom-in; }
+.nv-linked img { display: block; max-width: 100%; max-height: min(60vh, 460px); min-height: 44px; }
+.nv-linked-gone { font-size: 13px; color: var(--nv-muted); text-decoration: underline; text-underline-offset: 2px; }
+.nv-linked-row { display: flex; align-items: center; gap: 8px; overflow-x: auto; padding-block: 8px; }
+.nv-linked-row > * { flex: none; }
+.nv-linked-row .nv-linked { margin: 0; }
+.nv-linked-row .nv-linked img { height: 128px; min-width: 44px; max-width: 220px; object-fit: cover; }

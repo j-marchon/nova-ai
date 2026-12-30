@@ -3,7 +3,7 @@ import { anchorTranscript } from "../lib/keyboard.js";
 import { toLayout } from "../lib/uiScale.js";
 import { chatAppearance } from "../components/chatAppearance.js";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, BookMarked, Check, Copy, Eye, EyeOff, FastForward, FileText, GitBranch, Globe, Image as ImageIcon, Languages, ListX, Pencil, Play, RefreshCw, Search, Slash, SlidersHorizontal, Smartphone, StickyNote, Swords, Trash2, User, Users, Volume2, VolumeX, Wand2, X, Zap } from "lucide-react";
+import { ArrowDown, BookMarked, Check, Copy, Eye, EyeOff, FastForward, FileText, GitBranch, Globe, Image as ImageIcon, Languages, ListX, Pencil, Play, RefreshCw, Search, Slash, SlidersHorizontal, Smartphone, StickyNote, Swords, Trash2, User, Users, Volume2, VolumeX, Wand2, Zap } from "lucide-react";
 import { UniverseMenu } from "../components/UniverseMenu.jsx";
 import { useWheelRows } from "../components/motion/navigation.js";
 import { BookmarksModal } from "../components/BookmarksModal.jsx";
@@ -19,7 +19,8 @@ import { useLongPress, useMultiTap } from "../components/gestures.js";
 import { ModelPicker, useEndpointLabel } from "../components/models.jsx";
 import { ThemeSection } from "../components/theme.jsx";
 import { ErrorBoundary } from "../components/ErrorBoundary.jsx";
-import { AccBtn, ActionMenu, Button, Modal, Popover, TextArea, ToggleRow, topModal, useBackLayer, selStyle } from "../components/ui.jsx";
+import { ImageLightbox } from "../components/linked.jsx";
+import { AccBtn, ActionMenu, Button, Modal, Popover, TextArea, ToggleRow, topModal, selStyle } from "../components/ui.jsx";
 import { useChatTools } from "../components/shell/chatTools.jsx";
 import { providerOf, short } from "../lib/api.js";
 import { fillNames } from "../lib/cards.js";
@@ -44,6 +45,7 @@ import { useWide } from "../lib/wide.js";
 import { castMember, ensembleOf, ensembleTitle, leadNames, linkedCards, scopeCandidates, scopeOf } from "../lib/scope.js";
 import { ScopeSheet, ScopeStrip } from "../components/Scope.jsx";
 import { editMessage, showSwipe, swipeIndex, swipeList } from "../lib/swipes.js";
+import { picturesIn } from "../lib/pictures.js";
 import { hideNotes, notesOf, plainText } from "../lib/text.js";
 import { uid } from "../lib/util.js";
 import { setToastHome, undoToast, showToast } from "../lib/toast.js";
@@ -496,7 +498,8 @@ function ChatView({ data: app, chatId, update, goBack, goSettings, openChat, onE
      conversation. Setting scrollTop on the scroller directly is also safer than
      scrollIntoView, which will happily scroll parent elements too.
 
-     It stays on the last line while the page settles (place.js), until the
+     It stays there while the page settles (place.js), or on the first line of a
+     last message longer than the view, until the
      reader touches it. */
   const letGo = useOpening(scrollerRef, chatId, streaming);
   const away = useAway(scrollerRef, chatId);
@@ -1504,7 +1507,7 @@ ${extra}` : said, {
   const paint = chatAppearance(theme, { hasBackground: hasBg, moving: movingBg });
   const chatVars = { "--nv-chat-edge": paint.composerBorder, "--nv-chat-panel": paint.composerBg, "--nv-chat-control": paint.controlBg, "--nv-chat-blur": paint.composerBlur,
     /* the cards, stats and play area wear the reply bubble (Game.jsx cardStyle) */
-    "--nv-chat-bubble": paint.aiBubbleBg, "--nv-chat-bubble-fg": paint.aiBubbleFg, "--nv-chat-bubble-edge": paint.bubbleBorder };
+    "--nv-chat-alpha": `${paint.alpha * 100}%`, "--nv-chat-bubble": paint.aiBubbleBg, "--nv-chat-bubble-fg": paint.aiBubbleFg, "--nv-chat-bubble-edge": paint.bubbleBorder };
   /* Look → Skin in chats off ("dark" / "light") only takes the skin's
      background out from behind the chat: the page is a solid black or white
      one (index.css). The header, bubbles, buttons and message box wear the
@@ -1541,13 +1544,15 @@ ${extra}` : said, {
   }, [display]);
   const depthFor = (d) => (deepestRule < 0 ? 0 : Math.min(d, deepestRule + 1));
 
+  /* the only linked pictures a message may show: the ones written in its cards */
+  const pictures = useMemo(() => new Set(picturesIn([character, universe, ...linkedHere]).map((p) => p.url)), [character, universe, data.characters, sc]);
   const blurChips = false;
   const look = useMemo(
-    () => ({ userBubbleBg, aiBubbleBg, userBubbleFg, aiBubbleFg, bubbleBorder, bubbleSheen, hasBg, blurChips, display }),
+    () => ({ userBubbleBg, aiBubbleBg, userBubbleFg, aiBubbleFg, bubbleBorder, bubbleSheen, hasBg, blurChips, display, pictures }),
     /* the pictures beside each speaker are looked up from these, so a
        change of avatar has to reach the rows through here */
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [userBubbleBg, aiBubbleBg, userBubbleFg, aiBubbleFg, bubbleBorder, bubbleSheen, hasBg, blurChips, display, character, universe, sc.cast, data.characters]
+    [userBubbleBg, aiBubbleBg, userBubbleFg, aiBubbleFg, bubbleBorder, bubbleSheen, hasBg, blurChips, display, pictures, character, universe, sc.cast, data.characters]
   );
   const composerLook = useMemo(
     () => ({ composerBg, composerBorder, composerBlur, glassEdge }),
@@ -1559,6 +1564,7 @@ ${extra}` : said, {
     tap: (m, e) => bubbleTap(m)(e),
     openMenu: (m, anchor) => setMenuMsg({ m, anchor }),
     copy: (m) => copyText(m),
+    remove: (m) => doDelete(m),
     /* a chip or a phone card under a message: the phone, at that app when given */
     openPhone: (route) => setShowPhone(route && route.app ? route : true),
     /* a speaker's picture, for the voice blocks (StoryText) */
@@ -2013,7 +2019,7 @@ ${extra}` : said, {
                 <div className="flex items-center gap-2">
                   <Zap size={13} className="text-zinc-100" />
                   <p className="text-xs text-zinc-400">
-                    {(data.settings.providers || []).length ? `Add your ${providerOf(data.settings).name} key in Settings → Connection to get replies.` : "Add a provider in Settings → Connection to get replies."}
+                    {providerOf(data.settings).preset !== "nova-bridge" && data.settings.providers?.length ? `Add your ${providerOf(data.settings).name} key in Settings → Connection to get replies.` : "Add a provider in Settings → Connection to get replies."}
                   </p>
                 </div>
                 <Button size="sm" selected onClick={goConnection} style={{ color: "var(--acc)" }}>
@@ -2423,14 +2429,3 @@ ${extra}` : said, {
 const Phone = lazyPart(() => import("../components/phone/Phone.jsx"), "Phone");
 const ImageGenModal = lazyPart(() => import("../components/ImageGenModal.jsx"), "ImageGenModal");
 const PhoneSlot = ({ beside, children }) => (beside ? <div className="nv-phone-slot">{children}</div> : children);
-
-function ImageLightbox({ src, onClose }) {
-  const root = useRef(null);
-  useBackLayer(onClose, () => root.current);
-  return <div ref={root} className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 nv-fade" onClick={onClose} data-testid="image-lightbox">
-    <div className="nv-pop relative max-w-4xl max-h-[90vh] flex flex-col items-center" onClick={(e) => e.stopPropagation()}>
-      <img src={src} alt="Enlarged preview" className="max-w-full max-h-[85vh] rounded-2xl object-contain border border-[var(--nv-edge-ink)]" />
-      <Button type="button" variant="icon" icon={X} onClick={onClose} className="absolute top-3 right-3 rounded-full bg-[var(--nv-control)] text-white border border-[var(--nv-edge-ink)] [--nv-btn-icon:18px]" aria-label="Close preview" title="Close preview" />
-    </div>
-  </div>;
-}

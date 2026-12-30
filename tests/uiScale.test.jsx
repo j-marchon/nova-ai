@@ -53,7 +53,7 @@ describe("desktop UI size and chat bubbles", () => {
     window.novaDesktop = {}; vi.resetModules();
     try {
       const scale = await import("../src/lib/uiScale.js");
-      const { normalizeData } = await import("../src/lib/data.js");
+      const { normalizeData } = await vi.importActual("../src/lib/data.js");
       expect(scale.applyUiScale(1)).toBe(1.25);
       expect(normalizeData({ appearance: { uiScale: 1.25 } }).appearance.uiScale).toBe(1);
       expect(normalizeData({ appearance: { uiScale: 1 } }).appearance.uiScale).toBe(1);

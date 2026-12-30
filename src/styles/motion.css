@@ -51,3 +51,28 @@ html[data-morph]::view-transition-new(nv-morph) { animation: nv-fade-in .2s ease
   .nv-root:not([data-motion="calm"], [data-motion="off"]) .nv-dots > i { animation: nv-dot 1.35s linear infinite; }
 }
 @keyframes nv-dot { 0%, 78%, 100% { opacity: .2; } 6% { opacity: 1; } 24% { opacity: .95; } }
+
+/* a reply's stages (PhaseSign.jsx) and how far the reading has got */
+.nv-phase { flex: none; overflow: visible; }
+.nv-phase g, .nv-phase .nv-ph-core, .nv-phase .nv-ph-line { transform-box: view-box; }
+.nv-phase .nv-ph-orbit, .nv-phase .nv-ph-core { transform-origin: 12px 12px; }
+.nv-phase .nv-ph-line { transform-origin: 3px 21px; }
+.nv-readbar { display: block; width: 100%; max-width: 220px; height: 3px; margin-top: 4px; border-radius: 2px; overflow: hidden; background: var(--nv-line, oklch(.5 0 0 / .25)); }
+.nv-readbar > i { display: block; height: 100%; background: var(--acc); transform-origin: left; transition: transform 1s linear; }
+[data-motion="off"] .nv-readbar > i { transition: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .nv-root:not([data-motion="calm"], [data-motion="off"]) .nv-ph-plane { animation: nv-ph-fly 1.3s cubic-bezier(.5, 0, .3, 1) infinite; }
+  .nv-root:not([data-motion="calm"], [data-motion="off"]) .nv-ph-trail { animation: nv-ph-trail 1.3s ease-out infinite; }
+  .nv-root:not([data-motion="calm"], [data-motion="off"]) .nv-ph-scan { animation: nv-ph-scan 1.6s ease-in-out infinite alternate; }
+  .nv-root:not([data-motion="calm"], [data-motion="off"]) .nv-ph-orbit { animation: nv-ph-orbit 2.2s linear infinite; }
+  .nv-root:not([data-motion="calm"], [data-motion="off"]) .nv-ph-core { animation: nv-ph-core 1.1s ease-in-out infinite alternate; }
+  .nv-root:not([data-motion="calm"], [data-motion="off"]) .nv-ph-pen { animation: nv-ph-pen .9s ease-in-out infinite alternate; }
+  .nv-root:not([data-motion="calm"], [data-motion="off"]) .nv-ph-line { animation: nv-ph-line 1.8s ease-in-out infinite; }
+}
+@keyframes nv-ph-fly { 0% { transform: translate(-6px, 6px); opacity: 0; } 30%, 60% { transform: none; opacity: 1; } 100% { transform: translate(8px, -8px); opacity: 0; } }
+@keyframes nv-ph-trail { 0%, 100% { opacity: 0; transform: translate(3px, -3px); } 45% { opacity: .8; transform: none; } }
+@keyframes nv-ph-scan { from { transform: translateY(0); } to { transform: translateY(13px); } }
+@keyframes nv-ph-orbit { to { transform: rotate(360deg); } }
+@keyframes nv-ph-core { from { transform: scale(.7); opacity: .6; } to { transform: scale(1.1); opacity: 1; } }
+@keyframes nv-ph-pen { from { transform: translateX(-2px); } to { transform: translate(5px, -1px) rotate(5deg); } }
+@keyframes nv-ph-line { 0% { transform: scaleX(.05); opacity: 1; } 75% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }

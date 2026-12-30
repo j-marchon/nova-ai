@@ -8,7 +8,7 @@ export default defineConfig({
      skipped and run as before, so it can only remove renders, not add bugs. */
   plugins: [react({ babel: { plugins: [["babel-plugin-react-compiler", {}]] } }), tailwindcss()],
   test: {
-    setupFiles: ["tests/stopMotion.js"],
+    setupFiles: ["tests/stopMotion.js", "tests/savedProvider.js"],
     include: ["tests/**/*.{test,spec}.?(c|m)[jt]s?(x)"],
   },
 });

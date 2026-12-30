@@ -23,7 +23,7 @@ function glide(el, step, onStop) {
   const on = (type, fn) => { el.addEventListener(type, fn, { passive: true }); off.push(() => el.removeEventListener(type, fn, { passive: true })); };
   const stop = () => { cancelAnimationFrame(raf); off.forEach((f) => f()); off.length = 0; };
   const tick = (now) => {
-    const dt = Math.min(64, now - last);
+    const dt = now - last;
     last = now;
     const d = step(now);
     if (d == null) return stop();
